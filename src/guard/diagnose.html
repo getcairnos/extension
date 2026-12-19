@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>成蹊 AI · 页面异常诊断与修复</title>
+  <link rel="stylesheet" href="../styles/cairn-tokens.css">
+  <link rel="stylesheet" href="guard.css">
+  <script type="module" src="diagnose.js"></script>
+</head>
+<body>
+  <main class="guard-shell">
+    <section class="guard-card">
+      <header class="guard-head">
+        <div class="brand-row">
+          <picture class="brand-logo-pic">
+            <source srcset="../../icons/cairn-icon-dark.svg" media="(prefers-color-scheme: dark)">
+            <img class="brand-logo" src="../../icons/cairn-icon-light.svg" alt="" width="30" height="30">
+          </picture>
+          <div>
+            <div class="brand-name">成蹊 AI · 页面异常诊断</div>
+            <div id="diagMeta" class="sub-badge">已严格脱敏（零 Cookie / Token / 表单内容）</div>
+          </div>
+        </div>
+        <span id="severityPill" class="pill danger">诊断中</span>
+      </header>
+
+      <h1 id="diagTitle" class="guard-title">正在结合路由器实时分流状态诊断...</h1>
+      <p id="diagExplanation" class="guard-msg"></p>
+
+      <dl class="guard-kv">
+        <dt>诊断域名</dt>
+        <dd><code id="diagDomain">-</code></dd>
+        <dt id="signalsLabel" hidden>页面异常信号</dt>
+        <dd id="signalsText" hidden></dd>
+        <dt id="splitLabel" hidden>出口分流明细</dt>
+        <dd id="splitSummary" hidden></dd>
+      </dl>
+
+      <div class="actions">
+        <button id="applyFixBtn" type="button" class="btn primary" hidden>立即修复并刷新页面</button>
+        <button id="openRouterBtn" type="button" class="btn">去路由器后台查看</button>
+        <button id="closeBtn" type="button" class="btn ghost">关闭</button>
+      </div>
+
+      <div id="receiptBox" class="receipt-box" hidden aria-live="polite">
+        <div class="receipt-title">修复已生效（白盒回执）</div>
+        <p id="receiptText" class="receipt-text"></p>
+        <div class="actions-inline">
+          <button id="undoBtn" type="button" class="btn small">撤回本次修改</button>
+          <button id="reloadSourceBtn" type="button" class="btn small primary">刷新原页面验证</button>
+        </div>
+      </div>
+
+      <p id="diagError" class="error-box" role="alert" hidden></p>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,260 @@
+/* Cairn Browser Assistant Options — unified with Cairn Router WebUI Design System */
+
+body {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.wrap {
+  max-width: 740px;
+  margin: 0 auto;
+  padding: 24px 18px 48px;
+}
+
+.page-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.page-head .brand-logo {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+h1 {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  margin: 0;
+  color: var(--text);
+}
+
+h2 {
+  font-size: 15.5px;
+  font-weight: 700;
+  margin: 0;
+  color: var(--text);
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-card);
+  padding: 16px 18px;
+  margin-bottom: 14px;
+  display: grid;
+  gap: 9px;
+}
+
+.row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.rules {
+  padding-left: 20px;
+}
+.status {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.error {
+  margin: 0;
+  color: var(--red-text);
+  font-size: 13px;
+}
+
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.switch input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.tpl-list {
+  display: grid;
+  gap: 8px;
+}
+.tpl {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card-alt);
+}
+.tpl-main {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.tpl-name {
+  font-weight: 600;
+  color: var(--text);
+}
+.tpl-meta {
+  color: var(--muted);
+  font-size: 12px;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.tpl-state {
+  font-size: 12px;
+  color: var(--muted);
+}
+.tpl-state.on {
+  color: var(--green-text);
+  font-weight: 600;
+}
+
+.add-row {
+  display: flex;
+  gap: 8px;
+}
+.add-row input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--input-bg);
+  color: var(--text);
+  transition: border-color 0.14s ease;
+}
+.add-row input:focus {
+  border-color: var(--primary);
+}
+
+.tpl-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tpl-actions label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+button {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--btn-sec-bg);
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+button:hover:not(:disabled) {
+  background: var(--btn-sec-hover);
+}
+button.primary {
+  background: var(--primary-btn);
+  border-color: transparent;
+  color: var(--primary-btn-text);
+}
+button.primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+button:disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+button.danger-btn {
+  color: var(--red-text);
+  border-color: var(--red-border);
+  background: var(--red-bg);
+}
+button.danger-btn:hover:not(:disabled) {
+  background: var(--red-bg);
+  border-color: var(--red);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--card-alt);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.badge.ok {
+  background: var(--green-bg);
+  border-color: var(--green-border);
+  color: var(--green-text);
+}
+
+.rename-self-box {
+  margin-top: 8px;
+  display: grid;
+  gap: 6px;
+}
+
+.perm-box {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--card-alt);
+  border: 1px dashed var(--primary-border);
+}
+
+.access-log {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 220px;
+  overflow-y: auto;
+  display: grid;
+  gap: 4px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.access-log li {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+.access-log li.ok {
+  color: var(--text-2);
+}

@@ -1,0 +1,170 @@
+/* ===== Cairn Browser Assistant Shared Design Tokens (1:1 aligned with Cairn Router WebUI app_tokens.css) ===== */
+/* Light palette: 经典浅灰 (Classic) | Dark palette: 极客黑曜 (Obsidian) */
+
+:root {
+  color-scheme: light dark;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+
+  /* Surfaces & borders */
+  --bg: #f1f5f9;
+  --topbar-bg: rgba(255, 255, 255, 0.96);
+  --card: #ffffff;
+  --card-alt: #f8fafc;
+  --hover: #f8fafc;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+
+  /* Ink hierarchy (WCAG AA+ high contrast) */
+  --text: #0f172b;
+  --text-2: #2d384d;
+  --muted: #526075;
+
+  /* Brand cobalt primary */
+  --primary: #2563eb;
+  --primary-btn: #2563eb;
+  --primary-btn-text: #ffffff;
+  --primary-hover: #1d4ed8;
+  --primary-soft: rgba(37, 99, 235, 0.11);
+  --primary-border: rgba(37, 99, 235, 0.28);
+
+  /* Semantic colors */
+  --green: #30a46c;
+  --green-btn: #298e5d;
+  --green-hover: #21764d;
+  --green-bg: rgba(4, 120, 87, 0.12);
+  --green-border: rgba(4, 120, 87, 0.28);
+  --green-text: #047857;
+
+  --amber: #ffb224;
+  --amber-bg: rgba(255, 178, 36, 0.16);
+  --amber-border: rgba(180, 83, 9, 0.28);
+  --amber-text: #b45309;
+
+  --red: #e5484d;
+  --red-btn: #d13438;
+  --red-bg: rgba(229, 72, 77, 0.12);
+  --red-border: rgba(229, 72, 77, 0.30);
+  --red-text: #b91c1c;
+
+  --purple-text: #5b5bd6;
+  --purple-bg: rgba(91, 91, 214, 0.10);
+  --purple-border: rgba(91, 91, 214, 0.26);
+
+  --info: #0090ff;
+  --info-bg: rgba(0, 144, 255, 0.12);
+  --info-border: rgba(0, 144, 255, 0.28);
+
+  /* Controls & elevation */
+  --input-bg: #ffffff;
+  --btn-sec-bg: #f8fafc;
+  --btn-sec-hover: #e2e8f0;
+  --shadow-card: 0 1px 2px rgba(15, 23, 43, 0.04);
+  --shadow-float: 0 10px 30px -6px rgba(9, 9, 11, 0.16), 0 4px 12px rgba(9, 9, 11, 0.08);
+
+  /* Geometry scale */
+  --radius: 12px;
+  --radius-lg: 8px;
+  --radius-md: 6px;
+  --radius-sm: 4px;
+  --radius-pill: 999px;
+  --radius-sheet: 16px;
+
+  accent-color: var(--primary);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #070708;
+    --topbar-bg: rgba(13, 15, 20, 0.94);
+    --card: #111318;
+    --card-alt: #191d26;
+    --hover: rgba(255, 255, 255, 0.06);
+    --border: #283042;
+    --border-strong: #374158;
+
+    --text: #ffffff;
+    --text-2: #e2e8f0;
+    --muted: #b4bed2;
+
+    --primary: #4d8eff;
+    --primary-btn: #2f71e3;
+    --primary-btn-text: #ffffff;
+    --primary-hover: #6fa6ff;
+    --primary-soft: rgba(77, 142, 255, 0.17);
+    --primary-border: rgba(77, 142, 255, 0.34);
+
+    --green: #30a46c;
+    --green-btn: #298e5d;
+    --green-hover: #21764d;
+    --green-bg: rgba(48, 164, 108, 0.16);
+    --green-border: rgba(87, 194, 108, 0.32);
+    --green-text: #57c26c;
+
+    --amber: #ffb224;
+    --amber-bg: rgba(255, 178, 36, 0.16);
+    --amber-border: rgba(255, 197, 61, 0.34);
+    --amber-text: #ffc53d;
+
+    --red: #e5484d;
+    --red-btn: #d13438;
+    --red-bg: rgba(229, 72, 77, 0.16);
+    --red-border: rgba(255, 99, 105, 0.36);
+    --red-text: #ff6369;
+
+    --purple-text: #a5b4fc;
+    --purple-bg: rgba(129, 140, 248, 0.18);
+    --purple-border: rgba(165, 180, 252, 0.32);
+
+    --info: #3b9eff;
+    --info-bg: rgba(77, 142, 255, 0.18);
+    --info-border: rgba(77, 142, 255, 0.34);
+
+    --input-bg: #09090b;
+    --btn-sec-bg: #1c212c;
+    --btn-sec-hover: #272e3d;
+    --shadow-card: none;
+    --shadow-float: 0 14px 36px -6px rgba(0, 0, 0, 0.56), 0 4px 12px rgba(0, 0, 0, 0.36);
+  }
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: var(--font-sans);
+  background: var(--bg);
+  color: var(--text);
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+:where(a, button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Shared brand logo mark container */
+.brand-logo-pic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 0;
+}
+
+.brand-logo {
+  display: block;
+  flex-shrink: 0;
+  border-radius: 6px;
+}

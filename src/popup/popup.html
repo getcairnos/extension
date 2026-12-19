@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>成蹊 AI 助手</title>
+  <link rel="stylesheet" href="../styles/cairn-tokens.css">
+  <link rel="stylesheet" href="popup.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="bar-brand">
+      <picture class="brand-logo-pic">
+        <source srcset="../../icons/cairn-icon-dark.svg" media="(prefers-color-scheme: dark)">
+        <img class="brand-logo" src="../../icons/cairn-icon-light.svg" alt="" width="22" height="22">
+      </picture>
+      <h1>成蹊 AI 助手</h1>
+    </div>
+    <div class="bar-right">
+      <span id="routerLabel" class="auth-status" hidden>
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="routerLabelText">已连接</span>
+      </span>
+      <button id="openSettingsBtn" type="button" class="icon-btn" title="设置" aria-label="设置">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Unified router notification compact strip + collapsible message center -->
+    <div id="notifWrap" class="notif-wrap" hidden>
+      <div id="notifBar" class="notif-bar">
+        <div class="notif-main">
+          <span id="notifCount" class="badge stop">1</span>
+          <span id="notifTitle" class="notif-title"></span>
+        </div>
+        <div class="notif-actions">
+          <button id="notifOpenBtn" type="button" class="mini">查看</button>
+          <button id="notifDismissBtn" type="button" class="mini">已读</button>
+          <button id="notifToggleBtn" type="button" class="mini">全部</button>
+        </div>
+      </div>
+      <div id="notifDrawer" class="notif-drawer" hidden>
+        <div class="row-between notif-drawer-head">
+          <span class="muted">消息中心</span>
+          <select id="muteModeSelect" class="mini-select" aria-label="提醒静音档位">
+            <option value="normal">正常提示</option>
+            <option value="badge_only">仅角标免打扰</option>
+            <option value="mute_1h">静音 1 小时</option>
+          </select>
+        </div>
+        <div id="notifList" class="notif-list"></div>
+      </div>
+    </div>
+
+    <!-- Pairing -->
+    <section id="pairView" hidden>
+      <div class="card">
+        <p class="lead"><strong>免码快速授权</strong></p>
+        <p class="hint">自动探测局域网内的成蹊路由器并发送连接申请，在路由器管理页“异地组网 → 终端配对与授权”点“批准配对”即可完成。</p>
+        <label for="quickRouterInput">路由器地址（留空则自动探测）</label>
+        <input id="quickRouterInput" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+               placeholder="例如 192.168.101.1（留空自动探测）">
+        <label for="quickNameInput">本机名称（可选）</label>
+        <input id="quickNameInput" type="text" maxlength="48" autocomplete="off" placeholder="例如 办公室电脑">
+        <button id="quickPairBtn" type="button" class="primary">自动探测并申请授权</button>
+        <div id="quickWaitBox" class="wait-box" hidden>
+          <p id="quickWaitText" class="hint"></p>
+          <div class="row wrap">
+            <button id="openApproveBtn" type="button" class="primary">打开路由器管理页去点“批准配对”</button>
+            <button id="cancelWaitBtn" type="button">取消申请</button>
+          </div>
+        </div>
+        <p id="quickPairError" class="error" role="alert" hidden></p>
+      </div>
+
+      <details id="codePairDetails" class="card fold">
+        <summary>使用 8 位配对码手动配对（备用方式）</summary>
+        <p class="hint">在路由器管理页“异地组网 → 终端配对与授权 → 浏览器助手配对”生成配对码，5 分钟内填到下面。</p>
+        <form id="pairForm" novalidate>
+          <label for="routerInput">路由器地址</label>
+          <input id="routerInput" name="router" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+                 placeholder="例如 192.168.101.1" required>
+          <label for="codeInput">配对码</label>
+          <input id="codeInput" name="code" type="text" autocomplete="one-time-code" spellcheck="false"
+                 placeholder="例如 ABCD-EFGH" required pattern="[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}">
+          <label for="nameInput">本机名称（可选）</label>
+          <input id="nameInput" name="name" type="text" maxlength="48" autocomplete="off" placeholder="例如 办公室电脑">
+          <p class="hint">点“确认配对”后浏览器会询问是否允许访问该路由器地址，只授权这一个地址。</p>
+          <button id="pairBtn" type="submit">确认配对</button>
+          <p id="pairError" class="error" role="alert" hidden></p>
+        </form>
+      </details>
+
+      <button id="pairSidePanelBtn" type="button" class="action-btn">打开 AI 助手（零 Key 助诊）</button>
+    </section>
+
+    <!-- Status messages (loading / auth errors / retry) -->
+    <section id="stateView" hidden>
+      <div class="card state-card">
+        <p id="stateText" class="state-text"></p>
+        <div class="row state-actions">
+          <button id="retryBtn" type="button" hidden>重试</button>
+          <button id="repairBtn" type="button" hidden>重新配对</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Slim single-screen dashboard -->
+    <section id="routeView" hidden>
+      <div id="slowHint" class="warn row-between" hidden>
+        <span id="slowHintText">检测到该网页加载较慢</span>
+        <button id="slowDiagBtn" type="button" class="mini">立即诊断</button>
+      </div>
+
+      <!-- Core site status card (100% aligned with inline route card visual & info density) -->
+      <div id="siteCard" class="card site-card">
+        <div class="site-head">
+          <div class="site-domain-group">
+            <div class="domain" id="domainText"></div>
+            <span id="riskBadge" class="risk-tag" hidden></span>
+          </div>
+          <span id="statusPill" class="status-pill muted">
+            <span class="dot" aria-hidden="true"></span>
+            <span id="statusPillText">检测中</span>
+          </span>
+        </div>
+
+        <div class="site-rows">
+          <!-- Row 1: Exit line + IP (single occurrence) + Copy + Latency -->
+          <div id="exitRow" class="site-row">
+            <span class="site-label">出口</span>
+            <div class="site-val exit-val">
+              <span id="exitLineText" class="exit-line-text"></span>
+              <span id="exitSepDot" class="val-sep" hidden>·</span>
+              <code id="exitIpText" class="exit-ip-code" hidden></code>
+              <button id="copyExitIpBtn" type="button" class="copy-chip" title="点击复制出口落地 IP" hidden>复制</button>
+              <span id="exitLatencyBadge" class="lat-pill" hidden></span>
+            </div>
+          </div>
+
+          <!-- Row 2 (overseas): Geo + IP attribute (single-line truncated + hover title) -->
+          <div id="geoRow" class="site-row" hidden>
+            <span class="site-label">归属</span>
+            <div id="exitGeoText" class="site-val single-line"></div>
+          </div>
+
+          <!-- Row 2-alt (domestic / local): Minimal policy or DNS guard row -->
+          <div id="domesticGuardRow" class="site-row" hidden>
+            <span id="domesticGuardLabel" class="site-label">防护</span>
+            <div id="domesticGuardText" class="site-val single-line"></div>
+          </div>
+
+          <!-- Row 3 (overseas): 4 compact security pills (DNS / WebRTC / IP稳定 / AI地区) -->
+          <div id="securityRow" class="site-row" hidden>
+            <span class="site-label">安全</span>
+            <div id="securityPills" class="site-val sec-pills"></div>
+          </div>
+
+          <!-- Row 4 (overseas, hidden when normal): Environment mismatch + friendly advice -->
+          <div id="envRow" class="site-row" hidden>
+            <span class="site-label">环境</span>
+            <div class="site-val env-val">
+              <span id="envCheckText" class="single-line"></span>
+              <button id="envInfoBtn" type="button" class="env-info-btn" title="查看建议" aria-label="查看环境建议" hidden>ⓘ</button>
+            </div>
+          </div>
+          <div id="envAdviceBox" class="env-advice" hidden></div>
+        </div>
+
+        <p id="ipChangeWarn" class="warn" hidden></p>
+        <p id="pinWarn" class="warn" hidden></p>
+        <p id="unmanagedHint" class="warn" hidden>当前设备尚未纳管，请先在路由器管理页“我的设备”中为本机分配出口线路。</p>
+
+        <!-- Bottom 1-row residential IP lock bar (replaces bulky lock card) -->
+        <div id="lockBar" class="lock-bar" hidden>
+          <span id="lockBarText" class="lock-bar-text"></span>
+          <div class="lock-bar-actions">
+            <button id="guardLockBtn" type="button" class="mini primary" hidden>锁定到海外住宅 IP</button>
+            <button id="guardUnlockBtn" type="button" class="text-btn" hidden>解除</button>
+          </div>
+        </div>
+        <p id="guardLockError" class="error" role="alert" hidden></p>
+      </div>
+
+      <!-- Primary actions: 2 side-by-side buttons -->
+      <div class="primary-actions">
+        <button id="diagActionBtn" type="button" class="primary action-btn">网页异常诊断</button>
+        <button id="openSidePanelBtn" type="button" class="action-btn">打开 AI 助手</button>
+      </div>
+
+      <!-- White-box receipt (shown only after an active lock/unlock/switch change) -->
+      <div id="receiptCard" class="card receipt" hidden aria-live="polite">
+        <div class="receipt-title">已写入按域名多出口分流</div>
+        <p id="receiptSummary"></p>
+        <p class="diff"><span id="receiptBefore"></span><span aria-hidden="true"> → </span><span id="receiptAfter"></span></p>
+        <p id="receiptPath" class="muted"></p>
+        <div class="row wrap">
+          <button id="receiptJumpBtn" type="button" class="mini">前往后台查看</button>
+          <button id="undoBtn" type="button" class="mini">撤回本次修改</button>
+          <button id="reloadBtn" type="button" class="mini primary">刷新验证</button>
+        </div>
+        <p id="undoError" class="error" role="alert" hidden></p>
+      </div>
+
+      <!-- Bottom 1-row collapsed More Tools -->
+      <details id="moreToolsDetails" class="card fold more-tools">
+        <summary class="more-tools-summary">
+          <span class="more-tools-title">
+            <svg class="chevron-ico" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4.5 2.5L8 6L4.5 9.5"></path>
+            </svg>
+            更多工具
+          </span>
+          <span id="moreToolsUsageHint" class="more-tools-hint" hidden></span>
+        </summary>
+
+        <div class="more-tools-body">
+          <!-- Manual exit switch: strictly hidden on high-risk or locked sites -->
+          <form id="switchForm" class="tool-block" novalidate hidden>
+            <label for="targetSelect">手动切换当前域名出口</label>
+            <div class="row switch-row">
+              <select id="targetSelect" required></select>
+              <button id="applyBtn" type="submit" class="mini primary">应用</button>
+            </div>
+            <p id="switchError" class="error" role="alert" hidden></p>
+          </form>
+
+          <!-- Pure-white on-demand page element cleaner (user-defined CSS selectors only) -->
+          <div id="cleanerSection" class="tool-block" hidden>
+            <div class="tool-block-head"><strong>网页元素净化（当前域名）</strong></div>
+            <p class="hint">纯用户自定义 CSS 选择器，默认无任何预置规则，按需作用于当前网页。</p>
+            <div class="row cleaner-input-row">
+              <input id="cleanerSelectorInput" type="text" autocomplete="off" spellcheck="false"
+                     placeholder="输入 CSS 选择器，如 .promo-banner">
+              <button id="cleanerAddBtn" type="button" class="mini primary">添加</button>
+            </div>
+            <div id="cleanerSelectorList" class="cleaner-list"></div>
+            <div class="row wrap">
+              <button id="cleanerToggleBtn" type="button" class="mini">开启净化</button>
+              <button id="cleanerClearBtn" type="button" class="mini">清空本域名规则</button>
+            </div>
+            <p id="cleanerStatus" class="hint" hidden></p>
+            <p id="cleanerError" class="error" role="alert" hidden></p>
+          </div>
+
+          <!-- This device's AI usage today (no admin router detail link) -->
+          <div id="aiUsageSection" class="tool-block" aria-live="polite">
+            <div class="tool-block-head"><strong>今日 AI 用量</strong></div>
+            <dl id="aiUsageNumbers" class="kv usage-kv" hidden>
+              <dt>花费</dt><dd id="aiUsageCost"></dd>
+              <dt>请求数</dt><dd id="aiUsageRequests"></dd>
+              <dt>缓存命中率</dt><dd id="aiUsageHitRate" title="提示词缓存命中率，按 token 计算"></dd>
+              <dt>缓存省下</dt><dd id="aiUsageSaved"></dd>
+            </dl>
+            <p id="aiUsageReason" class="hint" hidden></p>
+            <p id="aiUsagePartial" class="hint" hidden>今天调用较多，此处只统计了最近一部分记录。</p>
+            <p id="aiUsageMeta" class="muted"></p>
+          </div>
+        </div>
+      </details>
+    </section>
+  </main>
+</body>
+</html>

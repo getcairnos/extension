@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+<rect width="512" height="512" rx="112" fill="#FFFFFF"/>
+<defs>
+  <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="70.0" y1="0" x2="442.0" y2="0">
+    <stop offset="0" stop-color="#0891B2"/>
+    <stop offset="1" stop-color="#2563EB"/>
+  </linearGradient>
+  <radialGradient id="g-halo" gradientUnits="userSpaceOnUse" cx="256.0" cy="256.0" r="256.0">
+    <stop offset="0" stop-color="#0891B2" stop-opacity="0.34"/>
+    <stop offset="0.55" stop-color="#2563EB" stop-opacity="0.13"/>
+    <stop offset="1" stop-color="#2563EB" stop-opacity="0"/>
+  </radialGradient>
+</defs>
+<circle cx="256.0" cy="256.0" r="256.0" fill="url(#g-halo)"/>
+<g stroke="url(#g)">
+  <path d="M 230.0 75.0 A 52.0 52.0 0 0 1 282.0 75.0 L 399.8 143.0 A 52.0 52.0 0 0 1 425.7 188.0 L 425.7 324.0 A 52.0 52.0 0 0 1 399.8 369.0 L 282.0 437.0 A 52.0 52.0 0 0 1 230.0 437.0 L 112.2 369.0 A 52.0 52.0 0 0 1 86.3 324.0 L 86.3 188.0 A 52.0 52.0 0 0 1 112.2 143.0 Z" fill="none" stroke-width="26.0" stroke-linejoin="round"/>
+  <path d="M 170.0 158.0 L 229.0 184.0 L 229.0 268.0 L 170.0 294.0 Z" fill="none" stroke-width="18.0" stroke-linejoin="round"/>
+  <path d="M 342.0 158.0 L 283.0 184.0 L 283.0 268.0 L 342.0 294.0 Z" fill="none" stroke-width="18.0" stroke-linejoin="round"/>
+</g>
+<g>
+  <circle cx="252.8" cy="200.0" r="6.0" fill="url(#g)"/>
+  <circle cx="252.8" cy="219.0" r="7.6" fill="url(#g)"/>
+  <circle cx="248.2" cy="238.0" r="9.2" fill="url(#g)"/>
+  <circle cx="263.5" cy="257.0" r="10.8" fill="url(#g)"/>
+  <circle cx="251.9" cy="276.0" r="12.4" fill="url(#g)"/>
+  <circle cx="257.1" cy="329.9" r="10.3" fill="url(#g)"/>
+  <circle cx="254.9" cy="348.4" r="9.0" fill="url(#g)"/>
+  <circle cx="257.3" cy="374.0" r="7.3" fill="url(#g)"/>
+  <circle cx="228.3" cy="319.1" r="10.3" fill="url(#g)"/>
+  <circle cx="212.4" cy="331.3" r="9.0" fill="url(#g)"/>
+  <circle cx="190.1" cy="347.2" r="7.3" fill="url(#g)"/>
+  <circle cx="283.2" cy="321.3" r="10.3" fill="url(#g)"/>
+  <circle cx="299.6" cy="333.5" r="9.0" fill="url(#g)"/>
+  <circle cx="323.3" cy="346.5" r="7.3" fill="url(#g)"/>
+</g>
+<g>
+  <circle cx="263.5" cy="257.0" r="5.0" fill="#F0FDFF"/>
+  <circle cx="251.9" cy="276.0" r="5.7" fill="#F0FDFF"/>
+  <circle cx="257.1" cy="329.9" r="4.7" fill="#F0FDFF"/>
+  <circle cx="228.3" cy="319.1" r="4.7" fill="#F0FDFF"/>
+  <circle cx="283.2" cy="321.3" r="4.7" fill="#F0FDFF"/>
+</g>
+<circle cx="256.0" cy="302.0" r="15.0" fill="#1E3A8A"/>
+</svg>

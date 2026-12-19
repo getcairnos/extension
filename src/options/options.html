@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>成蹊 AI 助手 · 设置</title>
+  <link rel="stylesheet" href="../styles/cairn-tokens.css">
+  <link rel="stylesheet" href="options.css">
+  <script type="module" src="options.js"></script>
+  <script type="module" src="options-open-api.js"></script>
+</head>
+<body>
+  <main class="wrap">
+    <header class="page-head">
+      <picture class="brand-logo-pic">
+        <source srcset="../../icons/cairn-icon-dark.svg" media="(prefers-color-scheme: dark)">
+        <img class="brand-logo" src="../../icons/cairn-icon-light.svg" alt="" width="28" height="28">
+      </picture>
+      <h1>成蹊 AI 助手 · 设置</h1>
+    </header>
+
+    <!-- Local device pairing info, self-rename & unpair -->
+    <section id="pairingSection" class="card" aria-labelledby="pairingTitle">
+      <div class="row-between">
+        <h2 id="pairingTitle">本机连接与配对</h2>
+        <span id="pairingBadge" class="badge">检测中</span>
+      </div>
+      <div id="pairingPairedView" hidden>
+        <div class="tpl">
+          <div class="tpl-main">
+            <span id="pairedAs" class="tpl-name"></span>
+            <span id="pairedRouter" class="tpl-meta"></span>
+          </div>
+          <div class="tpl-actions">
+            <button id="renameSelfBtn" type="button">改名</button>
+            <button id="forgetBtn" type="button" class="danger-btn">解除配对</button>
+          </div>
+        </div>
+        <div id="renameSelfBox" class="rename-self-box" hidden>
+          <div class="add-row">
+            <input id="renameSelfInput" type="text" maxlength="48" autocomplete="off" placeholder="输入浏览器名称">
+            <button id="renameSelfSaveBtn" type="button" class="primary">保存</button>
+            <button id="renameSelfCancelBtn" type="button">取消</button>
+          </div>
+          <p id="renameSelfError" class="error" role="alert" hidden></p>
+        </div>
+      </div>
+      <p id="pairingUnpairedHint" class="hint" hidden>当前尚未与局域网成蹊路由器配对，请点击浏览器工具栏“成蹊 AI 助手”图标完成免码授权。</p>
+      <p id="pairingStatus" class="status" hidden aria-live="polite"></p>
+    </section>
+
+    <!-- Auto-floating exit IP capsule preference -->
+    <section id="capsulePrefSection" class="card" aria-labelledby="capsulePrefTitle">
+      <div class="row-between">
+        <h2 id="capsulePrefTitle">页面角落自动浮层提示</h2>
+        <label class="switch">
+          <input id="autoCapsuleToggle" type="checkbox" checked>
+          <span id="autoCapsuleText">已开启</span>
+        </label>
+      </div>
+      <p class="hint">登录页 / 风控站 / IP 变更自动浮出出口提示，帮助在输入账号或触发风控前及时核对当前落地 IP。</p>
+      <div id="capsulePermBox" class="perm-box" hidden>
+        <p class="hint">开启页面角落自动浮层需授予网页提示权限（仅在本地浏览器生效，不上传浏览记录）。</p>
+        <div class="tpl-actions">
+          <button id="grantSitePermBtn" type="button" class="primary">授权页面浮层提示</button>
+        </div>
+      </div>
+      <p id="capsulePermStatus" class="status" hidden></p>
+    </section>
+
+    <section class="card" aria-labelledby="residentTitle">
+      <div class="row-between">
+        <h2 id="residentTitle">常驻模式</h2>
+        <label class="switch">
+          <input id="residentToggle" type="checkbox">
+          <span id="residentToggleText">已关闭</span>
+        </label>
+      </div>
+      <p class="hint">适合 24 小时开机的电脑：打开后，路由器可以请这台电脑在后台标签页打开下面已允许的官方后台页面，读出页面上的数字交回路由器。</p>
+      <ul class="hint rules">
+        <li>只打开扩展内置白名单里的页面，路由器只能指定模板，不能给网址或脚本。</li>
+        <li>只看不改：只点模板里写死的查看类控件（比如把时间范围切到“今天”），不充值、不编辑、不提交、不导出，不填写任何内容，不读 Cookie 和密码；读完立刻关掉标签页，最长 60 秒。</li>
+        <li>碰到登录页或人机验证就停下报告，不重试、不自动登录。</li>
+        <li>读数只交给局域网里的路由器，不上传其它地方。</li>
+      </ul>
+      <p id="residentStatus" class="status" hidden aria-live="polite"></p>
+    </section>
+
+    <section class="card" aria-labelledby="tplTitle">
+      <h2 id="tplTitle">允许读取的页面</h2>
+      <p class="hint">每一项都要单独点“允许”，浏览器会请你确认该网站的访问权限；随时可以撤销。没允许的项目路由器派来也一律拒绝。读取前请先在这台电脑的浏览器里登录对应网站。</p>
+      <div id="tplList" class="tpl-list"></div>
+      <p id="tplError" class="error" role="alert" hidden></p>
+    </section>
+
+    <section class="card" aria-labelledby="siteTitle">
+      <h2 id="siteTitle">允许交互查看的站点</h2>
+      <p class="hint">允许后，路由器上的 AI 可以请这台电脑在该站点内只读查看：在站内允许查看的页面之间切换，点 Tab、下拉、筛选、展开、翻页这类查看控件，读出页面文字。同样受上面“常驻模式”开关控制，默认都不允许，随时可以撤销。</p>
+      <ul class="hint rules">
+        <li>只在扩展内置的站点和页面范围内，跳出站点或进到 API Key、充值、设置等页面立即停止。</li>
+        <li>充值、删除、创建、编辑、导出、退出登录等按钮一律拒绝，不输入文字、不提交表单。</li>
+        <li>回传前去掉 API Key、卡号、手机号、邮箱等敏感内容，页面文字按不可信数据交给路由器。</li>
+      </ul>
+      <div id="siteList" class="tpl-list"></div>
+      <p id="siteError" class="error" role="alert" hidden></p>
+    </section>
+
+    <section class="card" aria-labelledby="openApiTitle">
+      <h2 id="openApiTitle">开放接口（给局域网里的程序只读浏览）</h2>
+      <p class="hint">常驻模式开启时，路由器管理员授权过的程序（比如电脑上的 AI 工具）可以请这台电脑的浏览器只读浏览下面列出的网站：在后台打开网址、读页面文字和结构、截当前画面。同样受上面“常驻模式”开关控制，关掉常驻模式会立即关闭程序打开的所有标签页。</p>
+      <ul class="hint rules">
+        <li>只能在后台打开和读取下面允许的网站，打开时去掉网址里的查询参数；程序默认只能读它自己打开的标签页，你自己开的标签页要在该网站上单独勾选才可读。</li>
+        <li>只读：不点击、不输入、不提交，不运行程序给的脚本，不读 Cookie、存储、密码和输入框里的内容。</li>
+        <li>浏览器内部页、扩展页、路由器后台、密码管理、支付页面，以及退出登录、导出、下载、删除、密钥这类地址一律拒绝。</li>
+        <li>截图是当前画面原样，不做脱敏；只截在前台显示的标签页。</li>
+        <li>每个程序最多同时开 5 个标签页，30 分钟不用自动关闭；读取时扩展图标显示“读”。</li>
+        <li>访问记录只记时间、程序、动作、网站和结果，不记页面内容，最近 200 条可在下方“外部程序访问记录”查看。</li>
+      </ul>
+      <form id="openApiAdd" class="add-row">
+        <input id="openApiSite" type="text" placeholder="example.com 或 *.example.com" aria-label="要允许的网站" autocomplete="off" spellcheck="false">
+        <button type="submit" class="primary">允许这个网站</button>
+      </form>
+      <div id="openApiList" class="tpl-list"></div>
+      <p id="openApiError" class="error" role="alert" hidden></p>
+    </section>
+
+    <!-- Browser open API access log (moved from Popup) -->
+    <section id="openApiLogSection" class="card" aria-labelledby="openApiLogTitle">
+      <h2 id="openApiLogTitle">外部程序访问记录</h2>
+      <p id="openApiSummary" class="hint"></p>
+      <ol id="openApiLog" class="access-log"></ol>
+    </section>
+  </main>
+</body>
+</html>

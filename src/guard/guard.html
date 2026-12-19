@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>成蹊 AI 助手 · 防风控发包前拦截</title>
+  <link rel="stylesheet" href="../styles/cairn-tokens.css">
+  <link rel="stylesheet" href="guard.css">
+  <script type="module" src="guard.js"></script>
+</head>
+<body>
+  <main class="guard-shell">
+    <section class="guard-card">
+      <header class="guard-head">
+        <div class="brand-row">
+          <picture class="brand-logo-pic">
+            <source srcset="../../icons/cairn-icon-dark.svg" media="(prefers-color-scheme: dark)">
+            <img class="brand-logo" src="../../icons/cairn-icon-light.svg" alt="" width="30" height="30">
+          </picture>
+          <div>
+            <div class="brand-name">成蹊 AI 助手 · 防风控航前安检</div>
+            <div id="serviceGroupBadge" class="sub-badge" hidden></div>
+          </div>
+        </div>
+        <span id="reasonPill" class="pill danger">已严格拦截</span>
+      </header>
+
+      <h1 id="guardTitle" class="guard-title">检测到潜在出口风控风险，已暂停打开页面</h1>
+      <p id="guardMessage" class="guard-msg"></p>
+
+      <dl class="guard-kv">
+        <dt>目标站点</dt>
+        <dd><code id="targetDomain">-</code></dd>
+        <dt>当前命中出口</dt>
+        <dd id="matchedPolicy">-</dd>
+        <dt id="ipCompareLabel" hidden>出口 IP 变化</dt>
+        <dd id="ipCompareValue" hidden></dd>
+        <dt id="relatedLabel" hidden>同组关联域名</dt>
+        <dd id="relatedList" hidden></dd>
+      </dl>
+
+      <div id="lockOptionRow" class="lock-opt" hidden>
+        <label class="check-row">
+          <input id="includeRelatedChk" type="checkbox" checked>
+          <span>同步锁定同组关联域名（确保主站、认证与静态资源同进同出，不被拆散分流）</span>
+        </label>
+      </div>
+
+      <div class="actions">
+        <button id="lockAndOpenBtn" type="button" class="btn primary">立即锁定到海外住宅 IP 并重新打开</button>
+        <button id="allowOnceBtn" type="button" class="btn">我知晓风险，本次临时放行</button>
+        <button id="openRouterBtn" type="button" class="btn ghost">去路由器后台排查</button>
+      </div>
+
+      <div id="receiptBox" class="receipt-box" hidden aria-live="polite">
+        <div class="receipt-title">已写入路由器唯一真源分流规则（白盒回执）</div>
+        <p id="receiptText" class="receipt-text"></p>
+        <div class="actions-inline">
+          <button id="undoLockBtn" type="button" class="btn small">撤回本次修改</button>
+          <button id="proceedNowBtn" type="button" class="btn small primary">立即打开原网页</button>
+        </div>
+      </div>
+
+      <p id="guardError" class="error-box" role="alert" hidden></p>
+    </section>
+  </main>
+</body>
+</html>

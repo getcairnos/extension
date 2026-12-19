@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>成蹊 AI 助手</title>
+  <link rel="stylesheet" href="../styles/cairn-tokens.css">
+  <link rel="stylesheet" href="sidepanel.css">
+  <script type="module" src="sidepanel.js"></script>
+</head>
+<body>
+  <header class="sp-header">
+    <div class="sp-title-group">
+      <picture class="brand-logo-pic">
+        <source srcset="../../icons/cairn-icon-dark.svg" media="(prefers-color-scheme: dark)">
+        <img class="brand-logo" src="../../icons/cairn-icon-light.svg" alt="" width="22" height="22">
+      </picture>
+      <h1>成蹊 AI 助手</h1>
+      <span id="brainBadge" class="badge">检测中</span>
+    </div>
+    <button id="refreshAllBtn" type="button" class="mini" title="刷新当前标签页与路由器状态">刷新</button>
+  </header>
+
+  <p id="residentLine" class="resident-line" hidden>
+    <span id="residentText"></span>
+  </p>
+
+  <!-- Active tab context capsule -->
+  <section id="tabCapsule" class="capsule" aria-label="当前标签页上下文">
+    <div class="capsule-top">
+      <strong id="tabDomain" class="capsule-domain">正在读取当前标签页…</strong>
+      <span id="tabTierBadge" class="badge" hidden></span>
+    </div>
+    <div id="tabMeta" class="capsule-meta muted"></div>
+    <div id="tabL7Note" class="capsule-warn" hidden></div>
+    <!-- Anomaly quick-diagnosis chips (moved from Popup) -->
+    <div id="anomalyQuickBar" class="anomaly-bar" aria-label="网页异常快捷诊断">
+      <button type="button" class="chip anomaly-chip" data-signal="timeout" data-quick-prompt="当前网页打不开或加载超时，请结合当前域名出口、DNS 与路由状态帮我诊断原因。">打不开/超时</button>
+      <button type="button" class="chip anomaly-chip" data-signal="blocked_403" data-quick-prompt="当前网页返回 403 或触发风控验证，请结合当前出口 IP、线路属性与关联域名帮我排查。">403/风控验证</button>
+      <button type="button" class="chip anomaly-chip" data-signal="region_mismatch" data-quick-prompt="当前网页提示地区不对或地区受限，请检查当前域名出口地区与分流策略。">地区不对</button>
+      <button id="spSubDiagBtn" type="button" class="chip anomaly-chip">深度诊断卡顿子域名</button>
+    </div>
+    <div id="spSubDiagBox" class="sub-diag-box" hidden>
+      <div class="row-between">
+        <span id="spSubDiagSummary" class="hint"></span>
+        <button id="spSubDiagCloseBtn" type="button" class="link">收起</button>
+      </div>
+      <div id="spSubHostList" class="sub-host-list"></div>
+      <div class="row wrap">
+        <button id="spSubAskAiBtn" type="button" class="mini primary" hidden>让 AI 分析这些卡顿子域名</button>
+      </div>
+    </div>
+    <p id="spDiagError" class="error" role="alert" hidden></p>
+  </section>
+
+  <!-- Unpaired guidance & inline code-free pairing -->
+  <section id="unpairedBanner" class="card warn-card" hidden>
+    <p class="lead"><strong>尚未与局域网成蹊路由器配对</strong></p>
+    <p class="hint">点击下方按钮自动探测局域网路由器并申请免码授权，审批通过后即可直连路由器 AI 大脑并查看实时出口；当前也可先使用下方零 Key 网页版借力助诊。</p>
+    <input id="spRouterInput" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+           placeholder="路由器地址（留空自动探测，如 192.168.101.1）">
+    <div class="row wrap">
+      <button id="spQuickPairBtn" type="button" class="primary">自动探测并申请授权</button>
+      <button id="recheckPairBtn" type="button">重新检测</button>
+    </div>
+    <div id="spPairWaitBox" class="wait-box" hidden>
+      <p id="spPairWaitText" class="hint"></p>
+      <div class="row wrap">
+        <button id="spOpenApproveBtn" type="button" class="primary">打开路由器管理页去点“允许”</button>
+        <button id="spCancelWaitBtn" type="button" class="mini">取消</button>
+      </div>
+    </div>
+    <p id="spPairStatus" class="hint" hidden aria-live="polite"></p>
+  </section>
+
+  <!-- L3 zero-key web AI assist primary card (shown prominently when unpaired or l3_web_only) -->
+  <section id="l3PrimaryCard" class="card" hidden>
+    <div class="row-between">
+      <strong>零 Key 网页版借力助诊</strong>
+      <span class="badge transit">零封号风险</span>
+    </div>
+    <p id="l3Hint" class="hint">路由器暂未接入算力机或云端 Key，已自动生成脱敏诊断上下文（零密码/零密钥）。点击任意已登录 AI 网页版，自动复制并尝试预填输入框，由你亲自确认发送。</p>
+    <input id="l3QuestionInput" type="text" maxlength="200" autocomplete="off"
+           placeholder="可选：补充现象，例如 网页一直转圈 / 返回 403">
+    <div class="web-ai-grid" data-web-ai-grid>
+      <button type="button" class="web-ai-btn" data-platform="deepseek">DeepSeek</button>
+    </div>
+    <div class="row wrap">
+      <button id="l3CopyOnlyBtn" type="button" class="mini">仅复制脱敏诊断上下文</button>
+      <button id="openRouterAiSettingsBtn" type="button" class="link" hidden>去路由器接入算力机 / 模型</button>
+    </div>
+    <p id="l3Status" class="hint" hidden aria-live="polite"></p>
+  </section>
+
+  <!-- L1 / L2 Router AI Brain Chat Area -->
+  <section id="chatSection" class="chat-section" hidden>
+    <div id="brainInfoBar" class="brain-bar">
+      <span id="brainSummary" class="muted"></span>
+      <button id="clearChatBtn" type="button" class="link">清空对话</button>
+    </div>
+
+    <div class="quick-chips" aria-label="快捷提问">
+      <button type="button" class="chip" data-quick-prompt="请帮我检查当前网站的 DNS 解析与路由状态。">检查当前网站路由与 DNS</button>
+      <button type="button" class="chip" data-quick-prompt="检查当前路由器和本机网络环境是否正常。">检查本机网络环境</button>
+    </div>
+
+    <div id="chatMessages" class="chat-messages" role="log" aria-live="polite"></div>
+
+    <form id="chatForm" class="chat-form" novalidate>
+      <textarea id="chatInput" rows="2" maxlength="2000" placeholder="向 AI 助手提问（Enter 发送，Shift+Enter 换行）…"></textarea>
+      <div class="chat-form-foot">
+        <span id="chatError" class="error" role="alert" hidden></span>
+        <div class="chat-form-actions">
+          <button id="stopBtn" type="button" class="stop-btn" hidden>停止</button>
+          <button id="sendBtn" type="submit" class="primary">发送</button>
+        </div>
+      </div>
+    </form>
+
+    <!-- Collapsible L3 web AI fallback when L1/L2 is ready -->
+    <details id="l3Fold" class="card fold">
+      <summary>转用已登录 AI 网页版（零 Key 助诊）</summary>
+      <p class="hint">将当前网页与路由器脱敏诊断摘要带入你已登录的 AI 网页版（自动复制 + 尝试预填，100% 人工确认发送）。</p>
+      <div class="web-ai-grid" data-web-ai-grid>
+        <button type="button" class="web-ai-btn" data-platform="deepseek">DeepSeek</button>
+      </div>
+      <p id="l3FoldStatus" class="hint" hidden aria-live="polite"></p>
+    </details>
+  </section>
+</body>
+</html>
