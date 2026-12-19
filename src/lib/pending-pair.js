@@ -2,7 +2,7 @@
 // Lives in chrome.storage.local so closing the popup when switching to the router WebUI
 // never interrupts approval polling; background.js drives the poll via interval + chrome.alarms.
 
-import { defaultClientName } from "./router-api.js";
+import { defaultClientName, normalizePairingRole } from "./router-api.js";
 
 export const PENDING_PAIR_KEY = "pending_pair_v1";
 export const PENDING_PAIR_NOTICE_KEY = "pending_pair_notice";
@@ -81,6 +81,7 @@ export async function pollPendingPairOnce({
       pairingId: st.pairing_id,
       deviceIp: st.device_ip,
       name: st.name || pending.deviceName || defaultClientName(instId),
+      role: normalizePairingRole(st.role),
     };
     await savePairing(pairing);
     await clearPending();

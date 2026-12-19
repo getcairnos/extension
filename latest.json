@@ -1,0 +1,9 @@
+{
+  "version": "3.6.22",
+  "download_url": "https://github.com/getcairnos/extension/releases/download/v3.6.22/cairn-browser-assistant-v3.6.22.zip",
+  "sha256": "5ff3cf49a96a8c2e5af52ecba1bb5dad014826492d068efdecd58cf14e63204e",
+  "size_bytes": 213424,
+  "updated_at": "2026-12-19T06:33:41.792Z",
+  "release_url": "https://github.com/getcairnos/extension/releases/tag/v3.6.22",
+  "notes": "Adaptive Light/Dark theme (auto-follow OS + manual override) & pure-white release packaging."
+}

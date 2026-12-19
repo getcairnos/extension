@@ -17,8 +17,10 @@ const DEFAULT_CONTEXTS = ["page", "selection"];
 
 // buildContextMenuSpecs returns the ordered chrome.contextMenus.create descriptors:
 // 5 in-place closed-loop actions + 1 separator directly under the root menu.
-export function buildContextMenuSpecs() {
-  return [
+// For read-only "member" pairings, write-only MENU_LOCK_RESIDENTIAL is omitted.
+export function buildContextMenuSpecs({ role = "admin" } = {}) {
+  const isMember = String(role || "").trim().toLowerCase() === "member";
+  const items = [
     {
       id: MENU_ROOT,
       title: "成蹊 AI 助手",
@@ -30,12 +32,16 @@ export function buildContextMenuSpecs() {
       title: "查看当前网站分流详情",
       contexts: [...DEFAULT_CONTEXTS],
     },
-    {
+  ];
+  if (!isMember) {
+    items.push({
       id: MENU_LOCK_RESIDENTIAL,
       parentId: MENU_ROOT,
       title: "锁定当前站到海外住宅 IP",
       contexts: [...DEFAULT_CONTEXTS],
-    },
+    });
+  }
+  items.push(
     {
       id: MENU_DIAGNOSE_PAGE,
       parentId: MENU_ROOT,
@@ -60,7 +66,8 @@ export function buildContextMenuSpecs() {
       title: "打开 AI 助手",
       contexts: [...DEFAULT_CONTEXTS],
     },
-  ];
+  );
+  return items;
 }
 
 // evaluateSafeResidentialLock guarantees one-way safe locking from the context menu / inline card:
@@ -695,10 +702,20 @@ function normalizeWebRTCItem(
       return { key: "webrtc", label: "WebRTC", title: "WebRTC 已禁用，未暴露本地 IP", tone: "ok" };
     }
     if (st === "protected") {
-      return { key: "webrtc", label: "WebRTC", title: "WebRTC 未暴露本地 IP", tone: "ok" };
+      const title = webrtcStatus.policyProtected
+        ? String(webrtcStatus.title || "已开启浏览器 WebRTC 防泄露（仅允许代理 UDP），未暴露本地 IP")
+        : "WebRTC 未暴露本地 IP";
+      return { key: "webrtc", label: "WebRTC", title, tone: "ok" };
     }
     if (st === "leaked") {
-      return { key: "webrtc", label: "WebRTC", title: "WebRTC 暴露本地 IP，存在本地地址泄露风险", tone: "warn" };
+      const item = {
+        key: "webrtc",
+        label: "WebRTC",
+        title: String(webrtcStatus.title || "WebRTC 暴露本地 IP，存在本地地址泄露风险"),
+        tone: "warn",
+      };
+      if (webrtcStatus.actionable) item.actionable = true;
+      return item;
     }
     const label = String(webrtcStatus.label || "").trim();
     const title = String(webrtcStatus.title || label || defaultTitle).trim();
@@ -1468,7 +1485,60 @@ export function showCairnRouteCardInPage(initialPayload) {
   };
 
   const render = (data) => {
+    const themePref = data && (data.theme === "light" || data.theme === "dark") ? data.theme : "auto";
+    if (themePref === "light" || themePref === "dark") {
+      hostEl.setAttribute("data-theme", themePref);
+    } else {
+      hostEl.removeAttribute("data-theme");
+    }
     shadow.innerHTML = "";
+    const lightRules = `
+        .card {
+          background: rgba(255, 255, 255, 0.96);
+          border-color: #e2e8f0;
+          box-shadow: 0 10px 30px -6px rgba(9, 9, 11, 0.16), 0 4px 12px rgba(9, 9, 11, 0.08);
+          color: #0f172b;
+        }
+        .brand, .label, .close-x, .btn.ghost { color: #526075; }
+        .domain { color: #0f172b; }
+        .val { color: #2d384d; }
+        .close-x:hover, .btn.ghost:hover { color: #0f172b; background: #f8fafc; }
+        .rows { border-color: #e2e8f0; }
+        .pill.ok { background: rgba(4, 120, 87, 0.12); color: #047857; border-color: rgba(4, 120, 87, 0.28); }
+        .pill.warn { background: rgba(255, 178, 36, 0.16); color: #b45309; border-color: rgba(180, 83, 9, 0.28); }
+        .pill.error { background: rgba(229, 72, 77, 0.12); color: #b91c1c; border-color: rgba(229, 72, 77, 0.30); }
+        .pill.muted { background: #f8fafc; color: #526075; border-color: #e2e8f0; }
+        .pill.muted .dot { background: #526075; }
+        .risk-tag.high { background: rgba(255, 178, 36, 0.16); color: #b45309; border-color: rgba(180, 83, 9, 0.30); }
+        .risk-tag.normal { background: #f8fafc; color: #526075; border-color: #e2e8f0; }
+        .val.ok { color: #047857; }
+        .val.info { color: #b45309; }
+        .val.warn { color: #b45309; }
+        .val.error { color: #b91c1c; }
+        .val.muted { color: #526075; }
+        .env-info-btn:hover { background: #f1f5f9; }
+        .env-advice.info { background: rgba(255, 178, 36, 0.12); border-color: rgba(180, 83, 9, 0.24); color: #b45309; }
+        .env-advice.warn { background: rgba(255, 178, 36, 0.16); border-color: rgba(180, 83, 9, 0.30); color: #b45309; }
+        .seg { background: #f8fafc; border-color: #e2e8f0; color: #526075; }
+        .seg.ok { background: rgba(4, 120, 87, 0.12); border-color: rgba(4, 120, 87, 0.28); color: #047857; }
+        .seg.warn { background: rgba(255, 178, 36, 0.16); border-color: rgba(180, 83, 9, 0.28); color: #b45309; }
+        .seg.error { background: rgba(229, 72, 77, 0.12); border-color: rgba(229, 72, 77, 0.30); color: #b91c1c; }
+        .seg.muted { background: #f8fafc; border-color: #e2e8f0; color: #526075; }
+        .copy-chip { background: #f8fafc; border-color: #e2e8f0; color: #526075; }
+        .copy-chip.copied { background: rgba(4, 120, 87, 0.12); border-color: rgba(4, 120, 87, 0.28); color: #047857; }
+        .notice { background: rgba(37, 99, 235, 0.11); border-color: rgba(37, 99, 235, 0.28); color: #1d4ed8; }
+        .notice.ok { background: rgba(4, 120, 87, 0.12); border-color: rgba(4, 120, 87, 0.28); color: #047857; }
+        .notice.warn { background: rgba(255, 178, 36, 0.16); border-color: rgba(180, 83, 9, 0.28); color: #b45309; }
+        .notice.error { background: rgba(229, 72, 77, 0.12); border-color: rgba(229, 72, 77, 0.30); color: #b91c1c; }
+        .btn {
+          background: #f8fafc;
+          border-color: #cbd5e1;
+          color: #0f172b;
+        }
+        .btn:hover:not(:disabled) { background: #e2e8f0; }
+        .btn.primary { background: #2563eb; border-color: transparent; color: #ffffff; }
+        .btn.primary:hover:not(:disabled) { background: #1d4ed8; }
+    `;
     const style = document.createElement("style");
     style.textContent = `
       :host {
@@ -1828,53 +1898,7 @@ export function showCairnRouteCardInPage(initialPayload) {
         padding: 0 10px;
       }
       .btn.ghost:hover { color: #ffffff; background: rgba(255, 255, 255, 0.06); }
-      @media (prefers-color-scheme: light) {
-        .card {
-          background: rgba(255, 255, 255, 0.96);
-          border-color: #e2e8f0;
-          box-shadow: 0 10px 30px -6px rgba(9, 9, 11, 0.16), 0 4px 12px rgba(9, 9, 11, 0.08);
-          color: #0f172b;
-        }
-        .brand, .label, .close-x, .btn.ghost { color: #526075; }
-        .domain { color: #0f172b; }
-        .val { color: #2d384d; }
-        .close-x:hover, .btn.ghost:hover { color: #0f172b; background: #f8fafc; }
-        .rows { border-color: #e2e8f0; }
-        .pill.ok { background: rgba(4, 120, 87, 0.12); color: #047857; border-color: rgba(4, 120, 87, 0.28); }
-        .pill.warn { background: rgba(255, 178, 36, 0.16); color: #b45309; border-color: rgba(180, 83, 9, 0.28); }
-        .pill.error { background: rgba(229, 72, 77, 0.12); color: #b91c1c; border-color: rgba(229, 72, 77, 0.30); }
-        .pill.muted { background: #f8fafc; color: #526075; border-color: #e2e8f0; }
-        .pill.muted .dot { background: #526075; }
-        .risk-tag.high { background: rgba(255, 178, 36, 0.16); color: #b45309; border-color: rgba(180, 83, 9, 0.30); }
-        .risk-tag.normal { background: #f8fafc; color: #526075; border-color: #e2e8f0; }
-        .val.ok { color: #047857; }
-        .val.info { color: #b45309; }
-        .val.warn { color: #b45309; }
-        .val.error { color: #b91c1c; }
-        .val.muted { color: #526075; }
-        .env-info-btn:hover { background: #f1f5f9; }
-        .env-advice.info { background: rgba(255, 178, 36, 0.12); border-color: rgba(180, 83, 9, 0.24); color: #b45309; }
-        .env-advice.warn { background: rgba(255, 178, 36, 0.16); border-color: rgba(180, 83, 9, 0.30); color: #b45309; }
-        .seg { background: #f8fafc; border-color: #e2e8f0; color: #526075; }
-        .seg.ok { background: rgba(4, 120, 87, 0.12); border-color: rgba(4, 120, 87, 0.28); color: #047857; }
-        .seg.warn { background: rgba(255, 178, 36, 0.16); border-color: rgba(180, 83, 9, 0.28); color: #b45309; }
-        .seg.error { background: rgba(229, 72, 77, 0.12); border-color: rgba(229, 72, 77, 0.30); color: #b91c1c; }
-        .seg.muted { background: #f8fafc; border-color: #e2e8f0; color: #526075; }
-        .copy-chip { background: #f8fafc; border-color: #e2e8f0; color: #526075; }
-        .copy-chip.copied { background: rgba(4, 120, 87, 0.12); border-color: rgba(4, 120, 87, 0.28); color: #047857; }
-        .notice { background: rgba(37, 99, 235, 0.11); border-color: rgba(37, 99, 235, 0.28); color: #1d4ed8; }
-        .notice.ok { background: rgba(4, 120, 87, 0.12); border-color: rgba(4, 120, 87, 0.28); color: #047857; }
-        .notice.warn { background: rgba(255, 178, 36, 0.16); border-color: rgba(180, 83, 9, 0.28); color: #b45309; }
-        .notice.error { background: rgba(229, 72, 77, 0.12); border-color: rgba(229, 72, 77, 0.30); color: #b91c1c; }
-        .btn {
-          background: #f8fafc;
-          border-color: #cbd5e1;
-          color: #0f172b;
-        }
-        .btn:hover:not(:disabled) { background: #e2e8f0; }
-        .btn.primary { background: #2563eb; border-color: transparent; color: #ffffff; }
-        .btn.primary:hover:not(:disabled) { background: #1d4ed8; }
-      }
+      ${themePref === "light" ? lightRules : themePref === "dark" ? "" : `@media (prefers-color-scheme: light) {${lightRules}}`}
     `;
 
     const card = document.createElement("div");
@@ -2231,6 +2255,12 @@ export function showCairnToastInPage(payload) {
     document.documentElement.appendChild(hostEl);
   }
   const shadow = hostEl.shadowRoot || hostEl.attachShadow({ mode: "open" });
+  const themePref = payload.theme === "light" || payload.theme === "dark" ? payload.theme : "auto";
+  if (themePref === "light" || themePref === "dark") {
+    hostEl.setAttribute("data-theme", themePref);
+  } else {
+    hostEl.removeAttribute("data-theme");
+  }
   const tone = String(payload.tone || "info");
   const accent =
     tone === "ok" ? "#30a46c" : tone === "warn" ? "#ffb224" : tone === "error" ? "#e5484d" : "#4d8eff";
@@ -2252,6 +2282,17 @@ export function showCairnToastInPage(payload) {
           : "rgba(37, 99, 235, 0.30)";
 
   shadow.innerHTML = "";
+  const toastLightRules = `
+      .box {
+        background: rgba(255, 255, 255, 0.96);
+        border-color: ${lightBorder};
+        color: #0f172b;
+        box-shadow: 0 10px 30px -6px rgba(9, 9, 11, 0.16), 0 4px 12px rgba(9, 9, 11, 0.08);
+      }
+      .close { color: #526075; }
+      .close:hover { color: #0f172b; background: #f8fafc; }
+      .detail { color: #526075; }
+  `;
   const style = document.createElement("style");
   style.textContent = `
     :host {
@@ -2278,17 +2319,7 @@ export function showCairnToastInPage(payload) {
     }
     .close:hover { color: #ffffff; background: rgba(255, 255, 255, 0.08); }
     .detail { color: #b4bed2; font-size: 12px; word-break: break-word; }
-    @media (prefers-color-scheme: light) {
-      .box {
-        background: rgba(255, 255, 255, 0.96);
-        border-color: ${lightBorder};
-        color: #0f172b;
-        box-shadow: 0 10px 30px -6px rgba(9, 9, 11, 0.16), 0 4px 12px rgba(9, 9, 11, 0.08);
-      }
-      .close { color: #526075; }
-      .close:hover { color: #0f172b; background: #f8fafc; }
-      .detail { color: #526075; }
-    }
+    ${themePref === "light" ? toastLightRules : themePref === "dark" ? "" : `@media (prefers-color-scheme: light) {${toastLightRules}}`}
   `;
   const box = document.createElement("div");
   box.className = "box";

@@ -595,28 +595,120 @@ button.stop-btn:hover:not(:disabled) {
   color: var(--muted);
 }
 
-/* White-box receipt box */
+/* White-box receipt card (compact, zero horizontal overflow at 360px) */
 .receipt-box {
   margin-top: 8px;
-  padding: 8px 12px;
-  border-radius: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
   background: var(--green-bg);
   border: 1px solid var(--green-border);
   display: grid;
-  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
   font-size: 12px;
+  min-width: 0;
+}
+.receipt-box.undone {
+  background: var(--card-alt);
+  border-color: var(--border);
+}
+.receipt-box .receipt-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
 }
 .receipt-box .receipt-head {
+  font-size: 12px;
   font-weight: 700;
   color: var(--green-text);
+  min-width: 0;
+  word-break: break-word;
+}
+.receipt-box.undone .receipt-head {
+  color: var(--text-2);
 }
 .receipt-box .receipt-diff {
   color: var(--text);
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  word-break: break-word;
 }
 .receipt-box .receipt-path {
   color: var(--muted);
   font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.receipt-box .receipt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+/* Action proposal card (executable one-click repair inside Sidepanel) */
+.proposal-box {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  font-size: 12px;
+  min-width: 0;
+}
+.proposal-box.cancelled {
+  background: var(--card-alt);
+  border-color: var(--border);
+}
+.proposal-box .proposal-head {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  word-break: break-word;
+}
+.proposal-box .proposal-summary {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-2);
+  line-height: 1.45;
+  word-break: break-word;
+}
+.proposal-box .proposal-steps {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 11px;
+  color: var(--text-2);
+  display: grid;
+  gap: 2px;
+}
+.proposal-box .proposal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+.proposal-box .proposal-note {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* Compact suggested action bar below AI diagnosis */
+.suggested-actions-bar {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 /* Input composer */

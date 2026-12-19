@@ -24,7 +24,7 @@ function shippedFiles(dir = ROOT) {
   for (const name of readdirSync(dir)) {
     const full = join(dir, name);
     const rel = relative(ROOT, full).replaceAll("\\", "/");
-    if (rel === "tests" || rel === "scripts" || rel === "node_modules") continue;
+    if (rel === "tests" || rel === "scripts" || rel === "dist" || rel === "node_modules" || rel === "latest.json") continue;
     if (statSync(full).isDirectory()) out.push(...shippedFiles(full));
     else if (/\.(js|mjs|json|html|css)$/.test(name)) out.push({ rel, text: readFileSync(full, "utf8") });
   }
@@ -54,9 +54,11 @@ test("install requests no site access and only the minimal API permissions", () 
     assert.match(p, /^https?:\/\/\*\/\*$/, `unexpected optional host permission ${p}`);
   }
   assert.deepEqual(manifest.side_panel, { default_path: "src/sidepanel/sidepanel.html" });
+  // Only on-demand "privacy" is allowed in optional_permissions (for user-clicked WebRTC IP leak protection).
+  assert.deepEqual([...(manifest.optional_permissions || [])].sort(), ["privacy"]);
   // Anything below would inject into or expose the extension to web pages at install time.
   for (const field of ["content_scripts", "web_accessible_resources", "externally_connectable",
-    "declarative_net_request", "optional_permissions"]) {
+    "declarative_net_request"]) {
     assert.equal(manifest[field], undefined, `manifest must not declare ${field}`);
   }
 });

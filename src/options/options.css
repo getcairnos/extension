@@ -271,3 +271,41 @@ button.danger-btn:hover:not(:disabled) {
 .access-log li.ok {
   color: var(--text-2);
 }
+
+/* Segmented theme selector (aligned with Cairn Router WebUI) */
+.seg-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border-radius: var(--radius-lg);
+  background: var(--card-alt);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.seg-btn {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-body);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.seg-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.seg-btn[aria-checked="true"] {
+  background: var(--card);
+  color: var(--primary);
+  border-color: var(--primary-border);
+  font-weight: 600;
+  box-shadow: var(--shadow-card);
+}

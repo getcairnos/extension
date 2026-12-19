@@ -4,6 +4,7 @@
 
 import { badgeFor, exitSummary } from "./lib/badge.js";
 import { detectPasswordFieldInPage, mountCairnCapsule } from "./lib/capsule-overlay.js";
+import { loadThemePref } from "./lib/theme-pref.js";
 import { shouldTriggerCapsule } from "./lib/capsule-trigger.js";
 import {
   consistencyBadgeMeta,
@@ -74,6 +75,10 @@ import {
   normalizeDomain,
   shouldInterceptPreflight,
 } from "./lib/preflight-guard.js";
+import {
+  readWebRTCProtectionState,
+  resolveEffectiveWebRTCStatus,
+} from "./lib/webrtc-guard.js";
 import { WEB_AI_PLATFORMS } from "./lib/web-ai-assist.js";
 import { clickResidentControl, readVisibleText, runResidentTemplate } from "./lib/resident-runner.js";
 import {
@@ -356,6 +361,7 @@ function clearDeferredCapsuleRetry(tabId) {
 async function mountCapsuleIfTriggered(tabId, host, result, consistency, trigger) {
   if (!trigger || !trigger.trigger) return false;
   const payload = buildCapsulePayload(host, result, consistency, trigger);
+  payload.theme = await loadThemePref();
   try {
     await chrome.scripting.executeScript({
       target: { tabId },
@@ -645,10 +651,14 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area === "local" && changes.pairing) {
     const oldP = changes.pairing.oldValue || null;
     const newP = changes.pairing.newValue || null;
+    const roleChanged = (oldP && oldP.role) !== (newP && newP.role);
     const credChanged = !oldP || !newP
       || oldP.token !== newP.token
       || oldP.routerOrigin !== newP.routerOrigin
       || oldP.pairingId !== newP.pairingId;
+    if (roleChanged || credChanged) {
+      registerContextMenus(newP && newP.role ? newP.role : "admin");
+    }
     if (!credChanged) return;
     if (newP) {
       await clearPendingPair(chrome.storage.local).catch(() => {});
@@ -1000,22 +1010,32 @@ async function openAndPrefillWebAiAssist(targetId, promptText) {
 
 // ---------- Context Menus (右键快捷操作) ----------
 
-function registerContextMenus() {
+function registerContextMenus(explicitRole) {
   if (!chrome.contextMenus || !chrome.contextMenus.removeAll) return;
-  chrome.contextMenus.removeAll(() => {
-    for (const spec of buildContextMenuSpecs()) {
-      chrome.contextMenus.create(spec);
-    }
-  });
+  const apply = (role) => {
+    chrome.contextMenus.removeAll(() => {
+      for (const spec of buildContextMenuSpecs({ role })) {
+        chrome.contextMenus.create(spec);
+      }
+    });
+  };
+  if (typeof explicitRole === "string") {
+    apply(explicitRole);
+    return;
+  }
+  loadPairing()
+    .then((p) => apply((p && p.role) || "admin"))
+    .catch(() => apply("admin"));
 }
 
 async function notifyTabToast(tabId, payload) {
   if (typeof tabId !== "number" || tabId < 0 || !chrome.scripting || !chrome.scripting.executeScript) return false;
+  const theme = await loadThemePref();
   try {
     await chrome.scripting.executeScript({
       target: { tabId },
       func: showCairnToastInPage,
-      args: [payload],
+      args: [{ ...payload, theme }],
     });
     return true;
   } catch {
@@ -1036,17 +1056,20 @@ async function flashBadge(tabId, text, color, title) {
 }
 
 async function fetchRouteDetailsCardData(host, { pairing = null, force = true, notice = "", noticeTone = "info" } = {}) {
-  const activePairing = pairing !== null ? pairing : await loadPairing();
+  const [activePairing, theme] = await Promise.all([
+    pairing !== null ? Promise.resolve(pairing) : loadPairing(),
+    loadThemePref(),
+  ]);
   if (!activePairing) {
-    return buildRouteDetailsCardData({ host, paired: false, notice, noticeTone });
+    return { ...buildRouteDetailsCardData({ host, paired: false, notice, noticeTone }), theme };
   }
   const domain = normalizeDomain(host);
   if (!domain) {
-    return buildRouteDetailsCardData({ host: "", paired: true, notice, noticeTone });
+    return { ...buildRouteDetailsCardData({ host: "", paired: true, notice, noticeTone }), theme };
   }
   const grp = findHighRiskGroup(domain);
   let errorMessage = "";
-  const [preflight, inspectRes, protectedCache] = await Promise.all([
+  const [preflight, inspectRes, protectedCache, webrtcPolicy] = await Promise.all([
     guardPreflight(domain, {
       relatedDomains: grp ? grp.domains : [],
       highRiskHint: !!grp,
@@ -1060,21 +1083,29 @@ async function fetchRouteDetailsCardData(host, { pairing = null, force = true, n
       return null;
     }),
     syncGuardProtectedList(false).catch(() => null),
+    readWebRTCProtectionState().catch(() => null),
   ]);
   const offline = !preflight && !inspectRes;
-  return buildRouteDetailsCardData({
-    host: domain,
-    paired: true,
-    offline,
-    errorMessage,
-    preflight,
-    inspectResult: inspectRes,
-    lockedDomains: (protectedCache && protectedCache.lockedDomains) || [],
-    browserTimeZone: getLocalBrowserTimeZone(),
-    browserLanguage: getLocalBrowserLanguage(),
-    notice,
-    noticeTone,
-  });
+  const webrtcStatus = webrtcPolicy && webrtcPolicy.protected
+    ? resolveEffectiveWebRTCStatus(null, webrtcPolicy)
+    : null;
+  return {
+    ...buildRouteDetailsCardData({
+      host: domain,
+      paired: true,
+      offline,
+      errorMessage,
+      preflight,
+      inspectResult: inspectRes,
+      lockedDomains: (protectedCache && protectedCache.lockedDomains) || [],
+      browserTimeZone: getLocalBrowserTimeZone(),
+      browserLanguage: getLocalBrowserLanguage(),
+      webrtcStatus,
+      notice,
+      noticeTone,
+    }),
+    theme,
+  };
 }
 
 async function runContextRouteDetailsCard(tab, host, pairing) {
@@ -1319,6 +1350,15 @@ if (chrome.contextMenus && chrome.contextMenus.onClicked) {
     }
 
     if (id === MENU_LOCK_RESIDENTIAL) {
+      const pairing = await loadPairing().catch(() => null);
+      if (pairing && String(pairing.role || "").toLowerCase() === "member") {
+        await notifyTabToast(tab.id, {
+          tone: "warn",
+          title: "当前为普通成员授权，仅管理员可执行此修改",
+          detail: "如需锁定固定住宅 IP，请联系管理员操作。",
+        });
+        return;
+      }
       await runContextSafeResidentialLock(tab, host);
       return;
     }

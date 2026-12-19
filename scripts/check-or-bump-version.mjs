@@ -19,7 +19,7 @@ export function isRuntimeFile(repoRelPath) {
   if (!norm.startsWith(EXT_PREFIX)) return false;
   const sub = norm.slice(EXT_PREFIX.length);
   if (!sub) return false;
-  if (sub.startsWith("tests/") || sub.startsWith("scripts/") || sub.startsWith("node_modules/")) {
+  if (sub.startsWith("tests/") || sub.startsWith("scripts/") || sub.startsWith("dist/") || sub.startsWith("node_modules/")) {
     return false;
   }
   if (sub === "package.json" || sub === "package-lock.json") {

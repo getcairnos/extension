@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="color-scheme" content="light dark">
+  <script src="../lib/theme-init.js"></script>
   <title>成蹊 AI 助手 · 防风控发包前拦截</title>
   <link rel="stylesheet" href="../styles/cairn-tokens.css">
   <link rel="stylesheet" href="guard.css">
@@ -13,10 +14,10 @@
     <section class="guard-card">
       <header class="guard-head">
         <div class="brand-row">
-          <picture class="brand-logo-pic">
-            <source srcset="../../icons/cairn-icon-dark.svg" media="(prefers-color-scheme: dark)">
-            <img class="brand-logo" src="../../icons/cairn-icon-light.svg" alt="" width="30" height="30">
-          </picture>
+          <span class="brand-logo-pic">
+            <img class="brand-logo brand-logo-light" src="../../icons/cairn-icon-light.svg" alt="" width="30" height="30">
+            <img class="brand-logo brand-logo-dark" src="../../icons/cairn-icon-dark.svg" alt="" width="30" height="30">
+          </span>
           <div>
             <div class="brand-name">成蹊 AI 助手 · 防风控航前安检</div>
             <div id="serviceGroupBadge" class="sub-badge" hidden></div>

@@ -398,7 +398,7 @@ button.sec-pill {
   cursor: pointer;
 }
 button.sec-pill:hover:not(:disabled) {
-  filter: brightness(1.08);
+  opacity: 0.86;
 }
 .sec-pill.ok {
   background: var(--green-bg);

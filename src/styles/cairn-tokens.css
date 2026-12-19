@@ -1,8 +1,9 @@
 /* ===== Cairn Browser Assistant Shared Design Tokens (1:1 aligned with Cairn Router WebUI app_tokens.css) ===== */
 /* Light palette: 经典浅灰 (Classic) | Dark palette: 极客黑曜 (Obsidian) */
+/* Modes: default auto (prefers-color-scheme), explicit html[data-theme="light"], html[data-theme="dark"] */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 
@@ -83,8 +84,13 @@
   accent-color: var(--primary);
 }
 
+html[data-theme="light"] {
+  color-scheme: light;
+}
+
 @media (prefers-color-scheme: dark) {
-  :root {
+  html:not([data-theme="light"]) {
+    color-scheme: dark;
     --bg: #070708;
     --topbar-bg: rgba(13, 15, 20, 0.94);
     --card: #111318;
@@ -138,8 +144,67 @@
   }
 }
 
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #070708;
+  --topbar-bg: rgba(13, 15, 20, 0.94);
+  --card: #111318;
+  --card-alt: #191d26;
+  --hover: rgba(255, 255, 255, 0.06);
+  --border: #283042;
+  --border-strong: #374158;
+
+  --text: #ffffff;
+  --text-2: #e2e8f0;
+  --muted: #b4bed2;
+
+  --primary: #4d8eff;
+  --primary-btn: #2f71e3;
+  --primary-btn-text: #ffffff;
+  --primary-hover: #6fa6ff;
+  --primary-soft: rgba(77, 142, 255, 0.17);
+  --primary-border: rgba(77, 142, 255, 0.34);
+
+  --green: #30a46c;
+  --green-btn: #298e5d;
+  --green-hover: #21764d;
+  --green-bg: rgba(48, 164, 108, 0.16);
+  --green-border: rgba(87, 194, 108, 0.32);
+  --green-text: #57c26c;
+
+  --amber: #ffb224;
+  --amber-bg: rgba(255, 178, 36, 0.16);
+  --amber-border: rgba(255, 197, 61, 0.34);
+  --amber-text: #ffc53d;
+
+  --red: #e5484d;
+  --red-btn: #d13438;
+  --red-bg: rgba(229, 72, 77, 0.16);
+  --red-border: rgba(255, 99, 105, 0.36);
+  --red-text: #ff6369;
+
+  --purple-text: #a5b4fc;
+  --purple-bg: rgba(129, 140, 248, 0.18);
+  --purple-border: rgba(165, 180, 252, 0.32);
+
+  --info: #3b9eff;
+  --info-bg: rgba(77, 142, 255, 0.18);
+  --info-border: rgba(77, 142, 255, 0.34);
+
+  --input-bg: #09090b;
+  --btn-sec-bg: #1c212c;
+  --btn-sec-hover: #272e3d;
+  --shadow-card: none;
+  --shadow-float: 0 14px 36px -6px rgba(0, 0, 0, 0.56), 0 4px 12px rgba(0, 0, 0, 0.36);
+}
+
 *, *::before, *::after {
   box-sizing: border-box;
+}
+
+html {
+  background: var(--bg);
+  color: var(--text);
 }
 
 body {
@@ -164,7 +229,7 @@ body {
   outline-offset: 2px;
 }
 
-/* Shared brand logo mark container */
+/* Shared brand logo mark container (tracks both OS scheme and explicit data-theme override) */
 .brand-logo-pic {
   display: inline-flex;
   align-items: center;
@@ -177,4 +242,25 @@ body {
   display: block;
   flex-shrink: 0;
   border-radius: 6px;
+}
+
+.brand-logo-dark {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) .brand-logo-light {
+    display: none;
+  }
+  html:not([data-theme="light"]) .brand-logo-dark {
+    display: block;
+  }
+}
+
+html[data-theme="dark"] .brand-logo-light {
+  display: none;
+}
+
+html[data-theme="dark"] .brand-logo-dark {
+  display: block;
 }

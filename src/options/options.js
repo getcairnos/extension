@@ -1,6 +1,7 @@
 // Settings page: resident mode switch and per-template allow / revoke (Issue #403 PR-R2).
 
 import { loadAutoCapsulePref, saveAutoCapsulePref } from "../lib/exit-history.js";
+import { loadThemePref, normalizeThemePref, saveThemePref, THEME_PREF_KEY } from "../lib/theme-pref.js";
 import { loadOpenApiSettings, sitePermissionOrigins } from "../lib/open-api.js";
 import { mountOpenApiLog } from "../lib/open-api-log.js";
 import {
@@ -12,7 +13,23 @@ import {
   saveResidentSettings,
 } from "../lib/resident-state.js";
 import { originsToRelease, RESIDENT_SITES, RESIDENT_TEMPLATES, siteOriginsToRelease } from "../lib/resident-templates.js";
-import { forgetPairing, loadPairing, renameSelfPairing, savePairing } from "../lib/router-api.js";
+import {
+  fetchExtStatus,
+  forgetPairing,
+  formatRoleLabel,
+  isMemberRole,
+  loadPairing,
+  normalizePairingRole,
+  renameSelfPairing,
+  savePairing,
+} from "../lib/router-api.js";
+import {
+  disableWebRTCProtection,
+  enableWebRTCProtection,
+  readWebRTCProtectionState,
+  requestWebRTCPrivacyPermission,
+  WEBRTC_GUARD_PREF_KEY,
+} from "../lib/webrtc-guard.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -44,6 +61,42 @@ function closeRenameSelfBox() {
   showError("", "renameSelfError");
 }
 
+function renderRoleBadge(pairing) {
+  const roleBadge = $("pairedRoleBadge");
+  if (!roleBadge) return;
+  if (!pairing || !pairing.routerOrigin) {
+    roleBadge.hidden = true;
+    roleBadge.textContent = "";
+    roleBadge.className = "badge";
+    return;
+  }
+  const member = isMemberRole(pairing);
+  roleBadge.textContent = formatRoleLabel(pairing.role);
+  roleBadge.className = member ? "badge" : "badge ok";
+  roleBadge.title = member ? "普通成员（只读查看 + AI 诊断）" : "管理员（完整控制）";
+  roleBadge.hidden = false;
+}
+
+async function refreshPairingRoleFromRouter() {
+  if (!currentPairing || !currentPairing.token) return;
+  try {
+    const st = await fetchExtStatus();
+    if (!st || !st.role) return;
+    const nextRole = normalizePairingRole(st.role);
+    if (normalizePairingRole(currentPairing.role) !== nextRole || (st.name && st.name !== currentPairing.name)) {
+      currentPairing = {
+        ...currentPairing,
+        role: nextRole,
+        name: st.name || currentPairing.name,
+      };
+      await savePairing(currentPairing);
+    }
+    renderRoleBadge(currentPairing);
+  } catch {
+    /* keep cached role when router is temporarily unreachable */
+  }
+}
+
 async function renderPairingSection() {
   currentPairing = await loadPairing();
   const badge = $("pairingBadge");
@@ -52,6 +105,7 @@ async function renderPairingSection() {
   if (!currentPairing || !currentPairing.routerOrigin) {
     badge.textContent = "尚未配对";
     badge.className = "badge";
+    renderRoleBadge(null);
     pairedView.hidden = true;
     unpairedHint.hidden = false;
     closeRenameSelfBox();
@@ -60,11 +114,13 @@ async function renderPairingSection() {
   const host = currentPairing.routerOrigin.replace(/^https?:\/\//, "");
   badge.textContent = `已连接 ${host}`;
   badge.className = "badge ok";
+  renderRoleBadge(currentPairing);
   const devLabel = [currentPairing.name || "本机浏览器", currentPairing.deviceIp || ""].filter(Boolean).join(" · ");
   $("pairedAs").textContent = `本机：${devLabel}`;
   $("pairedRouter").textContent = `路由器：${host}`;
   pairedView.hidden = false;
   unpairedHint.hidden = true;
+  refreshPairingRoleFromRouter();
 }
 
 async function submitRenameSelf() {
@@ -133,6 +189,33 @@ $("forgetBtn").addEventListener("click", async () => {
   setPairingStatus("已解除本机配对。若要让路由器上的配对记录也失效，请在管理页“终端配对与授权”中吊销。");
 });
 
+// ---------- Theme preference (auto / light / dark) ----------
+
+function renderThemeSegUI(mode) {
+  const active = normalizeThemePref(mode);
+  const group = $("themeSegGroup");
+  if (!group) return;
+  for (const btn of group.querySelectorAll("[data-theme-opt]")) {
+    const isSelected = btn.getAttribute("data-theme-opt") === active;
+    btn.setAttribute("aria-checked", isSelected ? "true" : "false");
+  }
+}
+
+async function syncThemePrefUI() {
+  const mode = await loadThemePref();
+  renderThemeSegUI(mode);
+}
+
+const themeSegGroup = $("themeSegGroup");
+if (themeSegGroup) {
+  themeSegGroup.addEventListener("click", async (ev) => {
+    const btn = ev.target && ev.target.closest ? ev.target.closest("[data-theme-opt]") : null;
+    if (!btn) return;
+    const next = await saveThemePref(btn.getAttribute("data-theme-opt"));
+    renderThemeSegUI(next);
+  });
+}
+
 // ---------- Auto-floating exit IP capsule preference ----------
 
 async function syncCapsulePrefUI() {
@@ -175,6 +258,70 @@ $("grantSitePermBtn").addEventListener("click", () => {
     .catch(() => {})
     .finally(() => {
       btn.disabled = false;
+    });
+});
+
+// ---------- Browser WebRTC IP leak protection (canonical setting) ----------
+
+async function syncWebRTCGuardUI() {
+  const toggle = $("webrtcGuardToggle");
+  const textEl = $("webrtcGuardText");
+  const statusEl = $("webrtcGuardStatus");
+  if (!toggle || !textEl || !statusEl) return;
+  const st = await readWebRTCProtectionState();
+  toggle.checked = Boolean(st.protected);
+  toggle.disabled = st.permissionGranted && !st.controllable;
+  textEl.textContent = st.protected ? "已开启" : "未开启";
+  if (st.protected) {
+    statusEl.textContent = "已生效：当前浏览器 WebRTC 策略为 disable_non_proxied_udp，本地真实 IP 已受保护。";
+    statusEl.hidden = false;
+  } else if (st.permissionGranted && !st.controllable) {
+    statusEl.textContent = "当前 WebRTC 策略正由其他扩展或系统策略控制，无法在此修改。";
+    statusEl.hidden = false;
+  } else {
+    statusEl.textContent = "未开启：部分海外网站可能通过 WebRTC 探测到局域网或真实 IP，建议开启。";
+    statusEl.hidden = false;
+  }
+}
+
+$("webrtcGuardToggle").addEventListener("change", (ev) => {
+  const toggle = ev.target;
+  const wantEnable = Boolean(toggle.checked);
+  showError("", "webrtcGuardError");
+  if (wantEnable) {
+    // Request optional "privacy" permission synchronously to preserve the click gesture.
+    const permissionPromise = requestWebRTCPrivacyPermission();
+    toggle.disabled = true;
+    enableWebRTCProtection({ permissionPromise })
+      .then(async (res) => {
+        if (!res || !res.ok) {
+          showError((res && res.error) || "开启 WebRTC 防泄露失败，请重试", "webrtcGuardError");
+        }
+        await syncWebRTCGuardUI();
+      })
+      .catch(async (err) => {
+        showError((err && err.message) || "开启 WebRTC 防泄露失败，请重试", "webrtcGuardError");
+        await syncWebRTCGuardUI();
+      })
+      .finally(() => {
+        toggle.disabled = false;
+      });
+    return;
+  }
+  toggle.disabled = true;
+  disableWebRTCProtection()
+    .then(async (res) => {
+      if (!res || !res.ok) {
+        showError((res && res.error) || "关闭 WebRTC 防泄露失败，请重试", "webrtcGuardError");
+      }
+      await syncWebRTCGuardUI();
+    })
+    .catch(async (err) => {
+      showError((err && err.message) || "关闭 WebRTC 防泄露失败，请重试", "webrtcGuardError");
+      await syncWebRTCGuardUI();
+    })
+    .finally(() => {
+      toggle.disabled = false;
     });
 });
 
@@ -364,20 +511,26 @@ $("residentToggle").addEventListener("change", async (ev) => {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && (changes[RESIDENT_SETTINGS_KEY] || changes[RESIDENT_LAST_KEY])) renderAll();
   if (area === "local" && changes.pairing) renderPairingSection();
+  if (area === "local" && changes[WEBRTC_GUARD_PREF_KEY]) syncWebRTCGuardUI();
+  if (area === "local" && changes[THEME_PREF_KEY]) syncThemePrefUI();
 });
 
 chrome.permissions.onRemoved.addListener(() => {
   renderAll();
   syncCapsulePrefUI();
+  syncWebRTCGuardUI();
 });
 chrome.permissions.onAdded.addListener(() => {
   renderAll();
   syncCapsulePrefUI();
+  syncWebRTCGuardUI();
 });
 
 renderAll();
 renderPairingSection();
+syncThemePrefUI();
 syncCapsulePrefUI();
+syncWebRTCGuardUI();
 
 // Browser open API (#202): allow-list summary and latest 200 access records (moved from Popup).
 mountOpenApiLog({

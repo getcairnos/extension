@@ -11,6 +11,19 @@ export const EXTENSION_VERSION =
     ? chrome.runtime.getManifest().version
     : "0.0.0";
 
+export function normalizePairingRole(raw) {
+  return String(raw || "").trim().toLowerCase() === "member" ? "member" : "admin";
+}
+
+export function isMemberRole(pairingOrRole) {
+  if (typeof pairingOrRole === "string") return normalizePairingRole(pairingOrRole) === "member";
+  return Boolean(pairingOrRole && normalizePairingRole(pairingOrRole.role) === "member");
+}
+
+export function formatRoleLabel(role) {
+  return normalizePairingRole(role) === "member" ? "普通成员" : "管理员";
+}
+
 // detectBrowserBrand identifies the Chromium/desktop browser brand from User-Agent / Brave API.
 export function detectBrowserBrand(
   ua = typeof navigator !== "undefined" ? String(navigator.userAgent || "") : "",
@@ -207,6 +220,16 @@ export function inspectDomain(domain) {
   return call(`/api/ext/route-inspect?domain=${encodeURIComponent(domain)}`);
 }
 
+// fetchExtStatus retrieves the current paired caller's identity and RBAC role ("admin" | "member").
+export function fetchExtStatus() {
+  return call("/api/ext/status", { method: "GET", timeoutMs: 5000 });
+}
+
+// fetchDeviceEnv reads the router state hub's latest DeviceEnvSnapshot for this device (zero duplicate probing).
+export function fetchDeviceEnv() {
+  return call("/api/ext/device-env", { method: "GET", timeoutMs: 5000 });
+}
+
 export function setDomainExit(domain, targetSlot, scope) {
   return call("/api/ext/domain-slot-rule", {
     method: "POST",
@@ -216,6 +239,15 @@ export function setDomainExit(domain, targetSlot, scope) {
 
 export function undoChange(snapshotId) {
   return call("/api/ext/rollback", { method: "POST", body: { snapshot_id: snapshotId } });
+}
+
+// confirmAiPlan confirms or cancels a safe, whitelisted pending AI repair plan from Sidepanel.
+export function confirmAiPlan(planId, approve = true) {
+  return call("/api/ext/ai-plan/confirm", {
+    method: "POST",
+    timeoutMs: 30000,
+    body: { plan_id: planId, approve: Boolean(approve) },
+  });
 }
 
 // fetchNotifications polls unified router notifications and records browser liveness heartbeat.
@@ -289,6 +321,7 @@ export async function streamAiChat({
   signal = null,
   onStatus = null,
   onDelta = null,
+  onReceipt = null,
 } = {}) {
   const p = await loadPairing();
   if (!p) throw new RouterError("尚未与路由器配对", 401);
@@ -378,6 +411,7 @@ export async function streamAiChat({
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
   let donePayload = null;
+  let streamedReceipt = null;
 
   const processFrame = (rawFrame) => {
     const lines = rawFrame.split(/\r?\n/);
@@ -405,6 +439,11 @@ export async function streamAiChat({
     } else if (eventName === "delta") {
       if (typeof onDelta === "function" && payload && typeof payload.text === "string" && payload.text) {
         onDelta(payload.text);
+      }
+    } else if (eventName === "receipt") {
+      if (payload && typeof payload === "object") {
+        streamedReceipt = payload;
+        if (typeof onReceipt === "function") onReceipt(payload);
       }
     } else if (eventName === "error") {
       throw new RouterError((payload && payload.error) || "AI 对话出错", (payload && payload.status) || 500);
@@ -450,7 +489,16 @@ export async function streamAiChat({
     }
   }
 
-  return donePayload || { ok: true, reply: "" };
+  const finalPayload = donePayload || { ok: true, reply: "" };
+  if (streamedReceipt) {
+    if (!finalPayload.whitebox_receipt && streamedReceipt.whitebox_receipt) {
+      finalPayload.whitebox_receipt = streamedReceipt.whitebox_receipt;
+    }
+    if (!finalPayload.rollback_snapshot_id && streamedReceipt.rollback_snapshot_id) {
+      finalPayload.rollback_snapshot_id = streamedReceipt.rollback_snapshot_id;
+    }
+  }
+  return finalPayload;
 }
 
 // fetchDiagContext retrieves a strictly redacted diagnostic summary from the router for L3 web AI assist.

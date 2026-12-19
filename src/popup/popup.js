@@ -43,6 +43,7 @@ import {
   dismissNotification,
   exchangePairCode,
   fetchAiUsage,
+  fetchExtStatus,
   fetchNotifications,
   getOrCreateInstanceId,
   guardLock,
@@ -50,11 +51,19 @@ import {
   inspectDomain,
   loadLastRouterOrigin,
   loadPairing,
+  normalizePairingRole,
   RouterError,
   savePairing,
   setDomainExit,
   undoChange,
 } from "../lib/router-api.js";
+import {
+  enableWebRTCProtection,
+  readWebRTCProtectionState,
+  requestWebRTCPrivacyPermission,
+  resolveEffectiveWebRTCStatus,
+  WEBRTC_GUARD_PREF_KEY,
+} from "../lib/webrtc-guard.js";
 
 const $ = (id) => document.getElementById(id);
 const NOTIF_STORAGE_KEY = "notifications:latest";
@@ -378,6 +387,9 @@ if (chrome.storage && chrome.storage.onChanged) {
     if (area === "local" && changes[PENDING_PAIR_KEY] && !ui.pairing) {
       renderPendingPairState(changes[PENDING_PAIR_KEY].newValue || null);
     }
+    if (area === "local" && changes[WEBRTC_GUARD_PREF_KEY] && ui.inspect && ui.host) {
+      refreshWebRTCStatusAndPills();
+    }
     if (area === "session" && changes[PENDING_PAIR_NOTICE_KEY] && !ui.pairing) {
       const notice = changes[PENDING_PAIR_NOTICE_KEY].newValue || null;
       if (notice && notice.error) {
@@ -520,6 +532,7 @@ $("pairForm").addEventListener("submit", (ev) => {
         pairingId: res.pairing_id,
         deviceIp: res.device_ip,
         name: res.name || name || defaultClientName(instId),
+        role: normalizePairingRole(res.role),
       });
       $("codeInput").value = "";
       await start();
@@ -546,15 +559,83 @@ function createSecIconSvg(tone) {
   return tpl.content.firstElementChild;
 }
 
+async function refreshWebRTCStatusAndPills() {
+  const policyState = await readWebRTCProtectionState();
+  if (policyState.protected) {
+    ui.webrtcStatus = resolveEffectiveWebRTCStatus(null, policyState);
+  } else {
+    const probe = await runLocalWebRTCProbe();
+    ui.webrtcStatus = resolveEffectiveWebRTCStatus(probe, policyState);
+  }
+  if (!ui.inspect || !ui.host) return;
+  const updated = buildRouteDetailsCardData({
+    host: ui.host,
+    paired: true,
+    preflight: ui.preflight,
+    inspectResult: ui.inspect,
+    browserTimeZone: getLocalBrowserTimeZone(),
+    browserLanguage: getLocalBrowserLanguage(),
+    webrtcStatus: ui.webrtcStatus,
+  });
+  if (updated.viewMode === "overseas") {
+    renderSecurityPills(updated.securityItems || []);
+  }
+}
+
+function handleWebRTCQuickProtectClick(btn) {
+  setError("guardLockError", "");
+  // Must call chrome.permissions.request synchronously in the click handler to preserve user gesture.
+  const permissionPromise = requestWebRTCPrivacyPermission();
+  busy(btn, true);
+  enableWebRTCProtection({ permissionPromise })
+    .then((res) => {
+      if (!res || !res.ok) {
+        setError("guardLockError", (res && res.error) || "开启 WebRTC 防泄露失败，请重试");
+        busy(btn, false);
+        return;
+      }
+      ui.webrtcStatus = resolveEffectiveWebRTCStatus(ui.webrtcStatus, {
+        protected: true,
+        policyValue: res.policyValue,
+      });
+      if (ui.inspect && ui.host) {
+        const updated = buildRouteDetailsCardData({
+          host: ui.host,
+          paired: true,
+          preflight: ui.preflight,
+          inspectResult: ui.inspect,
+          browserTimeZone: getLocalBrowserTimeZone(),
+          browserLanguage: getLocalBrowserLanguage(),
+          webrtcStatus: ui.webrtcStatus,
+        });
+        if (updated.viewMode === "overseas") {
+          renderSecurityPills(updated.securityItems || []);
+        }
+      }
+    })
+    .catch((err) => {
+      setError("guardLockError", (err && err.message) || "开启 WebRTC 防泄露失败，请重试");
+      busy(btn, false);
+    });
+}
+
 function renderSecurityPills(items) {
   const box = $("securityPills");
   box.replaceChildren();
   for (const item of Array.isArray(items) ? items : []) {
     const tone = ["ok", "warn", "error", "muted"].includes(item.tone) ? item.tone : "muted";
-    const pill = document.createElement("span");
+    const isActionableWebRTC = item.key === "webrtc" && (tone === "warn" || item.actionable);
+    const pill = document.createElement(isActionableWebRTC ? "button" : "span");
+    if (isActionableWebRTC) {
+      pill.type = "button";
+      pill.setAttribute("aria-label", "开启 WebRTC 防泄露");
+      pill.addEventListener("click", () => handleWebRTCQuickProtectClick(pill));
+    }
     pill.className = `sec-pill ${tone}`;
     if (item.key) pill.dataset.secKey = item.key;
-    pill.title = item.title || item.label || "";
+    pill.title = isActionableWebRTC
+      ? "WebRTC 暴露本地 IP，点击开启防泄露保护"
+      : item.title || item.label || "";
     pill.append(createSecIconSvg(tone), document.createTextNode(item.label || ""));
     box.appendChild(pill);
   }
@@ -682,12 +763,14 @@ function renderSiteCard(cardData, inspectRes, consistency) {
   // Bottom 1-row lock bar
   setError("guardLockError", "");
   const grp = ui.host ? findHighRiskGroup(ui.host) : null;
+  const role = normalizePairingRole(ui.pairing && ui.pairing.role);
   const lockState = formatLockBarState({
     viewMode,
     managed,
     host: ui.host,
     isLocked: Boolean(cardData.isLocked),
     highRiskGroup: grp,
+    role,
   });
   const lockBar = $("lockBar");
   lockBar.hidden = !lockState.visible;
@@ -695,16 +778,17 @@ function renderSiteCard(cardData, inspectRes, consistency) {
   if (lockState.visible) {
     $("lockBarText").textContent = lockState.text;
     $("lockBarText").title = lockState.text;
-    $("guardLockBtn").hidden = lockState.locked;
-    $("guardUnlockBtn").hidden = !lockState.locked;
+    $("guardLockBtn").hidden = lockState.readOnly || lockState.locked;
+    $("guardUnlockBtn").hidden = lockState.readOnly || !lockState.locked;
   }
 
-  // More Tools: manual exit switch (strictly hidden on high-risk or locked sites)
+  // More Tools: manual exit switch (strictly hidden on high-risk, locked sites, or member role)
   const allowSwitch = shouldShowManualSwitch({
     managed,
     viewMode,
     isHighRisk: cardData.riskLevel === "high" || Boolean(grp),
     isLocked: Boolean(cardData.isLocked),
+    role,
   });
   $("switchForm").hidden = !allowSwitch;
   if (allowSwitch && inspectRes) {
@@ -1069,16 +1153,27 @@ async function loadRoute({ keepReceipt = false } = {}) {
   showState(`正在查询 ${ui.host} 的出口…`);
   try {
     const grp = findHighRiskGroup(ui.host);
-    const [res, pf] = await Promise.all([
+    const [res, pf, webrtcPolicy] = await Promise.all([
       inspectDomain(ui.host),
       guardPreflight(ui.host, {
         relatedDomains: grp ? grp.domains : [],
         highRiskHint: Boolean(grp),
         serviceGroup: grp ? grp.name : "",
       }).catch(() => null),
+      readWebRTCProtectionState().catch(() => null),
     ]);
     ui.inspect = res;
     ui.preflight = pf;
+    if (webrtcPolicy && webrtcPolicy.protected) {
+      ui.webrtcStatus = resolveEffectiveWebRTCStatus(null, webrtcPolicy);
+    }
+    if (res && res.role && ui.pairing) {
+      const nextRole = normalizePairingRole(res.role);
+      if (normalizePairingRole(ui.pairing.role) !== nextRole) {
+        ui.pairing = { ...ui.pairing, role: nextRole };
+        savePairing(ui.pairing).catch(() => {});
+      }
+    }
     const consistency = await recordAndEvaluateExit(ui.host, res);
     ui.consistency = consistency;
 
@@ -1096,9 +1191,9 @@ async function loadRoute({ keepReceipt = false } = {}) {
     await renderCleanerUI(ui.host);
     await reportToBadge(res);
 
-    if (cardData.viewMode === "overseas" && !ui.webrtcStatus) {
+    if (cardData.viewMode === "overseas" && (!ui.webrtcStatus || !ui.webrtcStatus.policyProtected)) {
       runLocalWebRTCProbe().then((webrtcRes) => {
-        ui.webrtcStatus = webrtcRes;
+        ui.webrtcStatus = resolveEffectiveWebRTCStatus(webrtcRes, webrtcPolicy);
         if (!ui.inspect || !ui.host) return;
         const updated = buildRouteDetailsCardData({
           host: ui.host,
@@ -1155,6 +1250,17 @@ async function start() {
     return;
   }
   renderHeaderStatus(ui.pairing);
+  fetchExtStatus()
+    .then((st) => {
+      if (!st || !st.role || !ui.pairing) return;
+      const nextRole = normalizePairingRole(st.role);
+      if (normalizePairingRole(ui.pairing.role) !== nextRole) {
+        ui.pairing = { ...ui.pairing, role: nextRole };
+        savePairing(ui.pairing).catch(() => {});
+        if (ui.cardData) renderSiteCard(ui.cardData, ui.inspect, ui.consistency);
+      }
+    })
+    .catch(() => {});
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   ui.tab = tab || null;
   await syncMutePrefUI();

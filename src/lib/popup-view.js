@@ -9,13 +9,15 @@ export function compactStatusBadge(statusBadge = "") {
 }
 
 // Manual exit switching is strictly forbidden on high-risk or already-locked sites,
-// and irrelevant on domestic direct, local/LAN, or unmanaged devices.
+// forbidden for read-only member pairings, and irrelevant on domestic direct, local/LAN, or unmanaged devices.
 export function shouldShowManualSwitch({
   managed = false,
   viewMode = "overseas",
   isHighRisk = false,
   isLocked = false,
+  role = "admin",
 } = {}) {
+  if (String(role || "").trim().toLowerCase() === "member") return false;
   return Boolean(managed && viewMode === "overseas" && !isHighRisk && !isLocked);
 }
 
@@ -48,19 +50,36 @@ export function formatLockBarState({
   host = "",
   isLocked = false,
   highRiskGroup = null,
+  role = "admin",
 } = {}) {
+  const isMember = String(role || "").trim().toLowerCase() === "member";
   if (!managed || viewMode !== "overseas" || !String(host || "").trim()) {
-    return { visible: false, locked: false, text: "", actionText: "" };
+    return isMember
+      ? { visible: false, locked: false, readOnly: true, text: "", actionText: "" }
+      : { visible: false, locked: false, text: "", actionText: "" };
   }
   if (isLocked) {
     const count =
       highRiskGroup && Array.isArray(highRiskGroup.domains) ? highRiskGroup.domains.length : 0;
+    const baseText = count > 1 ? `已同步锁定 ${count} 个关联域名` : "已锁定固定住宅 IP";
+    if (isMember) {
+      return {
+        visible: true,
+        locked: true,
+        readOnly: true,
+        text: `${baseText}（普通成员只读）`,
+        actionText: "",
+      };
+    }
     return {
       visible: true,
       locked: true,
-      text: count > 1 ? `已同步锁定 ${count} 个关联域名` : "已锁定固定住宅 IP",
+      text: baseText,
       actionText: "解除",
     };
+  }
+  if (isMember) {
+    return { visible: false, locked: false, readOnly: true, text: "", actionText: "" };
   }
   const grpName = highRiskGroup && highRiskGroup.name ? String(highRiskGroup.name).trim() : "";
   return {

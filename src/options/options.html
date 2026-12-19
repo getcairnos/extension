@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="color-scheme" content="light dark">
+  <script src="../lib/theme-init.js"></script>
   <title>成蹊 AI 助手 · 设置</title>
   <link rel="stylesheet" href="../styles/cairn-tokens.css">
   <link rel="stylesheet" href="options.css">
@@ -12,10 +13,10 @@
 <body>
   <main class="wrap">
     <header class="page-head">
-      <picture class="brand-logo-pic">
-        <source srcset="../../icons/cairn-icon-dark.svg" media="(prefers-color-scheme: dark)">
-        <img class="brand-logo" src="../../icons/cairn-icon-light.svg" alt="" width="28" height="28">
-      </picture>
+      <span class="brand-logo-pic">
+        <img class="brand-logo brand-logo-light" src="../../icons/cairn-icon-light.svg" alt="" width="28" height="28">
+        <img class="brand-logo brand-logo-dark" src="../../icons/cairn-icon-dark.svg" alt="" width="28" height="28">
+      </span>
       <h1>成蹊 AI 助手 · 设置</h1>
     </header>
 
@@ -23,7 +24,10 @@
     <section id="pairingSection" class="card" aria-labelledby="pairingTitle">
       <div class="row-between">
         <h2 id="pairingTitle">本机连接与配对</h2>
-        <span id="pairingBadge" class="badge">检测中</span>
+        <div class="tpl-actions">
+          <span id="pairedRoleBadge" class="badge" hidden></span>
+          <span id="pairingBadge" class="badge">检测中</span>
+        </div>
       </div>
       <div id="pairingPairedView" hidden>
         <div class="tpl">
@@ -49,6 +53,19 @@
       <p id="pairingStatus" class="status" hidden aria-live="polite"></p>
     </section>
 
+    <!-- Theme preference (auto / light / dark) -->
+    <section id="themePrefSection" class="card" aria-labelledby="themePrefTitle">
+      <div class="row-between">
+        <h2 id="themePrefTitle">外观主题</h2>
+        <div id="themeSegGroup" class="seg-group" role="radiogroup" aria-label="外观主题">
+          <button type="button" class="seg-btn" data-theme-opt="auto" role="radio" aria-checked="true">跟随系统</button>
+          <button type="button" class="seg-btn" data-theme-opt="light" role="radio" aria-checked="false">浅色</button>
+          <button type="button" class="seg-btn" data-theme-opt="dark" role="radio" aria-checked="false">深色</button>
+        </div>
+      </div>
+      <p class="hint">默认跟随系统深浅色自动切换，也可手动锁定为经典浅色或极客深色；切换后立即同步到弹窗、侧边栏与网页浮层。</p>
+    </section>
+
     <!-- Auto-floating exit IP capsule preference -->
     <section id="capsulePrefSection" class="card" aria-labelledby="capsulePrefTitle">
       <div class="row-between">
@@ -66,6 +83,20 @@
         </div>
       </div>
       <p id="capsulePermStatus" class="status" hidden></p>
+    </section>
+
+    <!-- Browser WebRTC IP leak protection (canonical setting, synced 1:1 with Popup pill) -->
+    <section id="webrtcGuardSection" class="card" aria-labelledby="webrtcGuardTitle">
+      <div class="row-between">
+        <h2 id="webrtcGuardTitle">安全防护 · 浏览器 WebRTC 防泄露</h2>
+        <label class="switch">
+          <input id="webrtcGuardToggle" type="checkbox">
+          <span id="webrtcGuardText">未开启</span>
+        </label>
+      </div>
+      <p class="hint">开启后通过 Chrome 标准隐私策略（<code>disable_non_proxied_udp</code>）禁止 WebRTC 绕过代理泄露本机真实 IP，防止海外风控站识别本地地址。点击开启时按需申请浏览器隐私设置权限，随时可关闭还原。</p>
+      <p id="webrtcGuardStatus" class="status" hidden aria-live="polite"></p>
+      <p id="webrtcGuardError" class="error" role="alert" hidden></p>
     </section>
 
     <section class="card" aria-labelledby="residentTitle">

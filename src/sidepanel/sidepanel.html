@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="color-scheme" content="light dark">
+  <script src="../lib/theme-init.js"></script>
   <title>成蹊 AI 助手</title>
   <link rel="stylesheet" href="../styles/cairn-tokens.css">
   <link rel="stylesheet" href="sidepanel.css">
@@ -11,10 +12,10 @@
 <body>
   <header class="sp-header">
     <div class="sp-title-group">
-      <picture class="brand-logo-pic">
-        <source srcset="../../icons/cairn-icon-dark.svg" media="(prefers-color-scheme: dark)">
-        <img class="brand-logo" src="../../icons/cairn-icon-light.svg" alt="" width="22" height="22">
-      </picture>
+      <span class="brand-logo-pic">
+        <img class="brand-logo brand-logo-light" src="../../icons/cairn-icon-light.svg" alt="" width="22" height="22">
+        <img class="brand-logo brand-logo-dark" src="../../icons/cairn-icon-dark.svg" alt="" width="22" height="22">
+      </span>
       <h1>成蹊 AI 助手</h1>
       <span id="brainBadge" class="badge">检测中</span>
     </div>

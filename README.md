@@ -1,61 +1,34 @@
-# CairnOS Browser Assistant（成蹊 AI 助手浏览器扩展）
+﻿# CairnOS Browser Assistant锛堟垚韫?AI 鍔╂墜娴忚鍣ㄦ墿灞曪級
 
-[![Version](https://img.shields.io/badge/version-v3.6.19-blue.svg)](https://github.com/getcairnos/extension/releases)
+[![Version](https://img.shields.io/badge/version-v3.6.22-blue.svg)](https://github.com/getcairnos/extension/releases)
 [![Manifest](https://img.shields.io/badge/Chrome-Manifest%20V3-green.svg)](https://developer.chrome.com/docs/extensions/mv3/intro/)
 
-> **[English](#english) | [中文说明](#中文说明)**
+> **[English](#english) | [涓枃璇存槑](#涓枃璇存槑)**
 
 ---
 
-## 中文说明
+## 涓枃璇存槑
 
-连接局域网内的成蹊（CairnOS）AI 路由器，在 Chrome / Edge 浏览器中提供以下能力：
+杩炴帴灞€鍩熺綉鍐呯殑鎴愯箠锛圕airnOS锛堿I 璺敱鍣紝鍦?Chrome / Edge 娴忚鍣ㄤ腑鎻愪緵浠ヤ笅鑳藉姏锛?
+- **宸ュ叿鏍忓疄鏃跺嚭鍙ｈ鏍?*锛氬疄鏃跺睍绀哄綋鍓嶆爣绛鹃〉鐨勫嚭鍙ｇ嚎璺€佸浗瀹?鍦板尯涓庝竴鑷存€х姸鎬併€?- **蹇嵎鍒嗘祦涓庡浐瀹氬嚭鍙ｄ繚鎶?*锛氫竴閿负褰撳墠鍩熷悕閰嶇疆鍒嗘祦瑙勫垯鎴栭攣瀹氬浐瀹氬嚭鍙ｏ紝鏀寔鍏宠仈鍩熷悕鍚岃繘鍚屽嚭锛屾瘡娆′慨鏀瑰潎杩斿洖鐧界洅鍙樻洿鍥炴墽骞跺彲涓€閿挙鍥炪€?- **鍐呯疆闅忚韩 AI 鍔╂墜渚ц竟鏍?*锛氭敮鎸佹祦寮忓璇濓紙SSE锛夈€佸畨鍏?Markdown 娓叉煋涓庡綋鍓嶉〉闈㈣瘖鏂缓璁€?- **鏈湴 AI 鐢ㄩ噺姒傝**锛氭煡鐪嬫湰鏈哄綋鏃ョ粡璺敱鍣?AI 鏈嶅姟鍙戝嚭鐨勮姹傛暟銆佽垂鐢ㄤ笌缂撳瓨鍛戒腑鐜囥€?- **鎸夐渶缃戦〉鍏冪礌鍑€鍖栦笌甯搁┗鍙鍗忓悓**锛氶浂鍐呯疆绗笁鏂硅鍒欍€佹寜绔欑偣鏈€灏忔潈闄愭巿鏉冦€佹墍鏈夊彈鎺у姩浣滃潎閫忔槑鍙煡鍙挙鍥炪€?
+### 蹇€熷畨瑁咃紙Chrome / Edge锛?
+1. 鍓嶅線鏈粨搴?[Releases](https://github.com/getcairnos/extension/releases) 椤甸潰锛屼笅杞芥渶鏂扮増鏈殑 `cairn-browser-assistant-v*.zip` 鍘嬬缉鍖呫€?2. 灏嗗帇缂╁寘瑙ｅ帇鍒版湰鍦板浐瀹氭枃浠跺す锛堣鍕跨Щ鍔ㄦ垨鍒犻櫎璇ユ枃浠跺す锛夈€?3. 鍦?Chrome 鍦板潃鏍忔墦寮€ `chrome://extensions`锛圡icrosoft Edge 鎵撳紑 `edge://extensions`锛夈€?4. 寮€鍚彸涓婅 **銆屽紑鍙戣€呮ā寮忋€?*銆?5. 鐐瑰嚮宸︿笂瑙?**銆屽姞杞藉凡瑙ｅ帇鐨勬墿灞曠▼搴忋€?*锛岄€夋嫨鍒氬垰瑙ｅ帇鍑虹殑鏂囦欢澶瑰嵆鍙畬鎴愬畨瑁呫€?   - 鎵╁睍鍥哄畾 ID 涓?`njekkogjoepclckgldbhpmfijgnaabab`锛堢敱 `manifest.json` 鍐呯疆鍏挜鍐冲畾锛岀敤浜庝笌璺敱鍣ㄥ缓绔嬪畨鍏ㄨ法鍩熺櫧鍚嶅崟锛夈€?
+### 閰嶅浣跨敤
 
-- **工具栏实时出口角标**：实时展示当前标签页的出口线路、国家/地区与一致性状态。
-- **快捷分流与固定出口保护**：一键为当前域名配置分流规则或锁定固定出口，支持关联域名同进同出，每次修改均返回白盒变更回执并可一键撤回。
-- **内置随身 AI 助手侧边栏**：支持流式对话（SSE）、安全 Markdown 渲染与当前页面诊断建议。
-- **本地 AI 用量概览**：查看本机当日经路由器 AI 服务发出的请求数、费用与缓存命中率。
-- **按需网页元素净化与常驻只读协同**：零内置第三方规则、按站点最小权限授权、所有受控动作均透明可查可撤回。
+#### 鏂瑰紡涓€锛氭棤鐮佷竴閿厤瀵癸紙鎺ㄨ崘锛?1. 鐐瑰嚮娴忚鍣ㄥ伐鍏锋爮涓殑銆屾垚韫?AI 鍔╂墜銆嶅浘鏍囷紙鎴栨墦寮€渚ц竟鏍忥級銆?2. 杈撳叆灞€鍩熺綉璺敱鍣ㄥ湴鍧€锛堢暀绌哄垯鑷姩鎺㈡祴甯歌鍦板潃濡?`192.168.101.1`锛夛紝鐐瑰嚮 **銆屽彂璧烽厤瀵广€?*銆?3. 鍦ㄦ祻瑙堝櫒寮瑰嚭鐨勬潈闄愭彁绀轰腑鍏佽璁块棶璇ヨ矾鐢卞櫒鍦板潃锛岄殢鍚庡湪璺敱鍣ㄧ鐞嗗悗鍙板脊鍑虹殑璁惧瀹℃壒鎻愮ず涓偣鍑?**銆屾壒鍑嗐€?* 鍗冲彲鑷姩瀹屾垚閰嶅銆?
+#### 鏂瑰紡浜岋細閰嶅鐮侀厤瀵?1. 鍦ㄦ垚韫婅矾鐢卞櫒绠＄悊鍚庡彴杩涘叆 **銆岃缃?鈫?瀵嗙爜涓庡崌绾?鈫?璁块棶涓庡畨鍏?鈫?娴忚鍣ㄥ姪鎵嬮厤瀵广€?*锛岀偣鍑?**銆岀敓鎴愰厤瀵圭爜銆?*锛?0 绉掑唴鍗曟鏈夋晥锛夈€?2. 鐐瑰嚮鎵╁睍鍥炬爣锛屽～鍐欒矾鐢卞櫒鍦板潃涓庨厤瀵圭爜锛岀偣鍑?**銆岀‘璁ら厤瀵广€?* 鍗冲彲瀹屾垚銆?   - 鍑瘉浠呬繚瀛樺湪鏈満 `chrome.storage.local`锛屼粎閫氳繃 `X-Ext-Token` 璇锋眰澶村彂閫侊紝涓斾弗鏍肩粦瀹氶厤瀵规椂鐨勫眬鍩熺綉璁惧 IP锛涘彲鍦ㄨ矾鐢卞櫒鍚庡彴闅忔椂涓€閿悐閿€銆?
+### 鏉冮檺涓庡畨鍏ㄦā鍨?
+- **瀹夎闆跺叏绔欐潈闄?*锛氫粎澹版槑鏈€灏忓繀闇€ API锛坄storage`銆乣tabs`銆乣sidePanel`銆乣scripting`銆乣contextMenus`銆乣activeTab`銆乣alarms`锛夛紝涓嶄娇鐢?`host_permissions`锛屾墍鏈変富鏈鸿闂潎閫氳繃 `optional_host_permissions` 鎸夐渶閫愮珯鐢宠銆?- **璁惧绾т綔鐢ㄥ煙**锛氭湰鎵╁睍浠呭彲璋冩暣鏈満鐨勫煙鍚嶅垎娴佽鍒欙紙`scope=device`锛夛紝鍏ㄥ眬绛栫暐浠嶇敱璺敱鍣ㄧ鐞嗗憳缁熶竴绠℃帶銆?
+### 鏈湴杩愯娴嬭瘯
 
-### 快速安装（Chrome / Edge）
-
-1. 前往本仓库 [Releases](https://github.com/getcairnos/extension/releases) 页面，下载最新版本的 `cairn-browser-assistant-v*.zip` 压缩包。
-2. 将压缩包解压到本地固定文件夹（请勿移动或删除该文件夹）。
-3. 在 Chrome 地址栏打开 `chrome://extensions`（Microsoft Edge 打开 `edge://extensions`）。
-4. 开启右上角 **「开发者模式」**。
-5. 点击左上角 **「加载已解压的扩展程序」**，选择刚刚解压出的文件夹即可完成安装。
-   - 扩展固定 ID 为 `njekkogjoepclckgldbhpmfijgnaabab`（由 `manifest.json` 内置公钥决定，用于与路由器建立安全跨域白名单）。
-
-### 配对使用
-
-#### 方式一：无码一键配对（推荐）
-1. 点击浏览器工具栏中的「成蹊 AI 助手」图标（或打开侧边栏）。
-2. 输入局域网路由器地址（留空则自动探测常见地址如 `192.168.101.1`），点击 **「发起配对」**。
-3. 在浏览器弹出的权限提示中允许访问该路由器地址，随后在路由器管理后台弹出的设备审批提示中点击 **「批准」** 即可自动完成配对。
-
-#### 方式二：配对码配对
-1. 在成蹊路由器管理后台进入 **「设置 → 密码与升级 → 访问与安全 → 浏览器助手配对」**，点击 **「生成配对码」**（60 秒内单次有效）。
-2. 点击扩展图标，填写路由器地址与配对码，点击 **「确认配对」** 即可完成。
-   - 凭证仅保存在本机 `chrome.storage.local`，仅通过 `X-Ext-Token` 请求头发送，且严格绑定配对时的局域网设备 IP；可在路由器后台随时一键吊销。
-
-### 权限与安全模型
-
-- **安装零全站权限**：仅声明最小必需 API（`storage`、`tabs`、`sidePanel`、`scripting`、`contextMenus`、`activeTab`、`alarms`），不使用 `host_permissions`，所有主机访问均通过 `optional_host_permissions` 按需逐站申请。
-- **设备级作用域**：本扩展仅可调整本机的域名分流规则（`scope=device`），全局策略仍由路由器管理员统一管控。
-
-### 本地运行测试
-
-需要 Node.js 20+（零外部依赖）：
+闇€瑕?Node.js 20+锛堥浂澶栭儴渚濊禆锛夛細
 
 ```bash
 npm test
 ```
 
-### 兼容性要求
-
-- Chrome 116+ 或基于 Chromium 116+ 的现代浏览器（如 Microsoft Edge）。
-- 需搭配局域网内运行的成蹊（CairnOS）AI 路由器使用。
-
+### 鍏煎鎬ц姹?
+- Chrome 116+ 鎴栧熀浜?Chromium 116+ 鐨勭幇浠ｆ祻瑙堝櫒锛堝 Microsoft Edge锛夈€?- 闇€鎼厤灞€鍩熺綉鍐呰繍琛岀殑鎴愯箠锛圕airnOS锛堿I 璺敱鍣ㄤ娇鐢ㄣ€?
 ---
 
 ## English
@@ -80,7 +53,7 @@ Official Manifest V3 browser extension for **CairnOS AI Router** (Chrome / Edge)
 
 1. Click the **Cairn AI Assistant** toolbar icon and enter your router LAN address (or leave blank for auto-discovery, e.g. `192.168.101.1`).
 2. Approve the browser host permission prompt for your router address.
-3. Either approve the **code-free pairing request** in the router WebUI, or generate a 60-second one-time pairing code under **Settings → Access & Security → Browser Assistant Pairing** and submit it in the extension.
+3. Either approve the **code-free pairing request** in the router WebUI, or generate a 60-second one-time pairing code under **Settings 鈫?Access & Security 鈫?Browser Assistant Pairing** and submit it in the extension.
 
 ### Running Tests
 

@@ -2,11 +2,15 @@ import { loadDefaultConfig } from "../lib/ai-usage.js";
 import { badgeFor, exitSummary, tierLabel } from "../lib/badge.js";
 import { candidateRouterOrigins, inspectableHost, jumpURL, normalizeRouterOrigin, summarizeSlowResources } from "../lib/host.js";
 import {
+  confirmAiPlan,
   fetchAiStatus,
   fetchDiagContext,
+  guardLock,
   inspectDomain,
+  isMemberRole,
   loadLastRouterOrigin,
   loadPairing,
+  normalizePairingRole,
   pingRouter,
   pollCodeFreePairStatus,
   reportL7Signal,
@@ -18,6 +22,12 @@ import {
   undoChange,
 } from "../lib/router-api.js";
 import { renderMarkdown } from "../lib/markdown.js";
+import {
+  buildContextualRepairProposal,
+  filterSafeSuggestedActions,
+  normalizePendingPlanModel,
+  normalizeReceiptModel,
+} from "../lib/sidepanel-actions.js";
 import { buildWebAiDiagPrompt, WEB_AI_PLATFORMS } from "../lib/web-ai-assist.js";
 import { mountResidentLine } from "../lib/resident-line.js";
 
@@ -301,57 +311,70 @@ function formatFriendlyPhaseText(stage, rawText) {
   return txt;
 }
 
-function attachReceiptBox(container, receipt) {
-  if (!receipt || typeof receipt !== "object") return;
+function attachReceiptBox(container, receipt, { rollbackSnapshotId = "" } = {}) {
+  const model = normalizeReceiptModel(receipt, rollbackSnapshotId);
+  if (!model) return null;
   const rb = document.createElement("div");
   rb.className = "receipt-box";
 
+  const headRow = document.createElement("div");
+  headRow.className = "receipt-head-row";
   const head = document.createElement("div");
   head.className = "receipt-head";
-  head.textContent = receipt.summary || "已同步写入路由器配置";
-  rb.appendChild(head);
+  head.textContent = model.summary;
+  const tag = document.createElement("span");
+  tag.className = "badge direct";
+  tag.textContent = "已生效";
+  headRow.append(head, tag);
+  rb.appendChild(headRow);
 
-  const change = Array.isArray(receipt.changes) && receipt.changes[0] ? receipt.changes[0] : null;
-  if (change) {
+  if (model.diffText) {
     const diff = document.createElement("div");
     diff.className = "receipt-diff";
-    diff.textContent = `${change.before_value || "-"} → ${change.after_value || "-"}`;
+    diff.textContent = model.extraChangeCount > 0 ? `${model.diffText}（共 ${model.extraChangeCount + 1} 项）` : model.diffText;
     rb.appendChild(diff);
+  }
 
-    if (change.menu_path) {
-      const path = document.createElement("div");
-      path.className = "receipt-path";
-      path.textContent = change.menu_path;
-      rb.appendChild(path);
-    }
+  if (model.menuPath) {
+    const path = document.createElement("div");
+    path.className = "receipt-path";
+    path.textContent = model.menuPath;
+    path.title = model.menuPath;
+    rb.appendChild(path);
   }
 
   const actions = document.createElement("div");
-  actions.className = "row wrap";
+  actions.className = "receipt-actions";
 
-  if (change && change.target_tab) {
+  if (model.targetLoc) {
     const jumpBtn = document.createElement("button");
     jumpBtn.type = "button";
     jumpBtn.className = "mini";
     jumpBtn.textContent = "前往路由器查看";
-    jumpBtn.addEventListener("click", () => openRouterLoc(change));
+    jumpBtn.addEventListener("click", () => openRouterLoc(model.targetLoc));
     actions.appendChild(jumpBtn);
   }
 
-  if (receipt.snapshot_id) {
+  if (model.canUndo && !isMemberRole(sp.pairing)) {
     const undoBtn = document.createElement("button");
     undoBtn.type = "button";
     undoBtn.className = "mini";
     undoBtn.textContent = "撤回本次修改";
     undoBtn.addEventListener("click", async () => {
       undoBtn.disabled = true;
+      undoBtn.textContent = "撤回中…";
+      setChatError("");
       try {
-        const undoRes = await undoChange(receipt.snapshot_id);
+        const undoRes = await undoChange(model.rollbackSnapshotId);
         head.textContent = (undoRes.whitebox_receipt && undoRes.whitebox_receipt.summary) || "已撤回本次修改";
+        tag.className = "badge";
+        tag.textContent = "已撤回";
+        rb.classList.add("undone");
         undoBtn.textContent = "已撤回";
         await refreshTabCapsule();
       } catch (err) {
         undoBtn.disabled = false;
+        undoBtn.textContent = "撤回本次修改";
         setChatError((err && err.message) || "撤回失败，请前往路由器管理页快照恢复");
       }
     });
@@ -360,6 +383,220 @@ function attachReceiptBox(container, receipt) {
 
   if (actions.childNodes.length > 0) rb.appendChild(actions);
   container.appendChild(rb);
+  return rb;
+}
+
+function attachPendingPlanBox(container, pendingPlan) {
+  const model = normalizePendingPlanModel(pendingPlan);
+  if (!model) return null;
+
+  const box = document.createElement("div");
+  box.className = "proposal-box";
+
+  const head = document.createElement("div");
+  head.className = "proposal-head";
+  head.textContent = model.title;
+  box.appendChild(head);
+
+  if (model.summary) {
+    const sum = document.createElement("p");
+    sum.className = "proposal-summary";
+    sum.textContent = model.summary;
+    box.appendChild(sum);
+  }
+
+  if (model.steps.length > 0) {
+    const ul = document.createElement("ul");
+    ul.className = "proposal-steps";
+    for (const s of model.steps) {
+      const li = document.createElement("li");
+      li.textContent = s;
+      ul.appendChild(li);
+    }
+    box.appendChild(ul);
+  }
+
+  if (isMemberRole(sp.pairing)) {
+    const note = document.createElement("p");
+    note.className = "proposal-note";
+    note.textContent = "当前为普通成员授权，仅管理员可执行此修改。";
+    box.appendChild(note);
+    container.appendChild(box);
+    return box;
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "proposal-actions";
+
+  const applyBtn = document.createElement("button");
+  applyBtn.type = "button";
+  applyBtn.className = "mini primary";
+  applyBtn.textContent = "立即修复";
+
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "mini";
+  cancelBtn.textContent = "取消";
+
+  applyBtn.addEventListener("click", async () => {
+    applyBtn.disabled = true;
+    cancelBtn.disabled = true;
+    applyBtn.textContent = "执行中…";
+    setChatError("");
+    try {
+      const res = await confirmAiPlan(model.id, true);
+      box.remove();
+      if (res && res.whitebox_receipt) {
+        attachReceiptBox(container, res.whitebox_receipt, {
+          rollbackSnapshotId: res.rollback_snapshot_id || "",
+        });
+      } else {
+        const doneNote = document.createElement("div");
+        doneNote.className = "receipt-box";
+        const h = document.createElement("div");
+        h.className = "receipt-head";
+        h.textContent = (res && res.reply) || "修复方案已执行";
+        doneNote.appendChild(h);
+        container.appendChild(doneNote);
+      }
+      await refreshTabCapsule();
+      scrollChatIfPinned();
+    } catch (err) {
+      applyBtn.disabled = false;
+      cancelBtn.disabled = false;
+      applyBtn.textContent = "立即修复";
+      setChatError((err && err.message) || "执行修复失败，请前往路由器管理页操作");
+    }
+  });
+
+  cancelBtn.addEventListener("click", async () => {
+    applyBtn.disabled = true;
+    cancelBtn.disabled = true;
+    setChatError("");
+    try {
+      await confirmAiPlan(model.id, false);
+    } catch {
+      /* ignore */
+    }
+    box.classList.add("cancelled");
+    actions.remove();
+    const note = document.createElement("p");
+    note.className = "proposal-note";
+    note.textContent = "已取消该修复方案。";
+    box.appendChild(note);
+  });
+
+  actions.append(applyBtn, cancelBtn);
+  box.appendChild(actions);
+  container.appendChild(box);
+  return box;
+}
+
+function attachContextualGuardProposal(container, proposal) {
+  if (!proposal || proposal.kind !== "guard_lock" || !proposal.domain) return null;
+  if (isMemberRole(sp.pairing)) return null;
+  const box = document.createElement("div");
+  box.className = "proposal-box";
+
+  const head = document.createElement("div");
+  head.className = "proposal-head";
+  head.textContent = proposal.title;
+  box.appendChild(head);
+
+  if (proposal.summary) {
+    const sum = document.createElement("p");
+    sum.className = "proposal-summary";
+    sum.textContent = proposal.summary;
+    box.appendChild(sum);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "proposal-actions";
+  const fixBtn = document.createElement("button");
+  fixBtn.type = "button";
+  fixBtn.className = "mini primary";
+  fixBtn.textContent = proposal.actionLabel || "立即修复";
+
+  fixBtn.addEventListener("click", async () => {
+    fixBtn.disabled = true;
+    fixBtn.textContent = "锁定中…";
+    setChatError("");
+    try {
+      const res = await guardLock({
+        domain: proposal.domain,
+        includeRelated: true,
+        extraDomains: proposal.extraDomains || [],
+        scope: "device",
+        unlock: false,
+      });
+      box.remove();
+      attachReceiptBox(container, res.whitebox_receipt, {
+        rollbackSnapshotId: res.snapshot_id || "",
+      });
+      chrome.runtime.sendMessage({ type: "guard_refresh_protected" }).catch(() => {});
+      await refreshTabCapsule();
+      scrollChatIfPinned();
+    } catch (err) {
+      fixBtn.disabled = false;
+      fixBtn.textContent = proposal.actionLabel || "立即修复";
+      setChatError((err && err.message) || "锁定失败，请检查路由器连接");
+    }
+  });
+
+  actions.appendChild(fixBtn);
+  box.appendChild(actions);
+  container.appendChild(box);
+  return box;
+}
+
+function attachSuggestedActions(container, rawActions) {
+  const isLocked = Boolean(sp.inspect && sp.inspect.slot && sp.inspect.slot.pinned === true);
+  const actions = filterSafeSuggestedActions(rawActions, {
+    host: sp.host,
+    isLocked,
+  });
+  if (!actions.length) return null;
+
+  const bar = document.createElement("div");
+  bar.className = "suggested-actions-bar";
+  for (const act of actions) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = act.style === "primary" ? "mini primary" : "mini";
+    btn.textContent = act.label;
+    btn.addEventListener("click", () => {
+      if (act.kind === "prompt" && act.prompt) {
+        submitChatMessage(act.prompt);
+      } else if (act.kind === "tab" || act.kind === "open_settings") {
+        openRouterLoc({
+          target_tab: act.tab || "settings",
+          target_sub_tab: act.sub_tab || "",
+          target_selector: act.selector || "",
+        });
+      } else if (act.kind === "guard_lock") {
+        const targetDomain = (act.payload && act.payload.domain) || sp.host;
+        if (!targetDomain) return;
+        btn.disabled = true;
+        guardLock({ domain: targetDomain, includeRelated: true, scope: "device", unlock: false })
+          .then(async (res) => {
+            bar.remove();
+            attachReceiptBox(container, res.whitebox_receipt, {
+              rollbackSnapshotId: res.snapshot_id || "",
+            });
+            chrome.runtime.sendMessage({ type: "guard_refresh_protected" }).catch(() => {});
+            await refreshTabCapsule();
+            scrollChatIfPinned();
+          })
+          .catch((err) => {
+            btn.disabled = false;
+            setChatError((err && err.message) || "执行修复失败");
+          });
+      }
+    });
+    bar.appendChild(btn);
+  }
+  container.appendChild(bar);
+  return bar;
 }
 
 function appendMessage(role, text, { receipt = null } = {}) {
@@ -437,12 +674,22 @@ function createStreamingAssistantBubble(initialStatus = "正在连接路由器�
         requestAnimationFrame(flushRender);
       }
     },
-    finish(finalText, receipt = null) {
+    finish(finalText, { receipt = null, rollbackSnapshotId = "", pendingPlan = null, suggestedActions = null, contextualProposal = null } = {}) {
       statusRow.remove();
       latestMarkdown = String(finalText || "已完成处理。");
       body.hidden = false;
       body.innerHTML = renderMarkdown(latestMarkdown);
-      attachReceiptBox(div, receipt);
+      if (receipt) {
+        attachReceiptBox(div, receipt, { rollbackSnapshotId });
+      }
+      if (pendingPlan) {
+        attachPendingPlanBox(div, pendingPlan);
+      } else if (contextualProposal) {
+        attachContextualGuardProposal(div, contextualProposal);
+      }
+      if (Array.isArray(suggestedActions) && suggestedActions.length > 0) {
+        attachSuggestedActions(div, suggestedActions);
+      }
       scrollChatIfPinned();
     },
     markStopped(partialText) {
@@ -517,7 +764,23 @@ async function submitChatMessage(rawText) {
 
     const replyText = String((res && res.reply) || streamedText || "已完成处理。").trim();
     const receipt = (res && res.whitebox_receipt) || null;
-    streamBubble.finish(replyText, receipt);
+    const rollbackSnapshotId = String((res && res.rollback_snapshot_id) || "").trim();
+    const pendingPlan = (res && res.pending_plan) || null;
+    const suggestedActions = (res && Array.isArray(res.suggested_actions) ? res.suggested_actions : null);
+    const contextualProposal = buildContextualRepairProposal({
+      host: sp.host,
+      inspect: sp.inspect,
+      replyText,
+      hasReceipt: Boolean(receipt),
+      hasPendingPlan: Boolean(pendingPlan),
+    });
+    streamBubble.finish(replyText, {
+      receipt,
+      rollbackSnapshotId,
+      pendingPlan,
+      suggestedActions,
+      contextualProposal,
+    });
 
     sp.history.push({ role: "user", content: message });
     sp.history.push({ role: "assistant", content: replyText });
@@ -869,7 +1132,8 @@ $("spQuickPairBtn").addEventListener("click", () => {
               token: st.token,
               pairingId: st.pairing_id,
               deviceIp: st.device_ip,
-              name: "成蹊 AI 助手",
+              name: st.name || "成蹊 AI 助手",
+              role: normalizePairingRole(st.role),
             });
             await refreshAll();
           } else if (st.status === "rejected") {

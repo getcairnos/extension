@@ -51,23 +51,51 @@ export function mountCairnCapsule(payload) {
   }
 
   const shadow = hostEl.shadowRoot || hostEl.attachShadow({ mode: "open" });
+  const themePref = payload.theme === "light" || payload.theme === "dark" ? payload.theme : "auto";
+  if (themePref === "light" || themePref === "dark") {
+    hostEl.setAttribute("data-theme", themePref);
+  } else {
+    hostEl.removeAttribute("data-theme");
+  }
 
   const tone = payload.tone || (isAlert ? "warn" : "ok");
   const dotColor =
+    tone === "danger" ? "#e5484d" : tone === "warn" ? "#ffb224" : tone === "ok" ? "#30a46c" : "#2563eb";
+  const dotColorDark =
     tone === "danger" ? "#e5484d" : tone === "warn" ? "#ffb224" : tone === "ok" ? "#30a46c" : "#4d8eff";
-  const borderColor =
+  const borderLight =
+    tone === "danger"
+      ? "rgba(229, 72, 77, 0.36)"
+      : tone === "warn"
+        ? "rgba(180, 83, 9, 0.34)"
+        : "#e2e8f0";
+  const borderDark =
     tone === "danger"
       ? "rgba(255, 99, 105, 0.44)"
       : tone === "warn"
         ? "rgba(255, 197, 61, 0.44)"
         : "#283042";
-  const bgGradient =
+  const bgLight =
+    tone === "danger"
+      ? "rgba(255, 250, 250, 0.97)"
+      : tone === "warn"
+        ? "rgba(255, 252, 245, 0.97)"
+        : "rgba(255, 255, 255, 0.96)";
+  const bgDark =
     tone === "danger"
       ? "rgba(28, 14, 18, 0.95)"
       : tone === "warn"
         ? "rgba(28, 22, 14, 0.95)"
         : "rgba(17, 19, 24, 0.94)";
-  const badgeBg =
+  const badgeBgLight =
+    tone === "danger"
+      ? "rgba(229, 72, 77, 0.12)"
+      : tone === "warn"
+        ? "rgba(255, 178, 36, 0.16)"
+        : tone === "ok"
+          ? "rgba(4, 120, 87, 0.12)"
+          : "rgba(37, 99, 235, 0.11)";
+  const badgeBgDark =
     tone === "danger"
       ? "rgba(229, 72, 77, 0.18)"
       : tone === "warn"
@@ -75,7 +103,9 @@ export function mountCairnCapsule(payload) {
         : tone === "ok"
           ? "rgba(48, 164, 108, 0.18)"
           : "rgba(77, 142, 255, 0.18)";
-  const badgeText =
+  const badgeTextLight =
+    tone === "danger" ? "#b91c1c" : tone === "warn" ? "#b45309" : tone === "ok" ? "#047857" : "#1d4ed8";
+  const badgeTextDark =
     tone === "danger" ? "#ff6369" : tone === "warn" ? "#ffc53d" : tone === "ok" ? "#57c26c" : "#e2e8f0";
 
   const country = String(payload.country || "").trim();
@@ -87,18 +117,76 @@ export function mountCairnCapsule(payload) {
   const statusText = String(payload.statusText || "").trim();
   const changeBanner = String(payload.changeBanner || "").trim();
 
+  const darkVars = `
+      color-scheme: dark;
+      --cap-bg: ${bgDark};
+      --cap-border: ${borderDark};
+      --cap-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.26);
+      --cap-text: #f8fafc;
+      --cap-text-2: #e2e8f0;
+      --cap-meta: #cbd5e1;
+      --cap-muted: #9aa3b2;
+      --cap-sep: #7a869a;
+      --cap-dot: ${dotColorDark};
+      --cap-badge-bg: ${badgeBgDark};
+      --cap-badge-text: ${badgeTextDark};
+      --cap-btn-bg: rgba(255, 255, 255, 0.07);
+      --cap-btn-border: rgba(148, 163, 184, 0.30);
+      --cap-btn-text: #ffffff;
+      --cap-btn-hover-bg: rgba(77, 142, 255, 0.22);
+      --cap-btn-hover-border: rgba(77, 142, 255, 0.55);
+      --cap-act-bg: rgba(255, 255, 255, 0.06);
+      --cap-act-border: rgba(148, 163, 184, 0.28);
+      --cap-act-text: #e2e8f0;
+      --cap-act-hover-bg: rgba(255, 255, 255, 0.16);
+      --cap-act-hover-border: rgba(226, 232, 240, 0.55);
+      --cap-ico-hover-bg: rgba(255, 255, 255, 0.12);
+      --cap-ico-hover-text: #ffffff;
+  `;
+
   const style = document.createElement("style");
   style.textContent = `
-    :host { all: initial; font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    :host {
+      all: initial;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+      color-scheme: light;
+      --cap-bg: ${bgLight};
+      --cap-border: ${borderLight};
+      --cap-shadow: 0 10px 30px -6px rgba(9, 9, 11, 0.16), 0 4px 12px rgba(9, 9, 11, 0.08);
+      --cap-text: #0f172b;
+      --cap-text-2: #0f172b;
+      --cap-meta: #2d384d;
+      --cap-muted: #526075;
+      --cap-sep: #94a3b9;
+      --cap-dot: ${dotColor};
+      --cap-badge-bg: ${badgeBgLight};
+      --cap-badge-text: ${badgeTextLight};
+      --cap-btn-bg: #f8fafc;
+      --cap-btn-border: #cbd5e1;
+      --cap-btn-text: #0f172b;
+      --cap-btn-hover-bg: rgba(37, 99, 235, 0.11);
+      --cap-btn-hover-border: rgba(37, 99, 235, 0.36);
+      --cap-act-bg: #f8fafc;
+      --cap-act-border: #cbd5e1;
+      --cap-act-text: #0f172b;
+      --cap-act-hover-bg: #e2e8f0;
+      --cap-act-hover-border: #cbd5e1;
+      --cap-ico-hover-bg: #f1f5f9;
+      --cap-ico-hover-text: #0f172b;
+    }
+    @media (prefers-color-scheme: dark) {
+      :host(:not([data-theme="light"])) {${darkVars}}
+    }
+    :host([data-theme="dark"]) {${darkVars}}
     * { box-sizing: border-box; }
     .wrap {
-      color: #f8fafc;
-      background: ${bgGradient};
-      border: 1px solid ${borderColor};
+      color: var(--cap-text);
+      background: var(--cap-bg);
+      border: 1px solid var(--cap-border);
       border-radius: 10px;
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36), 0 2px 6px rgba(0, 0, 0, 0.22);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
+      box-shadow: var(--cap-shadow);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
       padding: 10px 12px;
       min-width: 256px;
       max-width: 380px;
@@ -119,7 +207,7 @@ export function mountCairnCapsule(payload) {
       gap: 6px;
       border: 0;
       background: transparent;
-      color: #f8fafc;
+      color: var(--cap-text);
       font: inherit;
       padding: 0 4px 0 2px;
       cursor: pointer;
@@ -128,16 +216,16 @@ export function mountCairnCapsule(payload) {
       width: 8px;
       height: 8px;
       border-radius: 999px;
-      background: ${dotColor};
-      box-shadow: 0 0 0 3px ${dotColor}33;
+      background: var(--cap-dot);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--cap-dot) 22%, transparent);
       flex-shrink: 0;
     }
     .alert-bar {
       margin-bottom: 8px;
       padding: 5px 8px;
       border-radius: 6px;
-      background: ${badgeBg};
-      color: ${badgeText};
+      background: var(--cap-badge-bg);
+      color: var(--cap-badge-text);
       font-weight: 500;
       font-size: 11px;
       word-break: break-all;
@@ -167,7 +255,7 @@ export function mountCairnCapsule(payload) {
       font-size: 12px;
       font-weight: 600;
       letter-spacing: 0.02em;
-      color: #e2e8f0;
+      color: var(--cap-text-2);
       flex-shrink: 0;
     }
     .ip-btn {
@@ -175,9 +263,9 @@ export function mountCairnCapsule(payload) {
       align-items: center;
       justify-content: center;
       height: 22px;
-      border: 1px solid rgba(148, 163, 184, 0.3);
-      background: rgba(255, 255, 255, 0.07);
-      color: #ffffff;
+      border: 1px solid var(--cap-btn-border);
+      background: var(--cap-btn-bg);
+      color: var(--cap-btn-text);
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       font-variant-numeric: tabular-nums;
       font-size: 11px;
@@ -190,11 +278,11 @@ export function mountCairnCapsule(payload) {
       transition: background-color 0.15s ease, border-color 0.15s ease;
     }
     .ip-btn:hover {
-      background: rgba(56, 189, 248, 0.22);
-      border-color: rgba(56, 189, 248, 0.65);
+      background: var(--cap-btn-hover-bg);
+      border-color: var(--cap-btn-hover-border);
     }
     .meta {
-      color: #cbd5e1;
+      color: var(--cap-meta);
       font-size: 12px;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -202,7 +290,7 @@ export function mountCairnCapsule(payload) {
       min-width: 0;
     }
     .sep {
-      color: #7a869a;
+      color: var(--cap-sep);
       flex-shrink: 0;
     }
     .status-pill {
@@ -212,8 +300,8 @@ export function mountCairnCapsule(payload) {
       height: 22px;
       padding: 0 8px;
       border-radius: 999px;
-      background: ${badgeBg};
-      color: ${badgeText};
+      background: var(--cap-badge-bg);
+      color: var(--cap-badge-text);
       font-size: 11px;
       font-weight: 500;
       line-height: 1;
@@ -221,7 +309,7 @@ export function mountCairnCapsule(payload) {
       flex-shrink: 0;
     }
     .lat {
-      color: #9aa3b2;
+      color: var(--cap-muted);
       font-size: 11px;
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
@@ -239,9 +327,9 @@ export function mountCairnCapsule(payload) {
       align-items: center;
       justify-content: center;
       height: 22px;
-      border: 1px solid rgba(148, 163, 184, 0.28);
-      background: rgba(255, 255, 255, 0.06);
-      color: #e2e8f0;
+      border: 1px solid var(--cap-act-border);
+      background: var(--cap-act-bg);
+      color: var(--cap-act-text);
       font-size: 11px;
       font-weight: 500;
       line-height: 1;
@@ -251,8 +339,8 @@ export function mountCairnCapsule(payload) {
       white-space: nowrap;
     }
     .act-btn:hover {
-      background: rgba(255, 255, 255, 0.16);
-      border-color: rgba(226, 232, 240, 0.55);
+      background: var(--cap-act-hover-bg);
+      border-color: var(--cap-act-hover-border);
     }
     .icon-btn {
       display: inline-flex;
@@ -262,7 +350,7 @@ export function mountCairnCapsule(payload) {
       height: 22px;
       border: 0;
       background: transparent;
-      color: #9aa3b2;
+      color: var(--cap-muted);
       font-size: 13px;
       line-height: 1;
       padding: 0;
@@ -270,8 +358,8 @@ export function mountCairnCapsule(payload) {
       cursor: pointer;
     }
     .icon-btn:hover {
-      color: #ffffff;
-      background: rgba(255, 255, 255, 0.12);
+      color: var(--cap-ico-hover-text);
+      background: var(--cap-ico-hover-bg);
     }
   `;
 
