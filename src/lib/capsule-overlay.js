@@ -95,16 +95,17 @@ export function mountCairnCapsule(payload) {
       color: #f8fafc;
       background: ${bgGradient};
       border: 1px solid ${borderColor};
-      border-radius: 12px;
+      border-radius: 10px;
       box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36), 0 2px 6px rgba(0, 0, 0, 0.22);
       backdrop-filter: blur(10px);
       -webkit-backdrop-filter: blur(10px);
-      padding: 9px 11px;
-      min-width: 248px;
+      padding: 10px 12px;
+      min-width: 256px;
       max-width: 380px;
       font-size: 12px;
       line-height: 1.4;
       user-select: none;
+      -webkit-font-smoothing: antialiased;
     }
     .wrap.collapsed {
       min-width: 0;
@@ -124,21 +125,21 @@ export function mountCairnCapsule(payload) {
       cursor: pointer;
     }
     .dot {
-      width: 9px;
-      height: 9px;
+      width: 8px;
+      height: 8px;
       border-radius: 999px;
       background: ${dotColor};
       box-shadow: 0 0 0 3px ${dotColor}33;
       flex-shrink: 0;
     }
     .alert-bar {
-      margin-bottom: 6px;
-      padding: 4px 7px;
-      border-radius: 7px;
+      margin-bottom: 8px;
+      padding: 5px 8px;
+      border-radius: 6px;
       background: ${badgeBg};
       color: ${badgeText};
-      font-weight: 600;
-      font-size: 11.5px;
+      font-weight: 500;
+      font-size: 11px;
       word-break: break-all;
     }
     .row {
@@ -146,9 +147,10 @@ export function mountCairnCapsule(payload) {
       align-items: center;
       gap: 6px;
       min-width: 0;
+      min-height: 24px;
     }
     .row + .row {
-      margin-top: 5px;
+      margin-top: 4px;
     }
     .row-main {
       justify-content: space-between;
@@ -162,20 +164,27 @@ export function mountCairnCapsule(payload) {
       overflow: hidden;
     }
     .cc {
-      font-weight: 700;
-      letter-spacing: 0.03em;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
       color: #e2e8f0;
       flex-shrink: 0;
     }
     .ip-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 22px;
       border: 1px solid rgba(148, 163, 184, 0.3);
       background: rgba(255, 255, 255, 0.07);
       color: #ffffff;
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 11.5px;
-      font-weight: 600;
-      padding: 1px 6px;
-      border-radius: 5px;
+      font-variant-numeric: tabular-nums;
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1;
+      padding: 0 7px;
+      border-radius: 6px;
       cursor: pointer;
       white-space: nowrap;
       transition: background-color 0.15s ease, border-color 0.15s ease;
@@ -186,7 +195,7 @@ export function mountCairnCapsule(payload) {
     }
     .meta {
       color: #cbd5e1;
-      font-size: 11.5px;
+      font-size: 12px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -199,18 +208,22 @@ export function mountCairnCapsule(payload) {
     .status-pill {
       display: inline-flex;
       align-items: center;
-      padding: 1px 6px;
+      justify-content: center;
+      height: 22px;
+      padding: 0 8px;
       border-radius: 999px;
       background: ${badgeBg};
       color: ${badgeText};
       font-size: 11px;
-      font-weight: 600;
+      font-weight: 500;
+      line-height: 1;
       white-space: nowrap;
       flex-shrink: 0;
     }
     .lat {
       color: #9aa3b2;
       font-size: 11px;
+      font-variant-numeric: tabular-nums;
       white-space: nowrap;
       flex-shrink: 0;
     }
@@ -222,13 +235,18 @@ export function mountCairnCapsule(payload) {
       margin-left: auto;
     }
     .act-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 22px;
       border: 1px solid rgba(148, 163, 184, 0.28);
       background: rgba(255, 255, 255, 0.06);
       color: #e2e8f0;
       font-size: 11px;
-      line-height: 1.2;
-      padding: 2px 6px;
-      border-radius: 5px;
+      font-weight: 500;
+      line-height: 1;
+      padding: 0 8px;
+      border-radius: 6px;
       cursor: pointer;
       white-space: nowrap;
     }
@@ -237,13 +255,18 @@ export function mountCairnCapsule(payload) {
       border-color: rgba(226, 232, 240, 0.55);
     }
     .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
       border: 0;
       background: transparent;
       color: #9aa3b2;
       font-size: 13px;
       line-height: 1;
-      padding: 2px 4px;
-      border-radius: 4px;
+      padding: 0;
+      border-radius: 6px;
       cursor: pointer;
     }
     .icon-btn:hover {

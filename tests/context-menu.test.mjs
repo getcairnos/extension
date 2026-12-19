@@ -108,7 +108,7 @@ test("buildRouteDetailsCardData formats locked residential, shared transit, high
   assert.equal(lockedCard.lineText, "美国静态住宅 #1 · 海外住宅");
   assert.equal(lockedCard.exitIp, "38.135.116.106");
   assert.equal(lockedCard.exitText, "38.135.116.106");
-  assert.equal(lockedCard.geoAttrText, "美国 · 洛杉矶 · 原生住宅（低风险）");
+  assert.equal(lockedCard.geoAttrText, "美国 · 洛杉矶 · 原生住宅 · 低风险");
   assert.equal(lockedCard.securityText, "DNS · WebRTC · IP稳定 · AI地区");
   assert.deepEqual(lockedCard.securityItems, [
     { key: "dns", label: "DNS", title: "DNS 防泄露已接管", tone: "ok" },
@@ -164,7 +164,7 @@ test("buildRouteDetailsCardData formats locked residential, shared transit, high
   assert.equal(transitCard.lineText, "香港高速前置 · 共享中转");
   assert.equal(transitCard.exitIp, "198.51.100.12");
   assert.equal(transitCard.exitText, "198.51.100.12");
-  assert.equal(transitCard.geoAttrText, "中国香港 · 机房 IP（高风控注意）");
+  assert.equal(transitCard.geoAttrText, "中国香港 · 机房 IP · 高风控注意");
   assert.deepEqual(transitCard.securityItems, [
     { key: "dns", label: "DNS", title: "DNS 待加固", tone: "warn" },
     { key: "webrtc", label: "WebRTC", title: "正在检测本地 WebRTC 状态", tone: "muted" },
@@ -371,21 +371,21 @@ test("buildRouteDetailsCardData switches to minimal domestic view for direct tra
 test("formatGeoAndAttrText, evaluateEnvConsistency, and classifyWebRTCCandidates work accurately", () => {
   assert.equal(
     formatGeoAndAttrText({ countryCode: "US", city: "Los Angeles", ipType: "isp" }),
-    "美国 · 洛杉矶 · 原生住宅（低风险）",
+    "美国 · 洛杉矶 · 原生住宅 · 低风险",
   );
   // Without city: no trailing or duplicate separator
   assert.equal(
     formatGeoAndAttrText({ countryCode: "US", city: "", ipType: "residential" }),
-    "美国 · 原生住宅（低风险）",
+    "美国 · 原生住宅 · 低风险",
   );
   // City-state deduplication (Singapore / Hong Kong) + datacenter risk hint
   assert.equal(
     formatGeoAndAttrText({ countryCode: "SG", city: "Singapore", ipType: "hosting" }),
-    "新加坡 · 机房 IP（高风控注意）",
+    "新加坡 · 机房 IP · 高风控注意",
   );
   assert.equal(
     formatGeoAndAttrText({ countryCode: "US", city: "", ipType: "datacenter" }),
-    "美国 · 机房 IP（高风控注意）",
+    "美国 · 机房 IP · 高风控注意",
   );
 
   const tzMatchUS = evaluateTimezoneConsistency("US", "America/New_York");
@@ -594,7 +594,7 @@ test("formatSanitizedDiagText outputs dual-view structured summary and strips qu
   assert.match(text, /203\.0\.113\.42/);
   assert.match(text, /143ms/);
   assert.match(text, /已锁定固定出口/);
-  assert.match(text, /归属与属性：美国 · 洛杉矶 · 原生住宅（低风险）/);
+  assert.match(text, /归属与属性：美国 · 洛杉矶 · 原生住宅 · 低风险/);
   assert.match(text, /安全防护：DNS 防泄露已接管 · WebRTC 未暴露本地 IP · 出口 IP 与基准一致无漂移 · 出口地区支持 AI 服务/);
   assert.match(text, /环境检测：时区 Asia\/Shanghai · 语言 zh-CN（普通站无影响）/);
   assert.match(text, /命中规则：固定住宅锁定/);

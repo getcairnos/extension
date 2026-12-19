@@ -426,13 +426,13 @@ export function formatGeoAndAttrText({
     t === "native" ||
     /住宅|residential|isp|native/i.test(rawLbl)
   ) {
-    attr = "原生住宅（低风险）";
+    attr = "原生住宅 · 低风险";
   } else if (
     t === "hosting" ||
     t === "datacenter" ||
     /机房|idc|datacenter|hosting/i.test(rawLbl)
   ) {
-    attr = "机房 IP（高风控注意）";
+    attr = "机房 IP · 高风控注意";
   } else if (rawLbl) {
     attr = rawLbl;
   }
@@ -1479,15 +1479,15 @@ export function showCairnRouteCardInPage(initialPayload) {
       .card {
         box-sizing: border-box;
         width: 100%;
-        padding: 14px 15px 13px;
-        border-radius: 12px;
+        padding: 12px 14px;
+        border-radius: 10px;
         background: rgba(17, 19, 24, 0.94);
         backdrop-filter: blur(16px);
         -webkit-backdrop-filter: blur(16px);
         border: 1px solid #283042;
         box-shadow: 0 14px 36px -6px rgba(0, 0, 0, 0.56), 0 4px 12px rgba(0, 0, 0, 0.36);
         color: #ffffff;
-        font-size: 12.5px;
+        font-size: 12px;
         line-height: 1.45;
         -webkit-font-smoothing: antialiased;
       }
@@ -1505,16 +1505,16 @@ export function showCairnRouteCardInPage(initialPayload) {
       .brand {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
+        gap: 6px;
         font-size: 11px;
-        font-weight: 600;
+        font-weight: 500;
         color: #b4bed2;
         letter-spacing: 0.01em;
-        margin-bottom: 3px;
+        margin-bottom: 4px;
       }
       .brand-mark {
-        width: 15px;
-        height: 15px;
+        width: 16px;
+        height: 16px;
         border-radius: 4px;
         flex: none;
         display: block;
@@ -1527,7 +1527,8 @@ export function showCairnRouteCardInPage(initialPayload) {
       }
       .domain {
         font-size: 14px;
-        font-weight: 700;
+        font-weight: 600;
+        letter-spacing: -0.01em;
         color: #ffffff;
         min-width: 0;
         white-space: nowrap;
@@ -1538,11 +1539,13 @@ export function showCairnRouteCardInPage(initialPayload) {
         flex: none;
         display: inline-flex;
         align-items: center;
-        padding: 1px 6px;
+        justify-content: center;
+        height: 20px;
+        padding: 0 7px;
         border-radius: 999px;
-        font-size: 10px;
-        font-weight: 600;
-        line-height: 1.4;
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 1;
         white-space: nowrap;
       }
       .risk-tag.high {
@@ -1565,10 +1568,12 @@ export function showCairnRouteCardInPage(initialPayload) {
         display: inline-flex;
         align-items: center;
         gap: 5px;
-        padding: 2px 8px;
+        height: 22px;
+        padding: 0 8px;
         border-radius: 999px;
         font-size: 11px;
-        font-weight: 600;
+        font-weight: 500;
+        line-height: 1;
         white-space: nowrap;
       }
       .pill .dot {
@@ -1586,75 +1591,97 @@ export function showCairnRouteCardInPage(initialPayload) {
       .pill.muted { background: #191d26; color: #b4bed2; border: 1px solid #283042; }
       .pill.muted .dot { background: #b4bed2; }
       .close-x {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
         border: 0;
         background: transparent;
         color: #b4bed2;
         cursor: pointer;
         font-size: 16px;
         line-height: 1;
-        padding: 2px 4px;
+        padding: 0;
         border-radius: 6px;
       }
       .close-x:hover { color: #ffffff; background: rgba(255, 255, 255, 0.08); }
       .rows {
         display: flex;
         flex-direction: column;
-        gap: 7px;
-        padding: 10px 0;
+        gap: 4px;
+        padding: 8px 0;
         border-top: 1px solid #283042;
         border-bottom: 1px solid #283042;
       }
       .row {
         display: flex;
-        align-items: baseline;
+        align-items: center;
         justify-content: space-between;
-        gap: 10px;
+        gap: 8px;
+        min-height: 28px;
       }
       .label {
         flex: none;
         width: 64px;
         color: #b4bed2;
-        font-size: 11.5px;
+        font-size: 12px;
+        font-weight: 400;
       }
       .val {
         flex: 1;
         min-width: 0;
         text-align: right;
+        font-size: 12px;
         font-weight: 500;
         color: #e2e8f0;
         font-variant-numeric: tabular-nums;
         word-break: break-word;
       }
       .val.segments {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 4px;
         font-size: 11px;
-        line-height: 1.4;
+        line-height: 1;
         white-space: nowrap;
         overflow: hidden;
-        text-overflow: ellipsis;
       }
       .val.ok { color: #57c26c; }
       .val.info { color: #ffc53d; }
       .val.warn { color: #ffc53d; }
-      .val.error { color: #ff6369; font-weight: 600; }
+      .val.error { color: #ff6369; font-weight: 500; }
       .val.muted { color: #b4bed2; }
-      .seg-sep { color: #b4bed2; margin: 0 3px; opacity: 0.6; }
+      .seg-sep { display: none; }
       .seg {
         display: inline-flex;
         align-items: center;
-        gap: 2px;
+        justify-content: center;
+        gap: 3px;
+        height: 22px;
+        padding: 0 7px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 1;
         white-space: nowrap;
         cursor: help;
-        vertical-align: middle;
+        border: 1px solid #283042;
+        background: #191d26;
+        color: #b4bed2;
+        box-sizing: border-box;
+        flex-shrink: 0;
       }
       .seg-ico {
-        width: 11px;
-        height: 11px;
+        width: 10px;
+        height: 10px;
         flex: none;
       }
-      .seg.ok { color: #57c26c; }
-      .seg.warn { color: #ffc53d; }
-      .seg.error { color: #ff6369; font-weight: 600; }
-      .seg.muted { color: #b4bed2; }
+      .seg.ok { background: rgba(48, 164, 108, 0.16); border-color: rgba(87, 194, 108, 0.32); color: #57c26c; }
+      .seg.warn { background: rgba(255, 178, 36, 0.16); border-color: rgba(255, 197, 61, 0.34); color: #ffc53d; }
+      .seg.error { background: rgba(229, 72, 77, 0.16); border-color: rgba(255, 99, 105, 0.36); color: #ff6369; }
+      .seg.muted { background: #191d26; border-color: #283042; color: #b4bed2; }
       .env-val-wrap {
         display: inline-flex;
         align-items: center;
@@ -1667,6 +1694,9 @@ export function showCairnRouteCardInPage(initialPayload) {
         display: inline-flex;
         align-items: center;
         justify-content: center;
+        width: 18px;
+        height: 18px;
+        margin-right: -2px;
         border: 0;
         background: transparent;
         color: inherit;
@@ -1674,7 +1704,7 @@ export function showCairnRouteCardInPage(initialPayload) {
         cursor: pointer;
         font-size: 12px;
         line-height: 1;
-        padding: 1px 2px;
+        padding: 0;
         border-radius: 4px;
         transition: opacity 0.14s ease, background 0.14s ease;
       }
@@ -1729,10 +1759,13 @@ export function showCairnRouteCardInPage(initialPayload) {
       .copy-chip {
         display: inline-flex;
         align-items: center;
-        padding: 1px 6px;
+        justify-content: center;
+        height: 20px;
+        padding: 0 7px;
         border-radius: 999px;
-        font-size: 10px;
-        font-weight: 600;
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 1;
         background: #191d26;
         border: 1px solid #283042;
         color: #b4bed2;
@@ -1743,10 +1776,10 @@ export function showCairnRouteCardInPage(initialPayload) {
         color: #57c26c;
       }
       .notice {
-        margin-top: 9px;
-        padding: 7px 9px;
+        margin-top: 8px;
+        padding: 8px 10px;
         border-radius: 8px;
-        font-size: 11.5px;
+        font-size: 12px;
         line-height: 1.45;
         background: rgba(77, 142, 255, 0.16);
         border: 1px solid rgba(77, 142, 255, 0.34);
@@ -1761,17 +1794,21 @@ export function showCairnRouteCardInPage(initialPayload) {
         flex-wrap: wrap;
         align-items: center;
         justify-content: flex-end;
-        gap: 7px;
+        gap: 8px;
         margin-top: 10px;
       }
       .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 34px;
         border: 1px solid #374158;
         background: #1c212c;
         color: #ffffff;
-        border-radius: 6px;
-        padding: 5px 10px;
-        font-size: 11.5px;
-        font-weight: 600;
+        border-radius: 8px;
+        padding: 0 12px;
+        font-size: 12.5px;
+        font-weight: 500;
         cursor: pointer;
         transition: background 0.14s ease, opacity 0.14s ease, border-color 0.14s ease;
       }
@@ -1788,7 +1825,7 @@ export function showCairnRouteCardInPage(initialPayload) {
         background: transparent;
         border-color: transparent;
         color: #b4bed2;
-        padding: 5px 8px;
+        padding: 0 10px;
       }
       .btn.ghost:hover { color: #ffffff; background: rgba(255, 255, 255, 0.06); }
       @media (prefers-color-scheme: light) {
@@ -1818,11 +1855,11 @@ export function showCairnRouteCardInPage(initialPayload) {
         .env-info-btn:hover { background: #f1f5f9; }
         .env-advice.info { background: rgba(255, 178, 36, 0.12); border-color: rgba(180, 83, 9, 0.24); color: #b45309; }
         .env-advice.warn { background: rgba(255, 178, 36, 0.16); border-color: rgba(180, 83, 9, 0.30); color: #b45309; }
-        .seg-sep { color: #526075; }
-        .seg.ok { color: #047857; }
-        .seg.warn { color: #b45309; }
-        .seg.error { color: #b91c1c; }
-        .seg.muted { color: #526075; }
+        .seg { background: #f8fafc; border-color: #e2e8f0; color: #526075; }
+        .seg.ok { background: rgba(4, 120, 87, 0.12); border-color: rgba(4, 120, 87, 0.28); color: #047857; }
+        .seg.warn { background: rgba(255, 178, 36, 0.16); border-color: rgba(180, 83, 9, 0.28); color: #b45309; }
+        .seg.error { background: rgba(229, 72, 77, 0.12); border-color: rgba(229, 72, 77, 0.30); color: #b91c1c; }
+        .seg.muted { background: #f8fafc; border-color: #e2e8f0; color: #526075; }
         .copy-chip { background: #f8fafc; border-color: #e2e8f0; color: #526075; }
         .copy-chip.copied { background: rgba(4, 120, 87, 0.12); border-color: rgba(4, 120, 87, 0.28); color: #047857; }
         .notice { background: rgba(37, 99, 235, 0.11); border-color: rgba(37, 99, 235, 0.28); color: #1d4ed8; }
@@ -2224,12 +2261,12 @@ export function showCairnToastInPage(payload) {
     }
     .box {
       display: flex; flex-direction: column; gap: 6px;
-      min-width: 248px; max-width: 368px; padding: 11px 14px;
-      border-radius: 12px; border: 1px solid ${border};
+      min-width: 248px; max-width: 368px; padding: 12px 14px;
+      border-radius: 10px; border: 1px solid ${border};
       background: rgba(17, 19, 24, 0.94); color: #ffffff;
       backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
       box-shadow: 0 14px 36px -6px rgba(0, 0, 0, 0.56), 0 4px 12px rgba(0, 0, 0, 0.36);
-      font-size: 13px; line-height: 1.45;
+      font-size: 12.5px; line-height: 1.45;
       -webkit-font-smoothing: antialiased;
     }
     .head { display: flex; align-items: center; gap: 8px; font-weight: 600; }

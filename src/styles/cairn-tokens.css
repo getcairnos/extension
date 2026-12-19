@@ -62,13 +62,23 @@
   --shadow-card: 0 1px 2px rgba(15, 23, 43, 0.04);
   --shadow-float: 0 10px 30px -6px rgba(9, 9, 11, 0.16), 0 4px 12px rgba(9, 9, 11, 0.08);
 
-  /* Geometry scale */
-  --radius: 12px;
+  /* Geometry scale (strict 4px grid) */
+  --radius: 10px;
   --radius-lg: 8px;
   --radius-md: 6px;
   --radius-sm: 4px;
   --radius-pill: 999px;
-  --radius-sheet: 16px;
+  --radius-sheet: 12px;
+
+  /* Control heights & 3-tier typography tokens */
+  --h-pill: 22px;
+  --h-pill-sm: 20px;
+  --h-btn: 34px;
+  --h-btn-sm: 26px;
+  --text-title: 14px;
+  --text-action: 12.5px;
+  --text-body: 12px;
+  --text-badge: 11px;
 
   accent-color: var(--primary);
 }

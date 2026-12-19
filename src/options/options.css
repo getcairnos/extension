@@ -2,23 +2,23 @@
 
 body {
   margin: 0;
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: var(--text-action);
+  line-height: 1.55;
   background: var(--bg);
   color: var(--text);
 }
 
 .wrap {
-  max-width: 740px;
+  max-width: 720px;
   margin: 0 auto;
-  padding: 24px 18px 48px;
+  padding: 24px 20px 48px;
 }
 
 .page-head {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 18px;
+  margin-bottom: 16px;
 }
 .page-head .brand-logo {
   width: 28px;
@@ -27,16 +27,17 @@ body {
 }
 
 h1 {
-  font-size: 20px;
-  font-weight: 700;
+  font-size: 18px;
+  font-weight: 600;
   letter-spacing: -0.01em;
   margin: 0;
   color: var(--text);
 }
 
 h2 {
-  font-size: 15.5px;
-  font-weight: 700;
+  font-size: var(--text-title);
+  font-weight: 600;
+  letter-spacing: -0.01em;
   margin: 0;
   color: var(--text);
 }
@@ -46,10 +47,10 @@ h2 {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow-card);
-  padding: 16px 18px;
-  margin-bottom: 14px;
+  padding: 16px 20px;
+  margin-bottom: 12px;
   display: grid;
-  gap: 9px;
+  gap: 10px;
 }
 
 .row-between {
@@ -62,35 +63,35 @@ h2 {
 .hint {
   margin: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 1.55;
 }
 .rules {
-  padding-left: 20px;
+  padding-left: 18px;
 }
 .status {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-body);
   color: var(--text-2);
 }
 .error {
   margin: 0;
   color: var(--red-text);
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 
 .switch {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   cursor: pointer;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--text-body);
+  font-weight: 500;
   color: var(--text-2);
 }
 .switch input {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   margin: 0;
 }
 
@@ -114,36 +115,40 @@ h2 {
   gap: 2px;
 }
 .tpl-name {
+  font-size: var(--text-action);
   font-weight: 600;
   color: var(--text);
 }
 .tpl-meta {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-badge);
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .tpl-state {
-  font-size: 12px;
+  font-size: var(--text-badge);
   color: var(--muted);
 }
 .tpl-state.on {
   color: var(--green-text);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .add-row {
   display: flex;
+  align-items: center;
   gap: 8px;
 }
 .add-row input {
   flex: 1;
   min-width: 0;
+  height: var(--h-btn);
   font: inherit;
-  font-size: 13px;
-  padding: 7px 10px;
+  font-size: var(--text-action);
+  padding: 0 10px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--input-bg);
   color: var(--text);
   transition: border-color 0.14s ease;
@@ -156,22 +161,27 @@ h2 {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 .tpl-actions label {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
+  font-size: var(--text-body);
   color: var(--text-2);
   white-space: nowrap;
 }
 
 button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--h-btn);
   font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  padding: 6px 12px;
-  border-radius: var(--radius-md);
+  font-size: var(--text-action);
+  font-weight: 500;
+  padding: 0 12px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border-strong);
   background: var(--btn-sec-bg);
   color: var(--text);
@@ -207,10 +217,13 @@ button.danger-btn:hover:not(:disabled) {
 .badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 9px;
+  justify-content: center;
+  height: var(--h-pill);
+  padding: 0 8px;
   border-radius: var(--radius-pill);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--text-badge);
+  font-weight: 500;
+  line-height: 1;
   background: var(--card-alt);
   border: 1px solid var(--border);
   color: var(--muted);
@@ -225,13 +238,13 @@ button.danger-btn:hover:not(:disabled) {
 .rename-self-box {
   margin-top: 8px;
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 
 .perm-box {
   display: grid;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 12px;
   border-radius: var(--radius-lg);
   background: var(--card-alt);
   border: 1px dashed var(--primary-border);
@@ -245,7 +258,7 @@ button.danger-btn:hover:not(:disabled) {
   overflow-y: auto;
   display: grid;
   gap: 4px;
-  font-size: 12.5px;
+  font-size: var(--text-body);
   font-variant-numeric: tabular-nums;
 }
 .access-log li {

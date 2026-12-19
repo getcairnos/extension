@@ -1,6 +1,6 @@
 # CairnOS Browser Assistant（成蹊 AI 助手浏览器扩展）
 
-[![Version](https://img.shields.io/badge/version-v3.6.18-blue.svg)](https://github.com/getcairnos/extension/releases)
+[![Version](https://img.shields.io/badge/version-v3.6.19-blue.svg)](https://github.com/getcairnos/extension/releases)
 [![Manifest](https://img.shields.io/badge/Chrome-Manifest%20V3-green.svg)](https://developer.chrome.com/docs/extensions/mv3/intro/)
 
 > **[English](#english) | [中文说明](#中文说明)**
