@@ -11,7 +11,7 @@
  *   node scripts/ci-check.mjs
  */
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -92,10 +92,11 @@ function readJson(relPath) {
   return JSON.parse(raw);
 }
 
-function checkVersionConsistency(errors) {
+function checkVersionConsistency(errors, requireLatest) {
   let manifest;
   let pkg;
-  let latest;
+  let latest = null;
+  const hasLatest = existsSync(join(ROOT, "latest.json"));
 
   try {
     manifest = readJson("manifest.json");
@@ -111,17 +112,18 @@ function checkVersionConsistency(errors) {
     return null;
   }
 
-  try {
-    latest = readJson("latest.json");
-  } catch (err) {
-    errors.push(`latest.json: failed to read/parse JSON (${err.message})`);
-    return null;
+  if (hasLatest || requireLatest) {
+    try {
+      latest = readJson("latest.json");
+    } catch (err) {
+      errors.push(`latest.json: failed to read/parse JSON (${err.message})`);
+      return null;
+    }
   }
 
   const semverRe = /^\d+\.\d+\.\d+$/;
   const mVer = String(manifest.version || "").trim();
   const pVer = String(pkg.version || "").trim();
-  const lVer = String(latest.version || "").trim();
 
   if (!semverRe.test(mVer)) {
     errors.push(`manifest.json: invalid version "${mVer}" (expected X.Y.Z)`);
@@ -129,42 +131,46 @@ function checkVersionConsistency(errors) {
   if (!semverRe.test(pVer)) {
     errors.push(`package.json: invalid version "${pVer}" (expected X.Y.Z)`);
   }
-  if (!semverRe.test(lVer)) {
-    errors.push(`latest.json: invalid version "${lVer}" (expected X.Y.Z)`);
-  }
 
   if (mVer !== pVer) {
     errors.push(`Version mismatch: manifest.json (${mVer}) !== package.json (${pVer})`);
   }
-  if (mVer !== lVer) {
-    errors.push(`Version mismatch: manifest.json (${mVer}) !== latest.json (${lVer})`);
+
+  if (latest) {
+    const lVer = String(latest.version || "").trim();
+    if (!semverRe.test(lVer)) {
+      errors.push(`latest.json: invalid version "${lVer}" (expected X.Y.Z)`);
+    }
+    if (mVer !== lVer) {
+      errors.push(`Version mismatch: manifest.json (${mVer}) !== latest.json (${lVer})`);
+    }
+
+    // Validate latest.json release metadata
+    const dlUrl = String(latest.download_url || "").trim();
+    if (!dlUrl.startsWith("https://")) {
+      errors.push(`latest.json: download_url must be HTTPS (got "${dlUrl}")`);
+    } else if (mVer && !dlUrl.includes(`v${mVer}`)) {
+      errors.push(`latest.json: download_url "${dlUrl}" does not reference v${mVer}`);
+    }
+
+    const relUrl = String(latest.release_url || "").trim();
+    if (!relUrl.startsWith("https://")) {
+      errors.push(`latest.json: release_url must be HTTPS (got "${relUrl}")`);
+    } else if (mVer && !relUrl.includes(`v${mVer}`)) {
+      errors.push(`latest.json: release_url "${relUrl}" does not reference v${mVer}`);
+    }
+
+    const sha = String(latest.sha256 || "").trim();
+    if (!/^[0-9a-f]{64}$/.test(sha)) {
+      errors.push(`latest.json: sha256 must be 64 lowercase hex chars (got "${sha}")`);
+    }
+
+    if (!Number.isInteger(latest.size_bytes) || latest.size_bytes <= 0) {
+      errors.push(`latest.json: size_bytes must be a positive integer (got ${latest.size_bytes})`);
+    }
   }
 
-  // Validate latest.json release metadata
-  const dlUrl = String(latest.download_url || "").trim();
-  if (!dlUrl.startsWith("https://")) {
-    errors.push(`latest.json: download_url must be HTTPS (got "${dlUrl}")`);
-  } else if (mVer && !dlUrl.includes(`v${mVer}`)) {
-    errors.push(`latest.json: download_url "${dlUrl}" does not reference v${mVer}`);
-  }
-
-  const relUrl = String(latest.release_url || "").trim();
-  if (!relUrl.startsWith("https://")) {
-    errors.push(`latest.json: release_url must be HTTPS (got "${relUrl}")`);
-  } else if (mVer && !relUrl.includes(`v${mVer}`)) {
-    errors.push(`latest.json: release_url "${relUrl}" does not reference v${mVer}`);
-  }
-
-  const sha = String(latest.sha256 || "").trim();
-  if (!/^[0-9a-f]{64}$/.test(sha)) {
-    errors.push(`latest.json: sha256 must be 64 lowercase hex chars (got "${sha}")`);
-  }
-
-  if (!Number.isInteger(latest.size_bytes) || latest.size_bytes <= 0) {
-    errors.push(`latest.json: size_bytes must be a positive integer (got ${latest.size_bytes})`);
-  }
-
-  return mVer;
+  return { version: mVer, checkedLatest: Boolean(latest) };
 }
 
 function collectTextFiles(dir = ROOT, out = []) {
@@ -212,8 +218,9 @@ function runPureWhiteScan(errors) {
 }
 
 function main() {
+  const requireLatest = process.argv.includes("--require-latest");
   const errors = [];
-  const version = checkVersionConsistency(errors);
+  const res = checkVersionConsistency(errors, requireLatest);
   const scannedCount = runPureWhiteScan(errors);
 
   if (errors.length > 0) {
@@ -224,8 +231,11 @@ function main() {
     process.exit(1);
   }
 
+  const verSummary = res && res.checkedLatest
+    ? `version=${res.version} (manifest.json == package.json == latest.json)`
+    : `version=${res ? res.version : "unknown"} (manifest.json == package.json)`;
   console.log(
-    `[ci-check] PASS: version=${version} (manifest.json == package.json == latest.json), pure-white scan=${scannedCount} file(s), 0 violations.`,
+    `[ci-check] PASS: ${verSummary}, pure-white scan=${scannedCount} file(s), 0 violations.`,
   );
 }
 
