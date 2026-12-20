@@ -46,6 +46,7 @@ import {
   defaultClientName,
   EXTENSION_VERSION,
   extBusHeartbeat,
+  fetchDeviceEnv,
   fetchGuardProtectedList,
   fetchNotifications,
   getOrCreateInstanceId,
@@ -65,14 +66,27 @@ import {
   submitExtBusResult,
 } from "./lib/router-api.js";
 import {
+  buildDnrAllowRules,
+  buildDnrRedirectRules,
+  buildFailClosedPreflight,
+  DEFAULT_HIGH_RISK_DOMAINS,
+  DEVICE_ENV_CACHE_KEY,
+  DNR_ALLOW_RULE_ID_BASE,
+  DNR_ALLOW_RULE_ID_MAX,
+  DNR_REDIRECT_RULE_ID_BASE,
+  DNR_REDIRECT_RULE_ID_MAX,
   extractSanitizedPageErrorSignals,
   findHighRiskGroup,
+  GUARD_ALLOW_ONCE_ALARM,
   GUARD_ALLOW_ONCE_KEY,
   GUARD_DIAG_RESULT_KEY,
   GUARD_PROTECTED_CACHE_KEY,
+  GUARD_VERIFIED_PASS_KEY,
   isLocalAllowOnceActive,
   isProtectedDomain,
+  nextAllowOnceExpiryMs,
   normalizeDomain,
+  pruneLocalAllowOnce,
   shouldInterceptPreflight,
 } from "./lib/preflight-guard.js";
 import {
@@ -130,6 +144,7 @@ let lastActiveWasRouter = false;
 let extBusClientId = "";
 let extBusLoopActive = false;
 let extBusRetryTimer = null;
+let extBusRulesVersion = "";
 // Signature of the tool list last registered, so a resident-mode change re-registers.
 let extBusToolsSig = "";
 // Persistent code-free pairing background poller (survives popup close & SW sleep via alarms).
@@ -253,7 +268,7 @@ function isRouterTabUrl(url, routerOrigin) {
   }
 }
 
-async function pollNotifications(force = false, { minIntervalMs } = {}) {
+async function pollNotifications(force = false, { minIntervalMs, foreground } = {}) {
   const now = Date.now();
   const cooldownMs = typeof minIntervalMs === "number" ? minIntervalMs : (NOTIF_INTERVAL_MS - 5000);
   if (!force && now - lastNotifPollAt < cooldownMs) return null;
@@ -266,7 +281,8 @@ async function pollNotifications(force = false, { minIntervalMs } = {}) {
   lastNotifPollAt = now;
   notifPollInflight = (async () => {
     try {
-      const res = await fetchNotifications();
+      const opts = typeof foreground === "boolean" ? { foreground } : {};
+      const res = await fetchNotifications(opts);
       return await applyNotificationsFromServer(res, { refreshIfChangedOnly: false });
     } catch {
       return null;
@@ -275,6 +291,22 @@ async function pollNotifications(force = false, { minIntervalMs } = {}) {
     }
   })();
   return notifPollInflight;
+}
+
+async function pollDeviceEnv() {
+  const pairing = await loadPairing();
+  if (!pairing) {
+    await chrome.storage.session.remove(DEVICE_ENV_CACHE_KEY).catch(() => {});
+    return null;
+  }
+  try {
+    const res = await fetchDeviceEnv();
+    const payload = { ts: Date.now(), data: res };
+    await chrome.storage.session.set({ [DEVICE_ENV_CACHE_KEY]: payload }).catch(() => {});
+    return res;
+  } catch {
+    return null;
+  }
 }
 
 function clearSlowTracker(tabId) {
@@ -574,7 +606,12 @@ async function startCodeFreePairInBackground({ candidates = [], rawName = "", ex
 
 if (chrome.alarms && chrome.alarms.onAlarm) {
   chrome.alarms.onAlarm.addListener((alarm) => {
-    if (!alarm || alarm.name !== PENDING_PAIR_ALARM) return;
+    if (!alarm) return;
+    if (alarm.name === GUARD_ALLOW_ONCE_ALARM) {
+      syncDnrGuardRules().catch(() => {});
+      return;
+    }
+    if (alarm.name !== PENDING_PAIR_ALARM) return;
     ensurePendingPairPolling()
       .then((active) => {
         if (active) return runPendingPairPoll();
@@ -633,12 +670,13 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 chrome.windows.onFocusChanged.addListener(async (windowId) => {
   if (windowId !== chrome.windows.WINDOW_ID_NONE) {
     await refreshActive();
+    pollDeviceEnv().catch(() => {});
     const busReady = extBusLoopActive && !!extBusClientId;
     if (!busReady) {
       startExtBusLoop();
-      pollNotifications(false, { minIntervalMs: 1500 });
+      pollNotifications(true, { minIntervalMs: 1500, foreground: true });
     } else {
-      pollNotifications(false);
+      pollNotifications(true, { minIntervalMs: 1500, foreground: true });
     }
   }
 });
@@ -669,7 +707,10 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
     if (stale.length) await chrome.storage.session.remove(stale);
     lastNotifPollAt = 0;
     extBusClientId = "";
+    extBusRulesVersion = "";
     await pollNotifications(true);
+    await pollDeviceEnv();
+    await invalidateGuardCacheAndResync();
     await refreshAllTabs(true);
     startExtBusLoop();
   }
@@ -1768,12 +1809,30 @@ async function startExtBusLoop() {
         });
         extBusClientId = (reg && reg.client_id) || "";
         extBusToolsSig = toolsSig;
+        if (reg && reg.domain_rules_version) {
+          extBusRulesVersion = String(reg.domain_rules_version);
+        }
         await applyNotificationsFromServer(reg, { refreshIfChangedOnly: false });
       }
       const cachedNotif = await getCachedNotifications();
       const notifSeq = cachedNotif && typeof cachedNotif.notifSeq === "number" ? cachedNotif.notifSeq : 0;
-      const polled = await pollExtBus({ clientId: extBusClientId, timeoutSec: 15, notifSeq });
+      const polled = await pollExtBus({
+        clientId: extBusClientId,
+        timeoutSec: 15,
+        notifSeq,
+        rulesVersion: extBusRulesVersion,
+      });
       await applyNotificationsFromServer(polled, { refreshIfChangedOnly: true });
+      const polledEvents = (polled && Array.isArray(polled.events)) ? polled.events : [];
+      const polledRulesVer = polled && polled.domain_rules_version ? String(polled.domain_rules_version) : "";
+      const hasRulesChangedEvent = polledEvents.some((ev) => ev && ev.type === "guard_rules_changed")
+        || (polledRulesVer && extBusRulesVersion && polledRulesVer !== extBusRulesVersion);
+      if (polledRulesVer) {
+        extBusRulesVersion = polledRulesVer;
+      }
+      if (hasRulesChangedEvent) {
+        invalidateGuardCacheAndResync().catch(() => {});
+      }
       const invs = (polled && Array.isArray(polled.invocations)) ? polled.invocations : [];
       sweepOpenApiTabs().catch(() => {});
       for (const inv of invs) {
@@ -1805,7 +1864,104 @@ closeLeftoverResidentTabs(chrome.storage.session, (id) => chrome.tabs.remove(id)
 // Open API tasks wait for this, so a tab opened by a new task is never taken for an orphan.
 const openApiOrphansClosed = closeOrphanTabs(chrome.storage.local, chrome.storage.session, (id) => chrome.tabs.get(id).catch(() => null), (id) => chrome.tabs.remove(id)).catch(() => {});
 
-// ---------- Pre-flight Anti-Ban Guard & Right-Click AI Page Diagnose ----------
+// ---------- Pre-flight Anti-Ban Guard (MV3 DNR Sync + Fail-Closed) & Right-Click AI Page Diagnose ----------
+
+function isManagedDnrRuleId(id) {
+  return (id >= DNR_REDIRECT_RULE_ID_BASE && id <= DNR_REDIRECT_RULE_ID_MAX)
+    || (id >= DNR_ALLOW_RULE_ID_BASE && id <= DNR_ALLOW_RULE_ID_MAX);
+}
+
+async function syncDnrGuardRules() {
+  if (!chrome.declarativeNetRequest || !chrome.declarativeNetRequest.updateDynamicRules) {
+    return;
+  }
+  const existing = await chrome.declarativeNetRequest.getDynamicRules().catch(() => []);
+  const removeRuleIds = existing.map((r) => r.id).filter(isManagedDnrRuleId);
+  const pairing = await loadPairing();
+  if (!pairing) {
+    if (removeRuleIds.length > 0) {
+      await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules: [] }).catch(() => {});
+    }
+    if (chrome.alarms && chrome.alarms.clear) {
+      await chrome.alarms.clear(GUARD_ALLOW_ONCE_ALARM).catch(() => {});
+    }
+    return;
+  }
+
+  const now = Date.now();
+  const got = await chrome.storage.session
+    .get([GUARD_PROTECTED_CACHE_KEY, GUARD_ALLOW_ONCE_KEY, GUARD_VERIFIED_PASS_KEY])
+    .catch(() => ({}));
+  const protectedCache = got && got[GUARD_PROTECTED_CACHE_KEY];
+  const locked = (protectedCache && Array.isArray(protectedCache.lockedDomains)) ? protectedCache.lockedDomains : [];
+  const highRisk = (protectedCache && Array.isArray(protectedCache.highRiskDomains)) ? protectedCache.highRiskDomains : [];
+  const allProtected = [...DEFAULT_HIGH_RISK_DOMAINS, ...locked, ...highRisk];
+
+  const rawAllowOnce = (got && got[GUARD_ALLOW_ONCE_KEY]) || {};
+  const rawVerified = (got && got[GUARD_VERIFIED_PASS_KEY]) || {};
+  const prunedAllowOnce = pruneLocalAllowOnce(rawAllowOnce, now);
+  const prunedVerified = pruneLocalAllowOnce(rawVerified, now);
+
+  const updates = {};
+  if (Object.keys(prunedAllowOnce).length !== Object.keys(rawAllowOnce).length) {
+    updates[GUARD_ALLOW_ONCE_KEY] = prunedAllowOnce;
+  }
+  if (Object.keys(prunedVerified).length !== Object.keys(rawVerified).length) {
+    updates[GUARD_VERIFIED_PASS_KEY] = prunedVerified;
+  }
+  if (Object.keys(updates).length > 0) {
+    await chrome.storage.session.set(updates).catch(() => {});
+  }
+
+  const combinedAllow = { ...prunedVerified };
+  for (const [k, exp] of Object.entries(prunedAllowOnce)) {
+    combinedAllow[k] = Math.max(Number(combinedAllow[k] || 0), Number(exp) || 0);
+  }
+
+  const guardPageUrl = chrome.runtime.getURL("src/guard/guard.html");
+  let grantedOrigins = [];
+  if (chrome.permissions && chrome.permissions.getAll) {
+    const perms = await chrome.permissions.getAll().catch(() => null);
+    if (perms && Array.isArray(perms.origins)) {
+      grantedOrigins = perms.origins;
+    }
+  }
+  const redirectRules = buildDnrRedirectRules(allProtected, guardPageUrl, { grantedOrigins });
+  const allowRules = buildDnrAllowRules(combinedAllow, { now });
+
+  await chrome.declarativeNetRequest
+    .updateDynamicRules({
+      removeRuleIds,
+      addRules: [...redirectRules, ...allowRules],
+    })
+    .catch(() => {});
+
+  const nextExpiry = nextAllowOnceExpiryMs(combinedAllow, now);
+  if (chrome.alarms) {
+    if (nextExpiry > now && chrome.alarms.create) {
+      chrome.alarms.create(GUARD_ALLOW_ONCE_ALARM, { when: nextExpiry + 500 });
+    } else if (chrome.alarms.clear) {
+      await chrome.alarms.clear(GUARD_ALLOW_ONCE_ALARM).catch(() => {});
+    }
+  }
+}
+
+async function grantDnrTemporaryPass(storageKey, domain, ttlSec = 600) {
+  const key = normalizeDomain(domain);
+  if (!key) return;
+  const now = Date.now();
+  const got = await chrome.storage.session.get(storageKey).catch(() => ({}));
+  const cur = pruneLocalAllowOnce(got && got[storageKey], now);
+  cur[key] = now + Math.max(5, Number(ttlSec) || 600) * 1000;
+  await chrome.storage.session.set({ [storageKey]: cur });
+  await syncDnrGuardRules();
+}
+
+async function invalidateGuardCacheAndResync() {
+  await chrome.storage.session.remove([GUARD_PROTECTED_CACHE_KEY, GUARD_VERIFIED_PASS_KEY]).catch(() => {});
+  await syncGuardProtectedList(true);
+  await syncDnrGuardRules();
+}
 
 async function syncGuardProtectedList(force = false) {
   const pairing = await loadPairing();
@@ -1823,6 +1979,7 @@ async function syncGuardProtectedList(force = false) {
       highRiskDomains: Array.isArray(res.high_risk_domains) ? res.high_risk_domains : [],
     };
     await chrome.storage.session.set({ [GUARD_PROTECTED_CACHE_KEY]: payload });
+    await syncDnrGuardRules();
     return payload;
   } catch {
     return cached || null;
@@ -1845,9 +2002,13 @@ async function maybeRunPreflightGuard(tabId, rawUrl) {
     return false;
   }
 
-  // Respect local ephemeral allow-once token.
-  const allowGot = await chrome.storage.session.get(GUARD_ALLOW_ONCE_KEY);
-  if (isLocalAllowOnceActive(allowGot && allowGot[GUARD_ALLOW_ONCE_KEY], host, Date.now())) {
+  // Respect local ephemeral allow-once or verified-safe pass token.
+  const allowGot = await chrome.storage.session.get([GUARD_ALLOW_ONCE_KEY, GUARD_VERIFIED_PASS_KEY]);
+  const now = Date.now();
+  if (
+    isLocalAllowOnceActive(allowGot && allowGot[GUARD_ALLOW_ONCE_KEY], host, now) ||
+    isLocalAllowOnceActive(allowGot && allowGot[GUARD_VERIFIED_PASS_KEY], host, now)
+  ) {
     return false;
   }
 
@@ -1859,30 +2020,38 @@ async function maybeRunPreflightGuard(tabId, rawUrl) {
     if (preflightInflight.get(tabId) === dedupKey) preflightInflight.delete(tabId);
   }, 2500);
 
-  try {
-    const grp = findHighRiskGroup(host);
-    const pf = await guardPreflight(host, {
-      relatedDomains: grp ? grp.domains : [],
-      highRiskHint: !!grp,
-      serviceGroup: grp ? grp.name : "",
-    });
-    if (!shouldInterceptPreflight(pf, { strictHighRisk: true })) {
-      return false;
-    }
+  const grp = findHighRiskGroup(host);
+  const redirectToGuard = async (pfPayload) => {
     const token = `guard_block_${tabId}_${Date.now()}`;
     await chrome.storage.session.set({
       [token]: {
         targetUrl: rawUrl,
         domain: normalizeDomain(host),
-        preflight: pf,
+        preflight: pfPayload,
         ts: Date.now(),
       },
     });
     const guardUrl = chrome.runtime.getURL(`src/guard/guard.html?k=${encodeURIComponent(token)}`);
     await chrome.tabs.update(tabId, { url: guardUrl });
     return true;
-  } catch {
-    return false;
+  };
+
+  try {
+    const pf = await guardPreflight(host, {
+      relatedDomains: grp ? grp.domains : [],
+      highRiskHint: !!grp,
+      serviceGroup: grp ? grp.name : "",
+    });
+    if (!shouldInterceptPreflight(pf, { strictHighRisk: true })) {
+      await grantDnrTemporaryPass(GUARD_VERIFIED_PASS_KEY, host, 60);
+      await chrome.tabs.update(tabId, { url: rawUrl }).catch(() => {});
+      return false;
+    }
+    return await redirectToGuard(pf);
+  } catch (err) {
+    // Fail-Closed: timeout, network outage, or 401/403 MUST intercept (never silently allow).
+    const failPf = buildFailClosedPreflight(host, err, { group: grp });
+    return await redirectToGuard(failPf);
   }
 }
 
@@ -1968,10 +2137,29 @@ async function runContextPageDiagnose(tab, host) {
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg && msg.type === "guard_refresh_protected") {
-    syncGuardProtectedList(true)
+  if (!msg) return undefined;
+  if (msg.type === "guard_refresh_protected") {
+    invalidateGuardCacheAndResync()
       .then(() => sendResponse({ ok: true }))
       .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+  if (msg.type === "guard_allow_once") {
+    grantDnrTemporaryPass(GUARD_ALLOW_ONCE_KEY, msg.domain, Number(msg.ttlSec) || 600)
+      .then(() => sendResponse({ ok: true }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+  if (msg.type === "guard_verified_allow") {
+    grantDnrTemporaryPass(GUARD_VERIFIED_PASS_KEY, msg.domain, Number(msg.ttlSec) || 60)
+      .then(() => sendResponse({ ok: true }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+  if (msg.type === "fetch-device-env") {
+    pollDeviceEnv()
+      .then((data) => sendResponse({ ok: !!data, data }))
+      .catch(() => sendResponse({ ok: false, data: null }));
     return true;
   }
   return undefined;
@@ -1979,7 +2167,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
 // Start ext-bus loop when service worker wakes up (no-op if unpaired).
 startExtBusLoop();
-syncGuardProtectedList(false).catch(() => {});
+syncGuardProtectedList(false)
+  .then(() => syncDnrGuardRules())
+  .catch(() => {});
+pollDeviceEnv().catch(() => {});
 
 // Resume any pending code-free pairing request persisted across SW sleep or popup close.
 ensurePendingPairPolling()

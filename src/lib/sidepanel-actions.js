@@ -29,12 +29,11 @@ export function normalizeReceiptModel(receipt, explicitRollbackSnapshotId = "") 
         }
       : null;
 
-  // Prefer explicit rollback_snapshot_id from /api/ext/ai-chat or /api/ext/ai-plan/confirm;
-  // fall back to receipt.snapshot_id for direct /api/ext/guard/lock or legacy router responses.
+  // Show the undo button ONLY when the router explicitly returned a non-empty rollback_snapshot_id
+  // bound to this caller; never fall back to unowned receipt.snapshot_id.
   const snapId = String(
     explicitRollbackSnapshotId ||
       receipt.rollback_snapshot_id ||
-      receipt.snapshot_id ||
       "",
   ).trim();
 

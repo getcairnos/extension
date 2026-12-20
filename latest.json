@@ -1,9 +1,9 @@
 {
-  "version": "3.6.24",
-  "download_url": "https://github.com/getcairnos/extension/releases/download/v3.6.24/cairn-browser-assistant-v3.6.24.zip",
-  "sha256": "9a786eaea5fd958d8c3bd82fdb957655dddd3015ab8732ea2c1917bfb37366eb",
-  "size_bytes": 222264,
-  "updated_at": "2026-12-20T02:28:22.331Z",
-  "release_url": "https://github.com/getcairnos/extension/releases/tag/v3.6.24",
-  "notes": "Fix dead router jump links (slots/aiservice/remote-pairing) and add router target whitelist regression test."
+  "version": "3.6.25",
+  "download_url": "https://github.com/getcairnos/extension/releases/download/v3.6.25/cairn-browser-assistant-v3.6.25.zip",
+  "sha256": "0f1b81bfa302126632f08e8cfcc64156c815538abd1ebc4e6968aca5d4fca33f",
+  "size_bytes": 229110,
+  "updated_at": "2026-12-20T02:37:22.198Z",
+  "release_url": "https://github.com/getcairnos/extension/releases/tag/v3.6.25",
+  "notes": "Include Wave 2B+3B MV3 DNR guard, dead router jump link fixes (slots/aiservice/remote-pairing), and target whitelist regression tests."
 }

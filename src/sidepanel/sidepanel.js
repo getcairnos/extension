@@ -2,12 +2,17 @@ import { loadDefaultConfig } from "../lib/ai-usage.js";
 import { badgeFor, exitSummary, tierLabel } from "../lib/badge.js";
 import { candidateRouterOrigins, inspectableHost, jumpURL, normalizeRouterOrigin, summarizeSlowResources } from "../lib/host.js";
 import {
+  AUTH_EXPIRED_KEY,
+  clearAuthExpired,
   confirmAiPlan,
   fetchAiStatus,
+  fetchDeviceEnv,
   fetchDiagContext,
+  forgetPairing,
   guardLock,
   inspectDomain,
   isMemberRole,
+  loadAuthExpired,
   loadLastRouterOrigin,
   loadPairing,
   normalizePairingRole,
@@ -50,6 +55,8 @@ const SIDEPANEL_ACTION_KEY = "sidepanel:pending_action";
 
 const sp = {
   pairing: null,
+  authExpired: null,
+  deviceEnv: null,
   lastRouterOrigin: "",
   defaultRouterOrigin: "",
   aiStatus: null,
@@ -231,12 +238,55 @@ function buildPageContextPayload() {
 
 // ---------- router AI brain status ----------
 
+function renderAuthExpiredBanner() {
+  const banner = $("authExpiredBanner");
+  const detail = $("authExpiredDetail");
+  if (!banner) return;
+  if (!sp.pairing || !sp.authExpired || !sp.authExpired.expired) {
+    banner.hidden = true;
+    return;
+  }
+  banner.hidden = false;
+  if (detail) {
+    const code = sp.authExpired.status ? `HTTP ${sp.authExpired.status}` : "";
+    const msg = String(sp.authExpired.message || "").trim();
+    detail.textContent = msg
+      ? `${msg}${code ? `（${code}）` : ""}，请重新配对以恢复实时出口查询与 AI 助诊。`
+      : "当前浏览器助手令牌已过期或被吊销，请重新配对以恢复实时出口查询与 AI 助诊。";
+  }
+}
+
+function renderDeviceEnvNote() {
+  const el = $("tabDeviceEnvNote");
+  if (!el) return;
+  const snap = sp.deviceEnv && sp.deviceEnv.available ? sp.deviceEnv.snapshot : null;
+  if (!snap) {
+    el.hidden = true;
+    return;
+  }
+  const issues = [];
+  if (snap.vpn_tun_conflict) issues.push("本机存在冲突虚拟网卡（TUN）");
+  if (snap.doh_bypass || (snap.os_env && snap.os_env.doh_bypass)) issues.push("检测到外部加密 DoH 绕过");
+  if (snap.dns_bypass) issues.push("本机 DNS 未指向路由器");
+  if (snap.system_proxy_on) issues.push("系统代理已开启");
+  if (snap.stale) issues.push("环境快照已超 60 秒未刷新");
+  if (!issues.length) {
+    el.hidden = true;
+    return;
+  }
+  el.textContent = `本机环境提醒：${issues.join("；")}`;
+  el.hidden = false;
+}
+
 function renderBrainMode() {
   const badge = $("brainBadge");
   const unpaired = $("unpairedBanner");
   const l3Primary = $("l3PrimaryCard");
   const chatSec = $("chatSection");
   const openSettingsBtn = $("openRouterAiSettingsBtn");
+
+  renderAuthExpiredBanner();
+  renderDeviceEnvNote();
 
   if (!sp.pairing) {
     badge.textContent = "未配对";
@@ -279,17 +329,25 @@ function renderBrainMode() {
 async function refreshAll() {
   sp.lastRouterOrigin = await loadLastRouterOrigin();
   sp.pairing = await loadPairing();
+  sp.authExpired = await loadAuthExpired();
   if (!sp.pairing && !sp.defaultRouterOrigin) {
     sp.defaultRouterOrigin = (await loadDefaultConfig()).routerUrl;
   }
   if (sp.pairing) {
-    try {
-      sp.aiStatus = await fetchAiStatus();
-    } catch {
+    const [aiRes, envRes] = await Promise.all([
+      fetchAiStatus().catch(() => null),
+      fetchDeviceEnv().catch(() => null),
+    ]);
+    sp.authExpired = await loadAuthExpired();
+    sp.deviceEnv = envRes;
+    if (aiRes) {
+      sp.aiStatus = aiRes;
+    } else {
       sp.aiStatus = { ok: false, ready: false, mode: "l3_web_only", summary: "暂未连通路由器 AI 状态，可先使用 L3 零 Key 网页版助诊" };
     }
   } else {
     sp.aiStatus = null;
+    sp.deviceEnv = null;
   }
   renderBrainMode();
   await refreshTabCapsule();
@@ -1449,6 +1507,27 @@ $("recheckPairBtn").addEventListener("click", async () => {
   }
 });
 
+if ($("spRepairBtn")) {
+  $("spRepairBtn").addEventListener("click", async () => {
+    await forgetPairing();
+    await clearAuthExpired();
+    sp.pairing = null;
+    sp.authExpired = null;
+    sp.aiStatus = null;
+    sp.deviceEnv = null;
+    renderBrainMode();
+    const routerInput = $("spRouterInput");
+    if (routerInput) routerInput.focus();
+  });
+}
+
+if ($("spAuthRecheckBtn")) {
+  $("spAuthRecheckBtn").addEventListener("click", async () => {
+    await clearAuthExpired();
+    await refreshAll();
+  });
+}
+
 window.addEventListener("unload", stopPairPolling);
 
 // Keep tab capsule synchronized when the user switches or navigates tabs.
@@ -1463,6 +1542,10 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.pairing) {
     refreshAll();
+  }
+  if (area === "local" && changes[AUTH_EXPIRED_KEY]) {
+    sp.authExpired = changes[AUTH_EXPIRED_KEY].newValue || null;
+    renderAuthExpiredBanner();
   }
   if (area === "session" && changes[SIDEPANEL_ACTION_KEY] && changes[SIDEPANEL_ACTION_KEY].newValue) {
     consumePendingSidepanelAction();

@@ -33,6 +33,7 @@
       <span id="tabTierBadge" class="badge" hidden></span>
     </div>
     <div id="tabMeta" class="capsule-meta muted"></div>
+    <div id="tabDeviceEnvNote" class="capsule-warn" hidden></div>
     <div id="tabL7Note" class="capsule-warn" hidden></div>
     <!-- Anomaly quick-diagnosis chips (moved from Popup) -->
     <div id="anomalyQuickBar" class="anomaly-bar" aria-label="网页异常快捷诊断">
@@ -52,6 +53,16 @@
       </div>
     </div>
     <p id="spDiagError" class="error" role="alert" hidden></p>
+  </section>
+
+  <!-- Auth expired / revoked (401/403) re-pairing banner -->
+  <section id="authExpiredBanner" class="card warn-card" hidden role="alert">
+    <p class="lead"><strong>路由器配对凭证已失效，需要重新配对</strong></p>
+    <p id="authExpiredDetail" class="hint">当前浏览器助手令牌已过期、被吊销或设备 IP 已变更，请点击下方按钮重新配对路由器。</p>
+    <div class="row wrap">
+      <button id="spRepairBtn" type="button" class="primary">立即重新配对</button>
+      <button id="spAuthRecheckBtn" type="button">重新检测</button>
+    </div>
   </section>
 
   <!-- Unpaired guidance & inline code-free pairing -->

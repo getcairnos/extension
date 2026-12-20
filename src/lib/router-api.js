@@ -1,10 +1,38 @@
 // Router API client. The token lives only in chrome.storage.local and is sent only in the
 // X-Ext-Token request header, never in a URL.
 
+import { AUTH_EXPIRED_KEY, isAuthExpiredStatus } from "./preflight-guard.js";
+
 const CONFIG_KEY = "pairing";
 const LAST_ROUTER_KEY = "lastRouterOrigin";
 export const INSTANCE_ID_KEY = "instance_id";
 const TIMEOUT_MS = 8000;
+
+export { AUTH_EXPIRED_KEY };
+
+export async function recordAuthExpired(status, message = "", storage = typeof chrome !== "undefined" && chrome.storage ? chrome.storage.local : null) {
+  if (!storage || typeof storage.set !== "function") return null;
+  const payload = {
+    expired: true,
+    status: Number(status) || 401,
+    message: String(message || "").trim() || "配对凭证已失效或被吊销，请重新配对",
+    ts: Date.now(),
+  };
+  await storage.set({ [AUTH_EXPIRED_KEY]: payload }).catch(() => {});
+  return payload;
+}
+
+export async function clearAuthExpired(storage = typeof chrome !== "undefined" && chrome.storage ? chrome.storage.local : null) {
+  if (!storage || typeof storage.remove !== "function") return;
+  await storage.remove(AUTH_EXPIRED_KEY).catch(() => {});
+}
+
+export async function loadAuthExpired(storage = typeof chrome !== "undefined" && chrome.storage ? chrome.storage.local : null) {
+  if (!storage || typeof storage.get !== "function") return null;
+  const got = await storage.get(AUTH_EXPIRED_KEY).catch(() => ({}));
+  const item = got && got[AUTH_EXPIRED_KEY];
+  return item && item.expired ? item : null;
+}
 
 export const EXTENSION_VERSION =
   typeof chrome !== "undefined" && chrome.runtime && typeof chrome.runtime.getManifest === "function"
@@ -86,6 +114,7 @@ export async function savePairing(p) {
     [CONFIG_KEY]: p,
     [LAST_ROUTER_KEY]: p && p.routerOrigin ? p.routerOrigin : "",
   });
+  await clearAuthExpired();
 }
 
 export async function forgetPairing() {
@@ -213,7 +242,16 @@ export function renameSelfPairing(name) {
 async function call(path, opts = {}) {
   const p = await loadPairing();
   if (!p) throw new RouterError("尚未与路由器配对", 401);
-  return request(p.routerOrigin, path, { ...opts, token: p.token });
+  try {
+    const res = await request(p.routerOrigin, path, { ...opts, token: p.token });
+    await clearAuthExpired();
+    return res;
+  } catch (err) {
+    if (err instanceof RouterError && isAuthExpiredStatus(err.status, err.message)) {
+      await recordAuthExpired(err.status, err.message);
+    }
+    throw err;
+  }
 }
 
 export function inspectDomain(domain) {
@@ -251,10 +289,15 @@ export function confirmAiPlan(planId, approve = true) {
 }
 
 // fetchNotifications polls unified router notifications and records browser liveness heartbeat.
-export function fetchNotifications() {
+// When foreground is provided, sends X-Cairn-Foreground so notifyArbiter routes popups accurately.
+export function fetchNotifications({ foreground } = {}) {
+  const headers = { "X-Cairn-Client": "browser" };
+  if (typeof foreground === "boolean") {
+    headers["X-Cairn-Foreground"] = foreground ? "true" : "false";
+  }
   return call("/api/notifications", {
     method: "GET",
-    headers: { "X-Cairn-Client": "browser" },
+    headers,
   });
 }
 
@@ -390,8 +433,13 @@ export async function streamAiChat({
     } catch {
       data = null;
     }
-    throw new RouterError((data && data.error) || `路由器返回错误（HTTP ${resp.status}）`, resp.status);
+    const errMsg = (data && data.error) || `路由器返回错误（HTTP ${resp.status}）`;
+    if (isAuthExpiredStatus(resp.status, errMsg)) {
+      await recordAuthExpired(resp.status, errMsg);
+    }
+    throw new RouterError(errMsg, resp.status);
   }
+  await clearAuthExpired();
 
   // Fallback for non-SSE JSON responses (e.g. older router firmware or immediate JSON fallback).
   if (!ct.includes("text/event-stream") || !resp.body) {
@@ -546,13 +594,16 @@ export function extBusHeartbeat({ clientId = "" } = {}) {
   });
 }
 
-// pollExtBus long-polls for pending Tool Bus invocations and real-time notification updates.
-export function pollExtBus({ clientId = "", timeoutSec = 15, notifSeq } = {}) {
+// pollExtBus long-polls for pending Tool Bus invocations, notification updates, and guard rule invalidations.
+export function pollExtBus({ clientId = "", timeoutSec = 15, notifSeq, rulesVersion = "" } = {}) {
   const p = new URLSearchParams();
   if (clientId) p.set("client_id", clientId);
   p.set("timeout_sec", String(timeoutSec));
   if (notifSeq !== undefined && notifSeq !== null && Number.isFinite(Number(notifSeq)) && Number(notifSeq) >= 0) {
     p.set("notif_seq", String(Math.floor(Number(notifSeq))));
+  }
+  if (rulesVersion) {
+    p.set("rules_version", String(rulesVersion));
   }
   return call(`/api/ext/bus/poll?${p.toString()}`, {
     method: "GET",
