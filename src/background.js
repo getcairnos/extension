@@ -2,6 +2,7 @@
 // sends lightweight notification heartbeats (for cross-channel dedup), and passively
 // notes slow-loading tabs without requesting extra browser permissions.
 
+import { HANDSHAKE_CACHE_KEY } from "./lib/client-handshake.js";
 import { badgeFor, exitSummary } from "./lib/badge.js";
 import { detectPasswordFieldInPage, mountCairnCapsule } from "./lib/capsule-overlay.js";
 import { loadThemePref } from "./lib/theme-pref.js";
@@ -15,6 +16,8 @@ import {
 import { inspectableHost, jumpURL, summarizeSlowResources } from "./lib/host.js";
 import { effectiveMuteState, loadNotifPrefs, NOTIF_PREF_KEY, shouldShowNotifBadge } from "./lib/notif-prefs.js";
 import { applyCleanerIfEnabled, toggleCleanerForTab } from "./lib/page-cleaner.js";
+import { isFeatureEnabled } from "./lib/feature-hub.js";
+import { addManualSelectorRule, syncContentFilterForTab } from "./lib/content-filter.js";
 import {
   clearPendingPair,
   loadPendingPair,
@@ -44,10 +47,14 @@ import {
 } from "./lib/context-menu.js";
 import {
   defaultClientName,
+  deleteMonitorRecipe,
   EXTENSION_VERSION,
   extBusHeartbeat,
+  fetchClientHandshake,
   fetchDeviceEnv,
   fetchGuardProtectedList,
+  fetchMonitorPendingTasks,
+  fetchMonitorRecipes,
   fetchNotifications,
   getOrCreateInstanceId,
   guardDiagnose,
@@ -59,12 +66,24 @@ import {
   pollCodeFreePairStatus,
   pollExtBus,
   registerExtBus,
+  reportMonitorResult,
   requestCodeFreePair,
   RouterError,
   saveLastRouterOrigin,
+  saveMonitorRecipe,
   savePairing,
   submitExtBusResult,
 } from "./lib/router-api.js";
+import {
+  clearMonitorAuthAlert,
+  closeLeftoverMonitorTabs,
+  loadMonitorAuthAlerts,
+  MONITOR_AUTH_ALERTS_KEY,
+  recordMonitorAuthAlert,
+  runBrowserMonitorTask,
+  trackMonitorTab,
+  untrackMonitorTab,
+} from "./lib/monitor-runner.js";
 import {
   buildDnrAllowRules,
   buildDnrRedirectRules,
@@ -152,6 +171,10 @@ let pendingPairTimer = null;
 let pendingPairPollInflight = false;
 // Background tabs opened by a resident run in this worker: no badge, cleaner or slow tracking.
 const residentTabIds = new Set();
+// Unified web monitor Track-B heartbeat alarm (every 5 minutes).
+const MONITOR_TICK_ALARM = "cairn-monitor-tick";
+const MONITOR_TICK_MINUTES = 5;
+let monitorTickInflight = false;
 
 async function cachedInspect(host, force) {
   const key = CACHE_PREFIX + host;
@@ -180,7 +203,11 @@ async function getCachedNotifications() {
 }
 
 async function clearBadge(tabId, title) {
-  const [notif, pref] = await Promise.all([getCachedNotifications(), loadNotifPrefs()]);
+  const [notif, pref, authAlerts] = await Promise.all([
+    getCachedNotifications(),
+    loadNotifPrefs(),
+    loadMonitorAuthAlerts(chrome.storage.local).catch(() => []),
+  ]);
   if (shouldShowNotifBadge(notif, pref)) {
     const muteSt = effectiveMuteState(pref);
     await chrome.action.setBadgeBackgroundColor({ tabId, color: "#d97706" });
@@ -190,6 +217,16 @@ async function clearBadge(tabId, title) {
       ? title || "成蹊 AI 助手"
       : `${title || "成蹊 AI 助手"} · ${notif.activeCount} 条未读告警`;
     await chrome.action.setTitle({ tabId, title: fullTitle });
+    return;
+  }
+  if (authAlerts.length > 0) {
+    await chrome.action.setBadgeBackgroundColor({ tabId, color: "#d97706" });
+    if (chrome.action.setBadgeTextColor) await chrome.action.setBadgeTextColor({ tabId, color: "#ffffff" });
+    await chrome.action.setBadgeText({ tabId, text: "!" });
+    await chrome.action.setTitle({
+      tabId,
+      title: `${title || "成蹊 AI 助手"} · ${authAlerts.length} 项网页监控需刷新登录态`,
+    });
     return;
   }
   await chrome.action.setBadgeText({ tabId, text: "" });
@@ -611,12 +648,17 @@ if (chrome.alarms && chrome.alarms.onAlarm) {
       syncDnrGuardRules().catch(() => {});
       return;
     }
-    if (alarm.name !== PENDING_PAIR_ALARM) return;
-    ensurePendingPairPolling()
-      .then((active) => {
-        if (active) return runPendingPairPoll();
-      })
-      .catch(() => {});
+    if (alarm.name === PENDING_PAIR_ALARM) {
+      ensurePendingPairPolling()
+        .then((active) => {
+          if (active) return runPendingPairPoll();
+        })
+        .catch(() => {});
+      return;
+    }
+    if (alarm.name === MONITOR_TICK_ALARM) {
+      runPendingMonitorTasks().catch(() => {});
+    }
   });
 }
 
@@ -651,7 +693,15 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     clearSlowTracker(tabId);
     await chrome.storage.session.remove(SLOW_PREFIX + tabId).catch(() => {});
     const host = inspectableHost((tab && tab.url) || changeInfo.url || "");
-    if (host) applyCleanerIfEnabled(tabId, host).catch(() => {});
+    if (host) {
+      isFeatureEnabled("content-filter")
+        .then((enabled) => {
+          if (!enabled) return;
+          applyCleanerIfEnabled(tabId, host).catch(() => {});
+          syncContentFilterForTab(tabId, host, { featureEnabled: true }).catch(() => {});
+        })
+        .catch(() => {});
+    }
   }
   if (changeInfo.url || changeInfo.status === "complete") {
     const isComplete = changeInfo.status === "complete";
@@ -703,7 +753,9 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
       await stopPendingPairPolling();
     }
     const all = await chrome.storage.session.get(null);
-    const stale = Object.keys(all).filter((k) => k.startsWith(CACHE_PREFIX) || k === NOTIF_STORAGE_KEY || k.startsWith(SLOW_PREFIX));
+    const stale = Object.keys(all).filter(
+      (k) => k.startsWith(CACHE_PREFIX) || k === NOTIF_STORAGE_KEY || k === HANDSHAKE_CACHE_KEY || k.startsWith(SLOW_PREFIX),
+    );
     if (stale.length) await chrome.storage.session.remove(stale);
     lastNotifPollAt = 0;
     extBusClientId = "";
@@ -713,8 +765,12 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
     await invalidateGuardCacheAndResync();
     await refreshAllTabs(true);
     startExtBusLoop();
+    if (newP) syncRouterHandshake(true).catch(() => {});
   }
   if (area === "local" && changes[NOTIF_PREF_KEY]) {
+    await refreshActive(false);
+  }
+  if (area === "local" && changes[MONITOR_AUTH_ALERTS_KEY]) {
     await refreshActive(false);
   }
 });
@@ -887,6 +943,71 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         timestamp: new Date().toISOString().replace("T", " ").slice(0, 19),
       });
       sendResponse({ ok: true, text });
+    })();
+    return true;
+  }
+  if (msg.type === "monitor:list") {
+    (async () => {
+      try {
+        const clientId = await getOrCreateInstanceId(chrome.storage.local);
+        const [res, authAlerts] = await Promise.all([
+          fetchMonitorRecipes(clientId),
+          loadMonitorAuthAlerts(chrome.storage.local).catch(() => []),
+        ]);
+        const recipes = Array.isArray(res && res.recipes) ? res.recipes : Array.isArray(res) ? res : [];
+        sendResponse({ ok: true, recipes, authAlerts, clientId });
+      } catch (err) {
+        const authAlerts = await loadMonitorAuthAlerts(chrome.storage.local).catch(() => []);
+        sendResponse({
+          ok: false,
+          status: err instanceof RouterError ? err.status : 0,
+          error: (err && err.message) || "加载监控列表失败",
+          authAlerts,
+        });
+      }
+    })();
+    return true;
+  }
+  if (msg.type === "monitor:save") {
+    (async () => {
+      try {
+        const res = await saveMonitorRecipe(msg.recipe);
+        sendResponse({ ok: true, result: res });
+      } catch (err) {
+        sendResponse({ ok: false, error: (err && err.message) || "保存监控规则失败" });
+      }
+    })();
+    return true;
+  }
+  if (msg.type === "monitor:delete") {
+    (async () => {
+      try {
+        const clientId = await getOrCreateInstanceId(chrome.storage.local);
+        const res = await deleteMonitorRecipe(msg.id, clientId);
+        await clearMonitorAuthAlert(msg.id, chrome.storage.local).catch(() => {});
+        sendResponse({ ok: true, result: res });
+      } catch (err) {
+        sendResponse({ ok: false, error: (err && err.message) || "删除监控规则失败" });
+      }
+    })();
+    return true;
+  }
+  if (msg.type === "monitor:run-pending") {
+    (async () => {
+      try {
+        const res = await runPendingMonitorTasks();
+        sendResponse(res);
+      } catch (err) {
+        sendResponse({ ok: false, error: (err && err.message) || "执行监控任务失败" });
+      }
+    })();
+    return true;
+  }
+  if (msg.type === "monitor:clear-auth-alert") {
+    (async () => {
+      const next = await clearMonitorAuthAlert(msg.recipeId, chrome.storage.local).catch(() => []);
+      await refreshActive(false);
+      sendResponse({ ok: true, authAlerts: next });
     })();
     return true;
   }
@@ -1860,6 +1981,7 @@ async function startExtBusLoop() {
 
 // A previous service-worker instance may have been stopped mid-run: close its resident tabs.
 closeLeftoverResidentTabs(chrome.storage.session, (id) => chrome.tabs.remove(id)).catch(() => {});
+closeLeftoverMonitorTabs(chrome.storage.session, (id) => chrome.tabs.remove(id)).catch(() => {});
 // After an extension reload or a browser restart, close the tabs programs had opened (#202).
 // Open API tasks wait for this, so a tab opened by a new task is never taken for an orphan.
 const openApiOrphansClosed = closeOrphanTabs(chrome.storage.local, chrome.storage.session, (id) => chrome.tabs.get(id).catch(() => null), (id) => chrome.tabs.remove(id)).catch(() => {});
@@ -2136,7 +2258,7 @@ async function runContextPageDiagnose(tab, host) {
   }
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg) return undefined;
   if (msg.type === "guard_refresh_protected") {
     invalidateGuardCacheAndResync()
@@ -2162,8 +2284,157 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       .catch(() => sendResponse({ ok: false, data: null }));
     return true;
   }
+  if (msg.type === "content-filter-picker-save") {
+    (async () => {
+      const tabId = sender && sender.tab && typeof sender.tab.id === "number" ? sender.tab.id : msg.tabId;
+      const saved = await addManualSelectorRule(msg.host, msg.selector, {
+        name: msg.name || "补刀笔隐藏元素",
+        source: "picker",
+      });
+      if (saved.ok && typeof tabId === "number") {
+        await syncContentFilterForTab(tabId, msg.host, { featureEnabled: true });
+        chrome.scripting
+          .executeScript({
+            target: { tabId },
+            func: showCairnToastInPage,
+            args: [{ text: "已隐藏所选元素并记住规则（可在弹窗中撤回）", tone: "ok" }],
+          })
+          .catch(() => {});
+      }
+      sendResponse(saved);
+    })().catch((err) => sendResponse({ ok: false, error: (err && err.message) || "保存规则失败" }));
+    return true;
+  }
+  if (msg.type === "content-filter-sync-tab") {
+    (async () => {
+      const enabled = await isFeatureEnabled("content-filter");
+      const res = await syncContentFilterForTab(msg.tabId, msg.host, { featureEnabled: enabled });
+      sendResponse(res);
+    })().catch((err) => sendResponse({ ok: false, error: (err && err.message) || "同步失败" }));
+    return true;
+  }
+  if (msg.type === "feature-hub-changed") {
+    (async () => {
+      if (msg.id === "content-filter" && typeof msg.tabId === "number" && msg.host) {
+        await syncContentFilterForTab(msg.tabId, msg.host, { featureEnabled: Boolean(msg.enabled) });
+      }
+      sendResponse({ ok: true });
+    })().catch(() => sendResponse({ ok: false }));
+    return true;
+  }
   return undefined;
 });
+
+// ---------- Unified Web Monitor Track-B Scheduler (cairn.monitor.recipe/v1) ----------
+
+const monitorRunnerDeps = {
+  fetchImpl: (...args) => fetch(...args),
+  createTab: (url) => chrome.tabs.create({ url, active: false }),
+  getTab: (id) => chrome.tabs.get(id).catch(() => null),
+  removeTab: (id) => chrome.tabs.remove(id),
+  execInTab: async (tabId, func, args) => {
+    const injected = await chrome.scripting.executeScript({ target: { tabId }, func, args });
+    return (injected && injected[0] && injected[0].result) || null;
+  },
+  trackTab: (id) => {
+    residentTabIds.add(id);
+    return trackMonitorTab(chrome.storage.session, id);
+  },
+  untrackTab: (id) => {
+    residentTabIds.delete(id);
+    return untrackMonitorTab(chrome.storage.session, id);
+  },
+  now: () => Date.now(),
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+};
+
+function ensureMonitorTickAlarm() {
+  if (chrome.alarms && chrome.alarms.create) {
+    chrome.alarms.create(MONITOR_TICK_ALARM, { periodInMinutes: MONITOR_TICK_MINUTES });
+  }
+}
+
+async function runPendingMonitorTasks() {
+  if (monitorTickInflight) return { ok: true, skipped: true, ran: 0 };
+  const monitorOn = await isFeatureEnabled("web-monitor").catch(() => true);
+  if (!monitorOn) return { ok: true, skipped: true, disabled: true, ran: 0 };
+  const pairing = await loadPairing();
+  if (!pairing) return { ok: false, skipped: true, ran: 0 };
+  monitorTickInflight = true;
+  try {
+    const clientId = await getOrCreateInstanceId(chrome.storage.local);
+    const res = await fetchMonitorPendingTasks(clientId);
+    const tasks = Array.isArray(res && res.tasks) ? res.tasks : Array.isArray(res) ? res : [];
+    let ran = 0;
+    for (const task of tasks) {
+      const outcome = await runBrowserMonitorTask(task, monitorRunnerDeps);
+      ran += 1;
+      await reportMonitorResult({
+        recipe_id: outcome.recipe_id,
+        client_id: clientId,
+        status: outcome.status,
+        values: outcome.values,
+        error_hint: outcome.error_hint || "",
+      }).catch(() => {});
+
+      if (outcome.status === "auth_expired") {
+        await recordMonitorAuthAlert(
+          {
+            recipe_id: outcome.recipe_id,
+            name: (task && task.meta && task.meta.name) || outcome.recipe_id,
+            url: (task && task.source && task.source.url) || "",
+            detected_at: new Date().toISOString(),
+          },
+          chrome.storage.local,
+        ).catch(() => {});
+        await refreshActive(false);
+      } else if (outcome.status === "ok") {
+        await clearMonitorAuthAlert(outcome.recipe_id, chrome.storage.local).catch(() => {});
+      }
+    }
+    return { ok: true, ran };
+  } catch (err) {
+    return { ok: false, ran: 0, error: (err && err.message) || "拉取监控任务失败" };
+  } finally {
+    monitorTickInflight = false;
+  }
+}
+
+const HANDSHAKE_SYNC_TTL_MS = 60 * 1000;
+let handshakeSyncInflight = null;
+
+async function syncRouterHandshake(force = false) {
+  const pairing = await loadPairing();
+  if (!pairing) return null;
+  if (!force) {
+    const got = await chrome.storage.session.get(HANDSHAKE_CACHE_KEY).catch(() => ({}));
+    const cached = got && got[HANDSHAKE_CACHE_KEY];
+    if (cached && cached.routerOrigin === pairing.routerOrigin && Date.now() - Number(cached.ts || 0) < HANDSHAKE_SYNC_TTL_MS) {
+      return cached.handshake || null;
+    }
+  }
+  if (handshakeSyncInflight) return handshakeSyncInflight;
+  handshakeSyncInflight = (async () => {
+    try {
+      const handshake = await fetchClientHandshake(pairing);
+      await chrome.storage.session.set({
+        [HANDSHAKE_CACHE_KEY]: {
+          ts: Date.now(),
+          routerOrigin: pairing.routerOrigin,
+          handshake,
+        },
+      }).catch(() => {});
+      return handshake;
+    } catch {
+      return null;
+    } finally {
+      handshakeSyncInflight = null;
+    }
+  })();
+  return handshakeSyncInflight;
+}
+
+ensureMonitorTickAlarm();
 
 // Start ext-bus loop when service worker wakes up (no-op if unpaired).
 startExtBusLoop();
@@ -2171,6 +2442,7 @@ syncGuardProtectedList(false)
   .then(() => syncDnrGuardRules())
   .catch(() => {});
 pollDeviceEnv().catch(() => {});
+syncRouterHandshake(false).catch(() => {});
 
 // Resume any pending code-free pairing request persisted across SW sleep or popup close.
 ensurePendingPairPolling()

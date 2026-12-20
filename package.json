@@ -1,10 +1,10 @@
 {
   "name": "browser-assistant",
-  "version": "3.6.25",
+  "version": "3.6.26",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/logic.test.mjs tests/markdown.test.mjs tests/manifest-guard.test.mjs tests/version-guard.test.mjs tests/ai-usage.test.mjs tests/resident.test.mjs tests/resident-inspect.test.mjs tests/open-api.test.mjs tests/preflight-guard.test.mjs tests/context-menu.test.mjs tests/webrtc-guard.test.mjs tests/sidepanel-actions.test.mjs tests/rbac.test.mjs tests/theme.test.mjs tests/media-attachments.test.mjs tests/router-jumps.test.mjs",
+    "test": "node --test tests/logic.test.mjs tests/markdown.test.mjs tests/manifest-guard.test.mjs tests/version-guard.test.mjs tests/ai-usage.test.mjs tests/resident.test.mjs tests/resident-inspect.test.mjs tests/open-api.test.mjs tests/preflight-guard.test.mjs tests/context-menu.test.mjs tests/webrtc-guard.test.mjs tests/sidepanel-actions.test.mjs tests/rbac.test.mjs tests/theme.test.mjs tests/media-attachments.test.mjs tests/monitor.test.mjs tests/ai-dlp.test.mjs tests/router-jumps.test.mjs",
     "version:check": "node scripts/check-or-bump-version.mjs --check",
     "version:bump": "node scripts/check-or-bump-version.mjs --auto-bump",
     "pack": "node scripts/pack-release.mjs"

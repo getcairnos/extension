@@ -2,6 +2,8 @@
 // X-Ext-Token request header, never in a URL.
 
 import { AUTH_EXPIRED_KEY, isAuthExpiredStatus } from "./preflight-guard.js";
+import { buildLegacyFallbackHandshake, normalizeHandshakePayload } from "./client-handshake.js";
+import { sanitizeDlpAlertPayload } from "./ai-dlp.js";
 
 const CONFIG_KEY = "pairing";
 const LAST_ROUTER_KEY = "lastRouterOrigin";
@@ -695,4 +697,279 @@ export function guardDiagnose({ url = "", domain, failedRequests = [], errorSign
       error_signals: Array.isArray(errorSignals) ? errorSignals.slice(0, 12) : [],
     },
   });
+}
+
+// ---------- Unified Web Monitor Plugin API (cairn.monitor.recipe/v1) ----------
+
+async function callMonitorApi(subPath, opts = {}, cfg = null) {
+  const exec = (path) => {
+    if (cfg && cfg.routerOrigin && cfg.token) {
+      return request(cfg.routerOrigin, path, { ...opts, token: cfg.token });
+    }
+    return call(path, opts);
+  };
+  try {
+    return await exec(`/api/plugins/native-web-monitor/ui/api${subPath}`);
+  } catch (err) {
+    if (err instanceof RouterError && err.status === 404) {
+      return exec(`/api/plugins/monitor${subPath}`);
+    }
+    throw err;
+  }
+}
+
+function splitMonitorCfgAndOpts(cfgOrOpts, maybeOpts) {
+  if (maybeOpts !== undefined && maybeOpts !== null) {
+    return { cfg: cfgOrOpts || null, opts: maybeOpts };
+  }
+  if (cfgOrOpts && typeof cfgOrOpts === "object" && cfgOrOpts.routerOrigin && cfgOrOpts.token) {
+    return { cfg: cfgOrOpts, opts: {} };
+  }
+  return { cfg: null, opts: (cfgOrOpts && typeof cfgOrOpts === "object" ? cfgOrOpts : {}) };
+}
+
+export function fetchMonitorRecipes(clientId = "") {
+  const qs = clientId ? `?client_id=${encodeURIComponent(clientId)}` : "";
+  return callMonitorApi(`/recipes${qs}`, { method: "GET", timeoutMs: 8000 });
+}
+
+export function saveMonitorRecipe(recipe) {
+  return callMonitorApi("/recipes", {
+    method: "POST",
+    timeoutMs: 8000,
+    body: recipe,
+  });
+}
+
+export function deleteMonitorRecipe(id, clientId = "") {
+  const qs = clientId ? `?client_id=${encodeURIComponent(clientId)}` : "";
+  return callMonitorApi(`/recipes/${encodeURIComponent(String(id || ""))}` + qs, {
+    method: "DELETE",
+    timeoutMs: 8000,
+  });
+}
+
+export function fetchMonitorPendingTasks(clientId = "") {
+  const qs = clientId ? `?client_id=${encodeURIComponent(clientId)}` : "";
+  return callMonitorApi(`/tasks/pending${qs}`, { method: "GET", timeoutMs: 8000 });
+}
+
+export function reportMonitorResult(payload) {
+  return callMonitorApi("/report", {
+    method: "POST",
+    timeoutMs: 8000,
+    body: payload,
+  });
+}
+
+export function fetchMonitorTemplates(cfg = null) {
+  return callMonitorApi("/templates", { method: "GET", timeoutMs: 8000 }, cfg);
+}
+
+export function exportMonitorRecipes(cfgOrOpts = null, maybeOpts = undefined) {
+  const { cfg, opts } = splitMonitorCfgAndOpts(cfgOrOpts, maybeOpts);
+  const params = new URLSearchParams();
+  if (opts.clientId) params.set("client_id", String(opts.clientId));
+  if (opts.id) params.set("id", String(opts.id));
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  return callMonitorApi(`/recipes/export${qs}`, { method: "GET", timeoutMs: 8000 }, cfg);
+}
+
+export function importMonitorRecipes(cfgOrOpts = null, maybeOpts = undefined) {
+  const { cfg, opts } = splitMonitorCfgAndOpts(cfgOrOpts, maybeOpts);
+  return callMonitorApi(
+    "/recipes/import",
+    {
+      method: "POST",
+      timeoutMs: 12000,
+      body: {
+        payload: opts.payload,
+        overwrite: Boolean(opts.overwrite),
+        client_id: String(opts.clientId || ""),
+      },
+    },
+    cfg,
+  );
+}
+
+export function generateMonitorRecipe(cfgOrOpts = null, maybeOpts = undefined) {
+  const { cfg, opts } = splitMonitorCfgAndOpts(cfgOrOpts, maybeOpts);
+  return callMonitorApi(
+    "/recipes/generate",
+    {
+      method: "POST",
+      timeoutMs: 60000,
+      timeoutMessage: "AI 生成监控规则超时，请稍后重试或复制提示词使用外部 AI",
+      body: {
+        url: String(opts.url || "").trim(),
+        requirement: String(opts.requirement || "").trim(),
+        visibility: opts.visibility || "team",
+        auto_import: opts.autoImport !== undefined ? Boolean(opts.autoImport) : true,
+        overwrite: Boolean(opts.overwrite),
+        client_id: String(opts.clientId || ""),
+      },
+    },
+    cfg,
+  );
+}
+
+// ---------- Capability Handshake & AI DLP Collaboration (P1-2 / P1-4) ----------
+
+// fetchClientHandshake probes GET /api/client/handshake and gracefully falls back on legacy 404 firmware.
+export async function fetchClientHandshake(cfg = null) {
+  const exec = (path, opts) => {
+    if (cfg && cfg.routerOrigin && cfg.token) {
+      return request(cfg.routerOrigin, path, { ...opts, token: cfg.token });
+    }
+    return call(path, opts);
+  };
+  try {
+    const raw = await exec("/api/client/handshake", {
+      method: "GET",
+      headers: { "X-Cairn-Client": "browser" },
+      timeoutMs: 4000,
+    });
+    return normalizeHandshakePayload(raw);
+  } catch (err) {
+    if (err instanceof RouterError && (err.status === 404 || err.status === 405 || err.status === 501)) {
+      return buildLegacyFallbackHandshake({ reachable: true });
+    }
+    throw err;
+  }
+}
+
+async function callAiDlpApi(subPath, opts = {}, cfg = null) {
+  const exec = (path) => {
+    if (cfg && cfg.routerOrigin && cfg.token) {
+      return request(cfg.routerOrigin, path, { ...opts, token: cfg.token });
+    }
+    return call(path, opts);
+  };
+  try {
+    return await exec(`/api/plugins/native-ai-dlp/ui/api${subPath}`);
+  } catch (err) {
+    if (err instanceof RouterError && err.status === 404) {
+      return exec(`/api/plugins/ai-dlp${subPath}`);
+    }
+    throw err;
+  }
+}
+
+// fetchAiDlpPolicy syncs DLP mode & rules from router native-ai-dlp plugin; returns null on 404/unavailable.
+export async function fetchAiDlpPolicy(cfg = null) {
+  try {
+    return await callAiDlpApi("/policy", { method: "GET", timeoutMs: 4000 }, cfg);
+  } catch (err) {
+    if (err instanceof RouterError && (err.status === 404 || err.status === 405 || err.status === 501)) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+// reportAiDlpAlert reports a strictly sanitized metadata-only DLP alert summary (NEVER raw text).
+export async function reportAiDlpAlert(summary, cfg = null) {
+  const safePayload = sanitizeDlpAlertPayload(summary);
+  try {
+    return await callAiDlpApi(
+      "/alerts",
+      {
+        method: "POST",
+        timeoutMs: 4000,
+        body: safePayload,
+      },
+      cfg,
+    );
+  } catch (err) {
+    if (err instanceof RouterError && (err.status === 404 || err.status === 405 || err.status === 501)) {
+      return { ok: false, skipped: true };
+    }
+    throw err;
+  }
+}
+
+// ---------- Router Plugin Base Seamless Linkage (v3.7.0 Feature Hub) ----------
+
+// checkRouterPluginStatus queries GET /api/client/handshake to inspect whether a router plugin
+// (such as native-web-monitor) is installed and running.
+export async function checkRouterPluginStatus(pluginId = "native-web-monitor", cfg = null) {
+  const pid = String(pluginId || "native-web-monitor").trim();
+  const handshake = await fetchClientHandshake(cfg);
+  const plugins = Array.isArray(handshake && handshake.installed_plugins) ? handshake.installed_plugins : [];
+  const hit = plugins.find((p) => p && String(p.id || "").trim() === pid) || null;
+  return {
+    ok: true,
+    pluginId: pid,
+    legacy: Boolean(handshake && handshake.legacy),
+    installed: Boolean(hit),
+    running: Boolean(hit && hit.running),
+    version: String((hit && hit.version) || "").trim(),
+    handshake,
+  };
+}
+
+// installRouterPlugin invokes POST /api/plugins/catalog/install to install & start an official
+// catalog plugin (e.g. native-web-monitor) from getcairnos/apps. If router enforces admin WebUI
+// session/same-origin (401/403), returns a structured needsAdminAuth fallback instead of crashing.
+export async function installRouterPlugin(appId = "native-web-monitor", cfg = null) {
+  const pid = String(appId || "native-web-monitor").trim();
+  const exec = (path, opts) => {
+    if (cfg && cfg.routerOrigin && cfg.token) {
+      return request(cfg.routerOrigin, path, { ...opts, token: cfg.token });
+    }
+    return call(path, opts);
+  };
+  try {
+    const res = await exec("/api/plugins/catalog/install", {
+      method: "POST",
+      timeoutMs: 60000,
+      timeoutMessage: "路由器安装插件超时，请稍后在路由器应用市场查看进度",
+      body: { app_id: pid, id: pid },
+    });
+    return { ok: true, pluginId: pid, data: res };
+  } catch (err) {
+    if (err instanceof RouterError && (err.status === 401 || err.status === 403)) {
+      return {
+        ok: false,
+        pluginId: pid,
+        needsAdminAuth: true,
+        status: err.status,
+        error: err.message || "需要路由器管理员会话授权",
+        fallbackLoc: { target_tab: "plugins", target_sub_tab: "market" },
+      };
+    }
+    throw err;
+  }
+}
+
+// startRouterPlugin invokes POST /api/plugins/action { action: "start" } for an installed plugin.
+export async function startRouterPlugin(pluginId = "native-web-monitor", cfg = null) {
+  const pid = String(pluginId || "native-web-monitor").trim();
+  const exec = (path, opts) => {
+    if (cfg && cfg.routerOrigin && cfg.token) {
+      return request(cfg.routerOrigin, path, { ...opts, token: cfg.token });
+    }
+    return call(path, opts);
+  };
+  try {
+    const res = await exec("/api/plugins/action", {
+      method: "POST",
+      timeoutMs: 20000,
+      timeoutMessage: "启动路由器插件超时，请稍后重试",
+      body: { plugin_id: pid, id: pid, action: "start" },
+    });
+    return { ok: true, pluginId: pid, data: res };
+  } catch (err) {
+    if (err instanceof RouterError && (err.status === 401 || err.status === 403)) {
+      return {
+        ok: false,
+        pluginId: pid,
+        needsAdminAuth: true,
+        status: err.status,
+        error: err.message || "需要路由器管理员会话授权",
+        fallbackLoc: { target_tab: "plugins", target_sub_tab: "installed" },
+      };
+    }
+    throw err;
+  }
 }

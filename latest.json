@@ -1,9 +1,9 @@
 {
-  "version": "3.6.25",
-  "download_url": "https://github.com/getcairnos/extension/releases/download/v3.6.25/cairn-browser-assistant-v3.6.25.zip",
-  "sha256": "0f1b81bfa302126632f08e8cfcc64156c815538abd1ebc4e6968aca5d4fca33f",
-  "size_bytes": 229110,
-  "updated_at": "2026-12-20T02:37:22.198Z",
-  "release_url": "https://github.com/getcairnos/extension/releases/tag/v3.6.25",
-  "notes": "Include Wave 2B+3B MV3 DNR guard, dead router jump link fixes (slots/aiservice/remote-pairing), and target whitelist regression tests."
+  "version": "3.6.26",
+  "download_url": "https://github.com/getcairnos/extension/releases/download/v3.6.26/cairn-browser-assistant-v3.6.26.zip",
+  "sha256": "f354590f4973184daf59de925d46aced938d33dab071bfacf5fb1398ab18de2b",
+  "size_bytes": 271858,
+  "updated_at": "2026-12-20T06:39:57.368Z",
+  "release_url": "https://github.com/getcairnos/extension/releases/tag/v3.6.26",
+  "notes": "Add capability handshake, AI DLP sensitive data protection (warn/mask/block with streaming restore), and resident monitor recipe runner while preserving MV3 DNR guard and router route whitelist."
 }

@@ -5,7 +5,9 @@ import {
   AUTH_EXPIRED_KEY,
   clearAuthExpired,
   confirmAiPlan,
+  fetchAiDlpPolicy,
   fetchAiStatus,
+  fetchClientHandshake,
   fetchDeviceEnv,
   fetchDiagContext,
   forgetPairing,
@@ -18,6 +20,7 @@ import {
   normalizePairingRole,
   pingRouter,
   pollCodeFreePairStatus,
+  reportAiDlpAlert,
   reportL7Signal,
   requestCodeFreePair,
   RouterError,
@@ -26,6 +29,15 @@ import {
   streamAiChat,
   undoChange,
 } from "../lib/router-api.js";
+import {
+  createDlpStreamRestorer,
+  DEFAULT_DLP_POLICY,
+  DlpSessionVault,
+  evaluateDlpBeforeSend,
+  loadLocalDlpPolicy,
+  mergeDlpPolicies,
+  restoreDlpText,
+} from "../lib/ai-dlp.js";
 import { renderMarkdown } from "../lib/markdown.js";
 import {
   buildAttachmentsPayload,
@@ -75,6 +87,9 @@ const sp = {
   busyRecheck: false,
   pairPollTimer: null,
   pairPendingOrigin: "",
+  handshake: null,
+  dlpPolicy: DEFAULT_DLP_POLICY,
+  dlpVault: new DlpSessionVault(),
 };
 
 function tierClass(res) {
@@ -345,9 +360,26 @@ async function refreshAll() {
     } else {
       sp.aiStatus = { ok: false, ready: false, mode: "l3_web_only", summary: "暂未连通路由器 AI 状态，可先使用 L3 零 Key 网页版助诊" };
     }
+    try {
+      sp.handshake = await fetchClientHandshake();
+    } catch {
+      sp.handshake = null;
+    }
+    const localDlp = await loadLocalDlpPolicy();
+    let remoteDlp = null;
+    if (sp.handshake && sp.handshake.aiDlpActive) {
+      try {
+        remoteDlp = await fetchAiDlpPolicy();
+      } catch {
+        remoteDlp = null;
+      }
+    }
+    sp.dlpPolicy = mergeDlpPolicies(remoteDlp, localDlp);
   } else {
     sp.aiStatus = null;
     sp.deviceEnv = null;
+    sp.handshake = null;
+    sp.dlpPolicy = await loadLocalDlpPolicy();
   }
   renderBrainMode();
   await refreshTabCapsule();
@@ -978,31 +1010,53 @@ async function submitChatMessage(rawText) {
     return;
   }
 
+  // Local-only AI DLP check before leaving browser (warn_only / auto_mask / strict_block).
+  const dlpEval = evaluateDlpBeforeSend(message, sp.dlpPolicy, sp.dlpVault, { siteHost: sp.host });
+  if (dlpEval.blocked) {
+    setChatError((dlpEval.banner && dlpEval.banner.detail) || "检测到敏感信息，已按严格拦截策略阻止发送");
+    if (dlpEval.alertSummary && sp.handshake && sp.handshake.aiDlpActive) {
+      reportAiDlpAlert(dlpEval.alertSummary).catch(() => {});
+    }
+    return;
+  }
+
+  const outboundMessage = dlpEval.action === "mask" ? dlpEval.sanitizedText : message;
+  if (dlpEval.action === "mask" && dlpEval.alertSummary && sp.handshake && sp.handshake.aiDlpActive) {
+    reportAiDlpAlert(dlpEval.alertSummary).catch(() => {});
+  }
   const wireAttachments = buildAttachmentsPayload(pendingAttachments);
-  const historyUserText = [String(rawText || "").trim(), summarizeAttachmentsForHistory(pendingAttachments)]
+  const rawDisplayUserText = String(rawText || "").trim() || (pendingAttachments.length ? message : "");
+  const historyUserText = [
+    dlpEval.action === "mask" ? dlpEval.sanitizedText : String(rawText || "").trim(),
+    summarizeAttachmentsForHistory(pendingAttachments),
+  ]
     .filter(Boolean)
     .join(" ");
 
   sp.autoScroll = true;
-  setChatError("");
+  setChatError(dlpEval.action === "warn" && dlpEval.banner ? dlpEval.banner.detail : "");
   $("chatInput").value = "";
   sp.attachments = [];
   renderAttachmentStrip();
   setStreamingUIState(true);
 
-  appendMessage("user", String(rawText || "").trim() || (pendingAttachments.length ? message : ""), {
+  appendMessage("user", rawDisplayUserText, {
     attachments: pendingAttachments,
   });
-  const streamBubble = createStreamingAssistantBubble("正在连接路由器…");
+  const streamBubble = createStreamingAssistantBubble(
+    dlpEval.action === "mask" ? "已本地脱敏，正在连接路由器…" : "正在连接路由器…",
+  );
   const abortCtrl = new AbortController();
   sp.chatAbortCtrl = abortCtrl;
 
+  const dlpRestorer = createDlpStreamRestorer(sp.dlpVault);
   let streamedText = "";
+  let rawStreamedText = "";
   let receivedFirstDelta = false;
 
   try {
     const res = await streamAiChat({
-      message,
+      message: outboundMessage,
       pageContext: buildPageContextPayload(),
       history: sp.history,
       attachments: wireAttachments,
@@ -1015,12 +1069,23 @@ async function submitChatMessage(rawText) {
           receivedFirstDelta = true;
           streamBubble.setStatus("正在生成回复…");
         }
-        streamedText += chunk;
-        streamBubble.setContent(streamedText);
+        rawStreamedText += String(chunk || "");
+        const restoredChunk = dlpRestorer.push(chunk);
+        if (restoredChunk) {
+          streamedText += restoredChunk;
+          streamBubble.setContent(streamedText);
+        }
       },
     });
 
-    const replyText = String((res && res.reply) || streamedText || "已完成处理。").trim();
+    const tail = dlpRestorer.flush();
+    if (tail) {
+      streamedText += tail;
+      streamBubble.setContent(streamedText);
+    }
+
+    const rawReply = String((res && res.reply) || "").trim();
+    const replyText = (rawReply ? restoreDlpText(rawReply, sp.dlpVault) : streamedText || "已完成处理。").trim();
     const receipt = (res && res.whitebox_receipt) || null;
     const rollbackSnapshotId = String((res && res.rollback_snapshot_id) || "").trim();
     const pendingPlan = (res && res.pending_plan) || null;
@@ -1040,17 +1105,21 @@ async function submitChatMessage(rawText) {
       contextualProposal,
     });
 
-    sp.history.push({ role: "user", content: historyUserText || message });
-    sp.history.push({ role: "assistant", content: replyText });
+    // Keep history strictly in masked/unrestored form so restored secrets never re-enter future prompts.
+    const safeAssistantHistory = (rawReply || rawStreamedText || "已完成处理。").trim();
+    sp.history.push({ role: "user", content: historyUserText || outboundMessage });
+    sp.history.push({ role: "assistant", content: safeAssistantHistory });
     if (sp.history.length > 16) sp.history = sp.history.slice(-16);
 
     if (receipt) await refreshTabCapsule();
   } catch (err) {
     if (err && err.name === "AbortError") {
+      const abortTail = dlpRestorer.flush();
+      if (abortTail) streamedText += abortTail;
       streamBubble.markStopped(streamedText);
-      if (streamedText.trim()) {
-        sp.history.push({ role: "user", content: historyUserText || message });
-        sp.history.push({ role: "assistant", content: streamedText.trim() });
+      if (rawStreamedText.trim()) {
+        sp.history.push({ role: "user", content: historyUserText || outboundMessage });
+        sp.history.push({ role: "assistant", content: rawStreamedText.trim() });
         if (sp.history.length > 16) sp.history = sp.history.slice(-16);
       }
       return;
@@ -1149,6 +1218,7 @@ for (const dropEl of [$("chatForm"), $("chatMessages")]) {
 
 $("clearChatBtn").addEventListener("click", () => {
   sp.history = [];
+  if (sp.dlpVault) sp.dlpVault.clear();
   $("chatMessages").replaceChildren();
   setChatError("");
 });

@@ -39,21 +39,43 @@ import {
 } from "../lib/popup-view.js";
 import { findHighRiskGroup } from "../lib/preflight-guard.js";
 import {
+  buildCustomRulePrompt,
+  buildMonitorExportBundle,
+  buildMonitorRecipePrompt,
+  buildMonitorRepairPrompt,
+  isSameMonitorTargetUrl,
+  mergeRepairedExtractFromAiReply,
+  MONITOR_BUNDLE_SCHEMA,
+  normalizeMonitorImportResult,
+  parseMonitorImportPayload,
+  parseRecipeFromAiReply,
+  sampleSanitizedPageSkeleton,
+} from "../lib/monitor-recipe.js";
+import { extractInPageForMonitor, MONITOR_AUTH_ALERTS_KEY } from "../lib/monitor-runner.js";
+import {
   defaultClientName,
+  deleteMonitorRecipe,
   dismissNotification,
   exchangePairCode,
+  exportMonitorRecipes,
   fetchAiUsage,
   fetchExtStatus,
+  fetchMonitorRecipes,
+  fetchMonitorTemplates,
   fetchNotifications,
+  generateMonitorRecipe,
   getOrCreateInstanceId,
   guardLock,
   guardPreflight,
+  importMonitorRecipes,
   inspectDomain,
   loadLastRouterOrigin,
   loadPairing,
   normalizePairingRole,
   RouterError,
+  saveMonitorRecipe,
   savePairing,
+  sendAiChat,
   setDomainExit,
   undoChange,
 } from "../lib/router-api.js";
@@ -84,6 +106,14 @@ const ui = {
   consistency: null,
   webrtcStatus: null,
   pairPendingOrigin: "",
+  monitorRecipes: [],
+  monitorAuthAlerts: [],
+  monitorSample: null,
+  monitorDraftRecipe: null,
+  monitorRepairTarget: null,
+  monitorRepairedRecipe: null,
+  monitorTemplates: [],
+  monitorTemplatesLoaded: false,
 };
 
 function show(view) {
@@ -389,6 +419,9 @@ if (chrome.storage && chrome.storage.onChanged) {
     }
     if (area === "local" && changes[WEBRTC_GUARD_PREF_KEY] && ui.inspect && ui.host) {
       refreshWebRTCStatusAndPills();
+    }
+    if (area === "local" && changes[MONITOR_AUTH_ALERTS_KEY]) {
+      renderMonitorAuthBanner(changes[MONITOR_AUTH_ALERTS_KEY].newValue || []);
     }
     if (area === "session" && changes[PENDING_PAIR_NOTICE_KEY] && !ui.pairing) {
       const notice = changes[PENDING_PAIR_NOTICE_KEY].newValue || null;
@@ -1266,7 +1299,983 @@ async function start() {
   await syncMutePrefUI();
   syncNotifications();
   loadAiUsage();
+  loadMonitorDashboard();
   await loadRoute();
+}
+
+// ---------- Unified Web Monitor Dashboard & 4-step AI Wizard ----------
+
+function formatMonitorShortTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function summarizeMonitorValues(recipe) {
+  const rt = (recipe && recipe.runtime) || {};
+  if (rt.last_status === "auth_expired") return { text: "登录态过期，需刷新登录", tone: "warn" };
+  if (rt.last_status === "selector_broken") return { text: "规则需修复（未提取到值）", tone: "warn" };
+  if (rt.last_status === "network_error") return { text: "采集失败（网络异常）", tone: "error" };
+  const vals = rt.last_values && typeof rt.last_values === "object" ? rt.last_values : null;
+  if (!vals || Object.keys(vals).length === 0) return { text: "等待首次采集", tone: "" };
+  const parts = [];
+  for (const field of Array.isArray(recipe.extract) ? recipe.extract.slice(0, 2) : []) {
+    const v = vals[field.key];
+    if (v === null || v === undefined || v === "") continue;
+    parts.push(`${field.label}: ${v}${field.unit ? ` ${field.unit}` : ""}`);
+  }
+  return { text: parts.join(" · ") || "已采集", tone: "" };
+}
+
+function renderMonitorAuthBanner(alerts) {
+  ui.monitorAuthAlerts = Array.isArray(alerts) ? alerts : [];
+  const banner = $("monitorAuthBanner");
+  if (!banner) return;
+  if (!ui.pairing || ui.monitorAuthAlerts.length === 0) {
+    banner.hidden = true;
+    return;
+  }
+  const top = ui.monitorAuthAlerts[0];
+  $("monitorAuthText").textContent = `${top.name || top.recipe_id} 需刷新登录态`;
+  $("monitorAuthText").title = `${top.name || top.recipe_id} 登录态已过期，点击打开页面重新登录即可自动恢复`;
+  banner.hidden = false;
+}
+
+function renderMonitorList(recipes) {
+  ui.monitorRecipes = Array.isArray(recipes) ? recipes : [];
+  const listEl = $("monitorList");
+  const badge = $("monitorCountBadge");
+  const emptyEl = $("monitorEmpty");
+  if (!listEl) return;
+
+  listEl.replaceChildren();
+  badge.textContent = String(ui.monitorRecipes.length);
+  badge.hidden = ui.monitorRecipes.length === 0;
+  emptyEl.hidden = ui.monitorRecipes.length > 0;
+
+  for (const recipe of ui.monitorRecipes) {
+    const meta = (recipe && recipe.meta) || {};
+    const runner = (recipe && recipe.runner) || {};
+    const rt = (recipe && recipe.runtime) || {};
+    const item = document.createElement("div");
+    item.className = "monitor-item";
+
+    const head = document.createElement("div");
+    head.className = "monitor-item-head";
+
+    const name = document.createElement("span");
+    name.className = "monitor-item-name";
+    name.textContent = meta.name || meta.id || "未命名监控";
+    name.title = `${meta.name || meta.id}${meta.visibility === "private" ? "（仅自己可见）" : "（团队共享）"}`;
+
+    const metaWrap = document.createElement("div");
+    metaWrap.className = "monitor-item-meta";
+
+    const track = document.createElement("span");
+    const isBrowser = runner.mode === "browser";
+    track.className = `monitor-track-badge ${isBrowser ? "browser" : "router"}`;
+    track.textContent = isBrowser ? "浏览器" : "路由器";
+
+    if (rt.last_status === "selector_broken") {
+      const brokenTag = document.createElement("span");
+      brokenTag.className = "monitor-status-badge";
+      brokenTag.textContent = "规则需修复";
+      metaWrap.append(brokenTag);
+    }
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "monitor-del-btn";
+    delBtn.textContent = "×";
+    delBtn.title = "删除该监控";
+    delBtn.addEventListener("click", async () => {
+      busy(delBtn, true);
+      try {
+        const res = await chrome.runtime.sendMessage({ type: "monitor:delete", id: meta.id }).catch(() => null);
+        if (!res || !res.ok) {
+          const clientId = await getOrCreateInstanceId().catch(() => "");
+          await deleteMonitorRecipe(meta.id, clientId);
+        }
+        await loadMonitorDashboard();
+      } catch (err) {
+        setError("monitorError", (err && err.message) || "删除失败");
+      } finally {
+        busy(delBtn, false);
+      }
+    });
+
+    metaWrap.append(track, delBtn);
+    head.append(name, metaWrap);
+
+    const foot = document.createElement("div");
+    foot.className = "monitor-item-foot";
+    const summary = summarizeMonitorValues(recipe);
+    const valEl = document.createElement("span");
+    valEl.className = `monitor-item-val${summary.tone ? ` ${summary.tone}` : ""}`;
+    valEl.textContent = summary.text;
+    valEl.title = summary.text;
+
+    if (rt.last_status === "selector_broken") {
+      const repairBtn = document.createElement("button");
+      repairBtn.type = "button";
+      repairBtn.className = "monitor-repair-btn";
+      repairBtn.textContent = "AI 一键修复";
+      repairBtn.title = "重新采样目标页 DOM 骨架，仅修复失效的 extract 选择器并试跑预览";
+      repairBtn.addEventListener("click", () => startMonitorRepair(recipe));
+      foot.append(valEl, repairBtn);
+    } else {
+      const timeEl = document.createElement("span");
+      timeEl.textContent = formatMonitorShortTime(rt.last_run_at) || (meta.visibility === "private" ? "私有" : "团队");
+      foot.append(valEl, timeEl);
+    }
+
+    item.append(head, foot);
+
+    if (rt.last_ai_summary && String(rt.last_ai_summary).trim()) {
+      const sumText = String(rt.last_ai_summary).trim();
+      const details = document.createElement("details");
+      details.className = "monitor-ai-summary";
+
+      const sumHead = document.createElement("summary");
+      const aiTag = document.createElement("span");
+      aiTag.className = "monitor-ai-tag";
+      aiTag.textContent = "AI 摘要";
+
+      const preview = document.createElement("span");
+      preview.className = "monitor-ai-preview";
+      preview.textContent = sumText.replace(/\s+/g, " ");
+      preview.title = sumText;
+
+      const changedTime = formatMonitorShortTime(rt.last_changed_at);
+      sumHead.append(aiTag, preview);
+      if (changedTime) {
+        const tSpan = document.createElement("span");
+        tSpan.className = "monitor-ai-time";
+        tSpan.textContent = changedTime;
+        sumHead.append(tSpan);
+      }
+
+      const body = document.createElement("div");
+      body.className = "monitor-ai-summary-body";
+      body.textContent = sumText;
+
+      details.append(sumHead, body);
+      item.append(details);
+    }
+
+    listEl.appendChild(item);
+  }
+}
+
+async function loadMonitorDashboard() {
+  if (!ui.pairing) return;
+  try {
+    const res = await chrome.runtime.sendMessage({ type: "monitor:list" }).catch(() => null);
+    if (res && res.ok) {
+      renderMonitorAuthBanner(res.authAlerts || []);
+      renderMonitorList(res.recipes || []);
+      return;
+    }
+    if (res && Array.isArray(res.authAlerts)) {
+      renderMonitorAuthBanner(res.authAlerts);
+    }
+    const clientId = await getOrCreateInstanceId().catch(() => "");
+    const direct = await fetchMonitorRecipes(clientId);
+    const recipes = Array.isArray(direct && direct.recipes) ? direct.recipes : Array.isArray(direct) ? direct : [];
+    renderMonitorList(recipes);
+  } catch {
+    renderMonitorList([]);
+  }
+}
+
+function resetMonitorWizard() {
+  ui.monitorSample = null;
+  ui.monitorDraftRecipe = null;
+  $("monitorWizard").hidden = true;
+  $("monitorPreviewBox").hidden = true;
+  $("monitorGoalInput").value = "";
+  setError("monitorError", "");
+}
+
+$("monitorAuthOpenBtn").addEventListener("click", async () => {
+  const top = ui.monitorAuthAlerts[0];
+  if (!top) return;
+  if (top.url) chrome.tabs.create({ url: top.url });
+  await chrome.runtime.sendMessage({ type: "monitor:clear-auth-alert", recipeId: top.recipe_id }).catch(() => {});
+  renderMonitorAuthBanner(ui.monitorAuthAlerts.slice(1));
+});
+
+$("monitorAuthDismissBtn").addEventListener("click", async () => {
+  const top = ui.monitorAuthAlerts[0];
+  if (!top) return;
+  await chrome.runtime.sendMessage({ type: "monitor:clear-auth-alert", recipeId: top.recipe_id }).catch(() => {});
+  renderMonitorAuthBanner(ui.monitorAuthAlerts.slice(1));
+});
+
+for (const chip of document.querySelectorAll(".monitor-chip")) {
+  chip.addEventListener("click", () => {
+    $("monitorGoalInput").value = chip.dataset.goal || chip.textContent || "";
+    $("monitorGoalInput").focus();
+  });
+}
+
+$("monitorCancelBtn").addEventListener("click", () => resetMonitorWizard());
+
+$("monitorCreateBtn").addEventListener("click", async () => {
+  const wizard = $("monitorWizard");
+  if (!wizard.hidden) {
+    resetMonitorWizard();
+    return;
+  }
+  setError("monitorError", "");
+  $("monitorPreviewBox").hidden = true;
+  ui.monitorDraftRecipe = null;
+
+  if (!ui.tab || typeof ui.tab.id !== "number" || !/^https?:\/\//i.test(String(ui.tab.url || ""))) {
+    wizard.hidden = false;
+    $("monitorSampleInfo").textContent = "仅支持监控普通 HTTP/HTTPS 网页";
+    setError("monitorError", "请先切换到需要监控的网页后再点击");
+    return;
+  }
+
+  wizard.hidden = false;
+  $("monitorSampleInfo").textContent = "正在采样当前页脱敏骨架（≤8KB）…";
+  try {
+    const injected = await chrome.scripting.executeScript({
+      target: { tabId: ui.tab.id },
+      func: sampleSanitizedPageSkeleton,
+      args: [8192],
+    });
+    const sample = (injected && injected[0] && injected[0].result) || null;
+    if (!sample || !sample.url) {
+      throw new Error("未能读取当前页骨架，请刷新页面后重试");
+    }
+    ui.monitorSample = sample;
+    $("monitorModeSelect").value = sample.suggestedMode === "browser" ? "browser" : "router";
+    const bytes = new TextEncoder().encode(sample.skeleton || "").length;
+    $("monitorSampleInfo").textContent = `已采样：${sample.title || sample.url}（${bytes} B，已脱敏，建议${sample.suggestedMode === "browser" ? "浏览器轨" : "路由器轨"}）`;
+  } catch (err) {
+    setError("monitorError", (err && err.message) || "采样当前页失败，请确认页面可访问");
+  }
+});
+
+$("monitorGenerateBtn").addEventListener("click", async () => {
+  setError("monitorError", "");
+  if (!ui.monitorSample) {
+    setError("monitorError", "请先采样当前网页");
+    return;
+  }
+  const btn = $("monitorGenerateBtn");
+  busy(btn, true);
+  try {
+    const clientId = await getOrCreateInstanceId().catch(() => "");
+    const goal = $("monitorGoalInput").value.trim();
+    const mode = $("monitorModeSelect").value;
+    const visibility = $("monitorVisibilitySelect").value;
+
+    const prompt = buildMonitorRecipePrompt({
+      sample: ui.monitorSample,
+      userGoal: goal,
+      visibility,
+      clientId,
+      mode,
+    });
+    const aiRes = await sendAiChat({ message: prompt });
+    const replyText = String((aiRes && (aiRes.reply || aiRes.content || aiRes.message)) || "");
+    const parsed = parseRecipeFromAiReply(replyText, {
+      url: ui.monitorSample.url,
+      visibility,
+      clientId,
+      mode,
+    });
+    if (!parsed.ok) {
+      throw new Error(`AI 生成规则校验未通过：${parsed.errors.join("；")}`);
+    }
+    ui.monitorDraftRecipe = parsed.recipe;
+
+    // Immediate Dry-Run on the active tab
+    const dryRes = await chrome.scripting.executeScript({
+      target: { tabId: ui.tab.id },
+      func: extractInPageForMonitor,
+      args: [parsed.recipe.extract, ""],
+    });
+    const exec = (dryRes && dryRes[0] && dryRes[0].result) || { values: {}, matchedCount: 0 };
+
+    $("monitorPreviewTitle").textContent = `${parsed.recipe.meta.name}（${parsed.recipe.runner.mode === "browser" ? "浏览器轨" : "路由器轨"} · ${parsed.recipe.runner.schedule}）`;
+    const box = $("monitorPreviewValues");
+    box.replaceChildren();
+    for (const field of parsed.recipe.extract) {
+      const val = exec.values ? exec.values[field.key] : null;
+      const line = document.createElement("div");
+      line.className = "monitor-preview-item";
+      const ok = val !== null && val !== undefined && val !== "";
+      line.textContent = ok
+        ? `✅ ${field.label}：${val}${field.unit ? ` ${field.unit}` : ""}`
+        : `⚠️ ${field.label}：未提取到值（${field.selector}）`;
+      box.appendChild(line);
+    }
+    $("monitorPreviewBox").hidden = false;
+  } catch (err) {
+    setError("monitorError", (err && err.message) || "AI 生成或试跑失败");
+  } finally {
+    busy(btn, false);
+  }
+});
+
+$("monitorSaveBtn").addEventListener("click", async () => {
+  if (!ui.monitorDraftRecipe) return;
+  setError("monitorError", "");
+  const btn = $("monitorSaveBtn");
+  const draft = ui.monitorDraftRecipe;
+
+  // Request persistent host permission synchronously in the click gesture for Track-B (browser) recipes.
+  if (
+    draft.runner &&
+    draft.runner.mode === "browser" &&
+    draft.source &&
+    draft.source.url &&
+    chrome.permissions &&
+    typeof chrome.permissions.request === "function"
+  ) {
+    let originPattern = "";
+    try {
+      originPattern = `${new URL(draft.source.url).origin}/*`;
+    } catch {
+      originPattern = "";
+    }
+    if (originPattern) {
+      busy(btn, true);
+      try {
+        const granted = await chrome.permissions.request({ origins: [originPattern] });
+        if (!granted) {
+          setError("monitorError", "需要授权访问该网站才能在后台定时采集，请允许权限后重试");
+          busy(btn, false);
+          return;
+        }
+      } catch {
+        setError("monitorError", "需要授权访问该网站才能在后台定时采集，请允许权限后重试");
+        busy(btn, false);
+        return;
+      }
+    }
+  }
+
+  busy(btn, true);
+  try {
+    const res = await chrome.runtime.sendMessage({ type: "monitor:save", recipe: draft }).catch(() => null);
+    if (!res || !res.ok) {
+      await saveMonitorRecipe(draft);
+    }
+    resetMonitorWizard();
+    await loadMonitorDashboard();
+  } catch (err) {
+    setError("monitorError", (err && err.message) || "保存监控规则失败");
+  } finally {
+    busy(btn, false);
+  }
+});
+
+// ---------- Phase 2: selector_broken AI One-Click Repair Flow ----------
+
+function resetMonitorRepairPanel() {
+  ui.monitorRepairTarget = null;
+  ui.monitorRepairedRecipe = null;
+  const panel = $("monitorRepairPanel");
+  if (panel) panel.hidden = true;
+  const navRow = $("monitorRepairNavRow");
+  if (navRow) navRow.hidden = true;
+  const preview = $("monitorRepairPreview");
+  if (preview) preview.hidden = true;
+  setError("monitorRepairError", "");
+}
+
+async function startMonitorRepair(recipe) {
+  if (!recipe || !recipe.meta || !recipe.source) return;
+  resetMonitorWizard();
+  ui.monitorRepairTarget = recipe;
+  ui.monitorRepairedRecipe = null;
+
+  const panel = $("monitorRepairPanel");
+  const titleEl = $("monitorRepairTitle");
+  const statusEl = $("monitorRepairStatus");
+  const navRow = $("monitorRepairNavRow");
+  const previewEl = $("monitorRepairPreview");
+  setError("monitorRepairError", "");
+  previewEl.hidden = true;
+  navRow.hidden = true;
+  panel.hidden = false;
+  titleEl.textContent = `AI 一键修复：${recipe.meta.name || recipe.meta.id}`;
+
+  // Refresh active tab reference in case user navigated.
+  try {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tabs && tabs[0]) ui.tab = tabs[0];
+  } catch {
+    /* keep existing ui.tab */
+  }
+
+  const activeUrl = (ui.tab && ui.tab.url) || "";
+  if (!ui.tab || typeof ui.tab.id !== "number" || !isSameMonitorTargetUrl(activeUrl, recipe.source.url)) {
+    statusEl.textContent = `请先打开目标监控页面（${recipe.source.url}），再在目标页点「AI 一键修复」完成 DOM 采样与试跑。`;
+    navRow.hidden = false;
+    return;
+  }
+
+  statusEl.textContent = "1/3 正在目标页采样脱敏 DOM 骨架（≤8KB）…";
+  try {
+    const injected = await chrome.scripting.executeScript({
+      target: { tabId: ui.tab.id },
+      func: sampleSanitizedPageSkeleton,
+      args: [8192],
+    });
+    const sample = (injected && injected[0] && injected[0].result) || null;
+    if (!sample || !sample.skeleton) {
+      throw new Error("未能采集到当前页脱敏骨架，请等待页面加载完成后重试");
+    }
+
+    statusEl.textContent = "2/3 正在调用 AI 修复失效选择器（仅替换 extract 字段）…";
+    const prompt = buildMonitorRepairPrompt({ recipe, sample });
+    const aiRes = await sendAiChat({ message: prompt });
+    const replyText = String((aiRes && (aiRes.reply || aiRes.content || aiRes.message)) || "");
+    const merged = mergeRepairedExtractFromAiReply(recipe, replyText);
+    if (!merged.ok) {
+      throw new Error(`AI 修复结果校验未通过：${merged.errors.join("；")}`);
+    }
+
+    statusEl.textContent = "3/3 正在目标页执行 Dry-Run 试跑验证…";
+    const dryRes = await chrome.scripting.executeScript({
+      target: { tabId: ui.tab.id },
+      func: extractInPageForMonitor,
+      args: [merged.recipe.extract, merged.recipe.runner.wait_selector || ""],
+    });
+    const exec = (dryRes && dryRes[0] && dryRes[0].result) || { values: {}, matchedCount: 0 };
+
+    ui.monitorRepairedRecipe = merged.recipe;
+    const box = $("monitorRepairPreviewValues");
+    box.replaceChildren();
+    for (const field of merged.recipe.extract) {
+      const val = exec.values ? exec.values[field.key] : null;
+      const line = document.createElement("div");
+      line.className = "monitor-preview-item";
+      const ok = val !== null && val !== undefined && val !== "";
+      line.textContent = ok
+        ? `✅ 修复预览：${field.label} = ${val}${field.unit ? ` ${field.unit}` : ""}`
+        : `⚠️ ${field.label}：仍未提取到值（${field.selector}）`;
+      box.appendChild(line);
+    }
+
+    statusEl.textContent = exec.matchedCount > 0
+      ? "试跑成功！仅更新 extract 提取规则，确认后将写回路由器。"
+      : "试跑未提取到有效值，请检查页面状态或稍后重试。";
+    previewEl.hidden = false;
+  } catch (err) {
+    statusEl.textContent = "修复流程未完成";
+    setError("monitorRepairError", (err && err.message) || "AI 一键修复失败");
+  }
+}
+
+$("monitorRepairCloseBtn").addEventListener("click", () => resetMonitorRepairPanel());
+$("monitorRepairCancelBtn").addEventListener("click", () => resetMonitorRepairPanel());
+
+$("monitorRepairOpenTargetBtn").addEventListener("click", () => {
+  const target = ui.monitorRepairTarget;
+  if (target && target.source && target.source.url) {
+    chrome.tabs.create({ url: target.source.url });
+  }
+});
+
+$("monitorRepairRetryBtn").addEventListener("click", () => {
+  if (ui.monitorRepairTarget) {
+    startMonitorRepair(ui.monitorRepairTarget);
+  }
+});
+
+$("monitorRepairSaveBtn").addEventListener("click", async () => {
+  if (!ui.monitorRepairedRecipe) return;
+  setError("monitorRepairError", "");
+  const btn = $("monitorRepairSaveBtn");
+  busy(btn, true);
+  try {
+    const res = await chrome.runtime.sendMessage({ type: "monitor:save", recipe: ui.monitorRepairedRecipe }).catch(() => null);
+    if (!res || !res.ok) {
+      await saveMonitorRecipe(ui.monitorRepairedRecipe);
+    }
+    resetMonitorRepairPanel();
+    await loadMonitorDashboard();
+  } catch (err) {
+    setError("monitorRepairError", (err && err.message) || "保存修复后的规则失败");
+  } finally {
+    busy(btn, false);
+  }
+});
+
+// ---------- Phase 3: Templates / Custom AI Rule / JSON Import-Export ----------
+
+const MONITOR_CATEGORY_LABELS = {
+  usage: "额度",
+  update: "更新",
+  price: "价格",
+  custom: "自定义",
+};
+
+function setMonitorToolsFeedback({ msg = "", error = "" } = {}) {
+  const msgEl = $("monitorToolsMsg");
+  if (msgEl) {
+    msgEl.textContent = msg || "";
+    msgEl.hidden = !msg;
+  }
+  setError("monitorToolsError", error || "");
+}
+
+function switchMonitorToolsTab(tabKey) {
+  const tabs = [
+    { key: "templates", btnId: "monitorTabTemplates", paneId: "monitorPaneTemplates" },
+    { key: "custom", btnId: "monitorTabCustom", paneId: "monitorPaneCustom" },
+    { key: "transfer", btnId: "monitorTabTransfer", paneId: "monitorPaneTransfer" },
+  ];
+  for (const t of tabs) {
+    const active = t.key === tabKey;
+    const btn = $(t.btnId);
+    const pane = $(t.paneId);
+    if (btn) {
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    }
+    if (pane) pane.hidden = !active;
+  }
+  setMonitorToolsFeedback({});
+}
+
+for (const btn of document.querySelectorAll(".monitor-seg-btn")) {
+  btn.addEventListener("click", () => {
+    const key = btn.dataset.monitorTab || "templates";
+    switchMonitorToolsTab(key);
+    if (key === "templates" && !ui.monitorTemplatesLoaded) {
+      loadMonitorTemplates();
+    }
+  });
+}
+
+async function copyTextSafe(text) {
+  if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function triggerJsonDownload(filename, text) {
+  try {
+    const blob = new Blob([text], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function importRecipesWithFallback(recipes, { overwrite = false, clientId = "" } = {}) {
+  const payload = {
+    schema: MONITOR_BUNDLE_SCHEMA,
+    recipes,
+  };
+  try {
+    const res = await importMonitorRecipes(null, { payload, overwrite, clientId });
+    return normalizeMonitorImportResult(res);
+  } catch (err) {
+    if (err instanceof RouterError && err.status === 404) {
+      const imported = [];
+      const errors = [];
+      for (const r of recipes) {
+        const rid = (r && r.meta && r.meta.id) || "";
+        try {
+          await saveMonitorRecipe(r);
+          imported.push(rid || `item-${imported.length + 1}`);
+        } catch (saveErr) {
+          errors.push({ id: rid, error: (saveErr && saveErr.message) || "保存规则失败" });
+        }
+      }
+      return { imported, skipped: [], errors };
+    }
+    throw err;
+  }
+}
+
+function summarizeImportOutcome(result, { templateName = "", showOverwriteHint = false } = {}) {
+  const importedCount = Array.isArray(result && result.imported) ? result.imported.length : 0;
+  const skippedList = Array.isArray(result && result.skipped) ? result.skipped : [];
+  const errorList = Array.isArray(result && result.errors) ? result.errors : [];
+
+  if (errorList.length > 0) {
+    const errDetail = errorList
+      .map((e) => (e.id ? `${e.id}: ${e.error}` : e.error))
+      .filter(Boolean)
+      .join("；");
+    const prefix = importedCount > 0 ? `已导入 ${importedCount} 条，但 ${errorList.length} 条失败：` : `导入失败：`;
+    return {
+      ok: false,
+      shouldClearInput: false,
+      shouldRefresh: importedCount > 0,
+      msg: "",
+      error: `${prefix}${errDetail || "请检查规则格式后重试"}`,
+    };
+  }
+
+  if (skippedList.length > 0) {
+    const reasons = [...new Set(skippedList.map((s) => s.reason || "规则已存在"))].join("、");
+    const hint = showOverwriteHint ? "，如需覆盖请勾选「覆盖同名」" : "";
+    if (importedCount === 0) {
+      return {
+        ok: false,
+        shouldClearInput: false,
+        shouldRefresh: false,
+        msg: "",
+        error: `已跳过 ${skippedList.length} 条（${reasons}）${hint}`,
+      };
+    }
+    return {
+      ok: false,
+      shouldClearInput: false,
+      shouldRefresh: true,
+      msg: `已导入 ${importedCount} 条，跳过 ${skippedList.length} 条（${reasons}）${hint}`,
+      error: "",
+    };
+  }
+
+  if (importedCount > 0) {
+    return {
+      ok: true,
+      shouldClearInput: true,
+      shouldRefresh: true,
+      msg: templateName ? `已导入模板「${templateName}」` : `成功导入 ${importedCount} 条监控规则`,
+      error: "",
+    };
+  }
+
+  return {
+    ok: false,
+    shouldClearInput: false,
+    shouldRefresh: false,
+    msg: "",
+    error: "未导入任何规则，请检查规则内容后重试",
+  };
+}
+
+function renderMonitorTemplates(templates) {
+  ui.monitorTemplates = Array.isArray(templates) ? templates : [];
+  const listEl = $("monitorTemplateList");
+  const emptyEl = $("monitorTemplatesEmpty");
+  if (!listEl) return;
+  listEl.replaceChildren();
+  if (emptyEl) emptyEl.hidden = ui.monitorTemplates.length > 0;
+
+  for (const tpl of ui.monitorTemplates) {
+    if (!tpl || typeof tpl !== "object") continue;
+    const recipe = tpl.recipe && typeof tpl.recipe === "object" ? tpl.recipe : tpl;
+    const meta = (recipe && recipe.meta) || {};
+    const catKey = String(tpl.category || meta.category || "custom");
+    const nameText = String(tpl.name || meta.name || tpl.id || meta.id || "未命名模板");
+    const needsUrl = Boolean(tpl.needs_url);
+
+    const item = document.createElement("div");
+    item.className = "monitor-tpl-item";
+
+    const row = document.createElement("div");
+    row.className = "monitor-tpl-row";
+
+    const info = document.createElement("div");
+    info.className = "monitor-tpl-info";
+
+    const cat = document.createElement("span");
+    cat.className = "monitor-tpl-cat";
+    cat.textContent = MONITOR_CATEGORY_LABELS[catKey] || catKey;
+
+    const name = document.createElement("span");
+    name.className = "monitor-tpl-name";
+    name.textContent = nameText;
+    name.title = tpl.description ? `${nameText} — ${tpl.description}` : nameText;
+
+    info.append(cat, name);
+
+    const actionBtn = document.createElement("button");
+    actionBtn.type = "button";
+    actionBtn.className = "mini";
+    actionBtn.textContent = needsUrl ? "填链接导入" : "一键导入";
+
+    row.append(info, actionBtn);
+    item.appendChild(row);
+
+    const doImportTemplate = async (customUrl, triggerBtn) => {
+      setMonitorToolsFeedback({});
+      busy(triggerBtn, true);
+      try {
+        const clone = JSON.parse(JSON.stringify(recipe));
+        if (customUrl) {
+          clone.source = { ...(clone.source || {}), url: customUrl };
+        }
+        const clientId = await getOrCreateInstanceId().catch(() => "");
+        const check = parseMonitorImportPayload(clone, { defaultClientId: clientId });
+        if (!check.ok) {
+          throw new Error(check.errors.join("；"));
+        }
+        const importRes = await importRecipesWithFallback(check.recipes, { overwrite: true, clientId });
+        const outcome = summarizeImportOutcome(importRes, { templateName: nameText, showOverwriteHint: false });
+        setMonitorToolsFeedback({ msg: outcome.msg, error: outcome.error });
+        if (outcome.shouldRefresh) {
+          await loadMonitorDashboard();
+        }
+      } catch (err) {
+        setMonitorToolsFeedback({ error: (err && err.message) || "导入模板失败" });
+      } finally {
+        busy(triggerBtn, false);
+      }
+    };
+
+    if (needsUrl) {
+      const urlRow = document.createElement("div");
+      urlRow.className = "monitor-tpl-url-row";
+      urlRow.hidden = true;
+
+      const urlInput = document.createElement("input");
+      urlInput.type = "text";
+      urlInput.inputMode = "url";
+      urlInput.autocomplete = "off";
+      urlInput.spellcheck = false;
+      urlInput.placeholder = (recipe.source && recipe.source.url) || "输入目标网页 URL";
+      urlInput.value = (recipe.source && recipe.source.url) || "";
+
+      const confirmBtn = document.createElement("button");
+      confirmBtn.type = "button";
+      confirmBtn.className = "mini primary";
+      confirmBtn.textContent = "导入";
+      confirmBtn.addEventListener("click", () => doImportTemplate(urlInput.value.trim(), confirmBtn));
+
+      urlRow.append(urlInput, confirmBtn);
+      item.appendChild(urlRow);
+
+      actionBtn.addEventListener("click", () => {
+        urlRow.hidden = !urlRow.hidden;
+        if (!urlRow.hidden) urlInput.focus();
+      });
+    } else {
+      actionBtn.addEventListener("click", () => doImportTemplate("", actionBtn));
+    }
+
+    listEl.appendChild(item);
+  }
+}
+
+async function loadMonitorTemplates() {
+  if (!ui.pairing) return;
+  const btn = $("monitorTemplatesRefreshBtn");
+  busy(btn, true);
+  setMonitorToolsFeedback({});
+  try {
+    const res = await fetchMonitorTemplates();
+    const list = Array.isArray(res && res.templates) ? res.templates : Array.isArray(res) ? res : [];
+    ui.monitorTemplatesLoaded = true;
+    renderMonitorTemplates(list);
+  } catch (err) {
+    ui.monitorTemplatesLoaded = false;
+    renderMonitorTemplates([]);
+    setMonitorToolsFeedback({ error: (err && err.message) || "拉取模板列表失败" });
+  } finally {
+    busy(btn, false);
+  }
+}
+
+if ($("monitorToolsDetails")) {
+  $("monitorToolsDetails").addEventListener("toggle", () => {
+    if ($("monitorToolsDetails").open && !ui.monitorTemplatesLoaded) {
+      loadMonitorTemplates();
+    }
+  });
+}
+
+if ($("monitorTemplatesRefreshBtn")) {
+  $("monitorTemplatesRefreshBtn").addEventListener("click", () => loadMonitorTemplates());
+}
+
+if ($("monitorCustomCopyPromptBtn")) {
+  $("monitorCustomCopyPromptBtn").addEventListener("click", async () => {
+    setMonitorToolsFeedback({});
+    const url = $("monitorCustomUrlInput").value.trim();
+    const requirement = $("monitorCustomReqInput").value.trim();
+    const visibility = $("monitorCustomVisSelect").value || "team";
+    const prompt = buildCustomRulePrompt({ url, requirement, visibility });
+    $("monitorCustomPromptBox").value = prompt;
+    $("monitorCustomPromptWrap").hidden = false;
+    const copied = await copyTextSafe(prompt);
+    setMonitorToolsFeedback({
+      msg: copied
+        ? "已复制，发给任意 AI 后把 JSON 粘到「导入导出」即可导入"
+        : "已生成提示词，请全选下方文本复制发给任意 AI",
+    });
+  });
+}
+
+if ($("monitorCustomAiBtn")) {
+  $("monitorCustomAiBtn").addEventListener("click", async () => {
+    setMonitorToolsFeedback({});
+    const url = $("monitorCustomUrlInput").value.trim();
+    const requirement = $("monitorCustomReqInput").value.trim();
+    const visibility = $("monitorCustomVisSelect").value || "team";
+    if (!url) {
+      setMonitorToolsFeedback({ error: "请先输入需要监控的网站链接" });
+      $("monitorCustomUrlInput").focus();
+      return;
+    }
+    if (!requirement) {
+      setMonitorToolsFeedback({ error: "请先描述您的监控需求" });
+      $("monitorCustomReqInput").focus();
+      return;
+    }
+    const btn = $("monitorCustomAiBtn");
+    busy(btn, true);
+    try {
+      const clientId = await getOrCreateInstanceId().catch(() => "");
+      const res = await generateMonitorRecipe(null, {
+        url,
+        requirement,
+        visibility,
+        autoImport: true,
+        overwrite: false,
+        clientId,
+      });
+      if (res && res.ai_configured === false) {
+        const fallbackPrompt =
+          String(res.prompt || "").trim() || buildCustomRulePrompt({ url, requirement, visibility });
+        $("monitorCustomPromptBox").value = fallbackPrompt;
+        $("monitorCustomPromptWrap").hidden = false;
+        setMonitorToolsFeedback({
+          msg: "路由器尚未配置 AI，已自动填入标准化提示词，点「复制提示词」发给外部 AI 后粘到「导入导出」即可",
+        });
+        return;
+      }
+      if (res && res.skipped) {
+        const reason = String(res.skip_reason || res.reason || "同名规则已存在").trim();
+        $("monitorCustomPromptWrap").hidden = true;
+        setMonitorToolsFeedback({
+          error: `AI 已生成规则，但未覆盖导入（${reason}），可先删除旧规则或在「导入导出」中勾选「覆盖同名」导入`,
+        });
+        return;
+      }
+      if (res && res.recipe && res.imported === false) {
+        const check = parseMonitorImportPayload(res.recipe, { defaultClientId: clientId });
+        if (!check.ok) {
+          setMonitorToolsFeedback({ error: check.errors.join("；") });
+          return;
+        }
+        const importRes = await importRecipesWithFallback(check.recipes, { overwrite: false, clientId });
+        const outcome = summarizeImportOutcome(importRes, { showOverwriteHint: true });
+        $("monitorCustomPromptWrap").hidden = true;
+        setMonitorToolsFeedback({ msg: outcome.msg, error: outcome.error });
+        if (outcome.shouldRefresh) {
+          await loadMonitorDashboard();
+        }
+        return;
+      }
+      $("monitorCustomPromptWrap").hidden = true;
+      setMonitorToolsFeedback({ msg: "AI 已生成并自动导入监控规则" });
+      await loadMonitorDashboard();
+    } catch (err) {
+      const fallbackPrompt = buildCustomRulePrompt({ url, requirement, visibility });
+      $("monitorCustomPromptBox").value = fallbackPrompt;
+      $("monitorCustomPromptWrap").hidden = false;
+      setMonitorToolsFeedback({
+        error: `${(err && err.message) || "AI 生成失败"}；已自动填入提示词，可复制发给外部 AI 后粘到「导入导出」`,
+      });
+    } finally {
+      busy(btn, false);
+    }
+  });
+}
+
+if ($("monitorExportBtn")) {
+  $("monitorExportBtn").addEventListener("click", async () => {
+    setMonitorToolsFeedback({});
+    const btn = $("monitorExportBtn");
+    busy(btn, true);
+    try {
+      const clientId = await getOrCreateInstanceId().catch(() => "");
+      let bundle = null;
+      try {
+        const res = await exportMonitorRecipes(null, { clientId });
+        if (res && res.schema === MONITOR_BUNDLE_SCHEMA && Array.isArray(res.recipes)) {
+          bundle = buildMonitorExportBundle(res.recipes);
+        } else if (res && res.bundle && Array.isArray(res.bundle.recipes)) {
+          bundle = buildMonitorExportBundle(res.bundle.recipes);
+        } else if (res && Array.isArray(res.recipes)) {
+          bundle = buildMonitorExportBundle(res.recipes);
+        }
+      } catch {
+        bundle = null;
+      }
+      if (!bundle) {
+        bundle = buildMonitorExportBundle(ui.monitorRecipes || []);
+      }
+      if (bundle.count === 0) {
+        setMonitorToolsFeedback({ error: "当前没有可导出的监控规则" });
+        return;
+      }
+      const jsonText = JSON.stringify(bundle, null, 2);
+      const copied = await copyTextSafe(jsonText);
+      const downloaded = triggerJsonDownload("cairn-monitor-recipes.json", jsonText);
+      const parts = [];
+      if (downloaded) parts.push("已下载 JSON 文件");
+      if (copied) parts.push("已复制到剪贴板");
+      setMonitorToolsFeedback({
+        msg: `已脱敏导出 ${bundle.count} 条规则${parts.length ? `（${parts.join("，")}）` : ""}`,
+      });
+    } catch (err) {
+      setMonitorToolsFeedback({ error: (err && err.message) || "导出规则失败" });
+    } finally {
+      busy(btn, false);
+    }
+  });
+}
+
+if ($("monitorImportBtn")) {
+  $("monitorImportBtn").addEventListener("click", async () => {
+    setMonitorToolsFeedback({});
+    const rawText = $("monitorImportTextarea").value;
+    const overwrite = Boolean($("monitorImportOverwriteCheck").checked);
+    const btn = $("monitorImportBtn");
+    busy(btn, true);
+    try {
+      const clientId = await getOrCreateInstanceId().catch(() => "");
+      const parsed = parseMonitorImportPayload(rawText, { defaultClientId: clientId });
+      if (!parsed.ok) {
+        setMonitorToolsFeedback({ error: parsed.errors.join("；") });
+        return;
+      }
+      const importRes = await importRecipesWithFallback(parsed.recipes, { overwrite, clientId });
+      const outcome = summarizeImportOutcome(importRes, { showOverwriteHint: true });
+      if (outcome.shouldClearInput) {
+        $("monitorImportTextarea").value = "";
+      }
+      setMonitorToolsFeedback({ msg: outcome.msg, error: outcome.error });
+      if (outcome.shouldRefresh) {
+        await loadMonitorDashboard();
+      }
+    } catch (err) {
+      setMonitorToolsFeedback({ error: (err && err.message) || "导入监控规则失败" });
+    } finally {
+      busy(btn, false);
+    }
+  });
 }
 
 start();
