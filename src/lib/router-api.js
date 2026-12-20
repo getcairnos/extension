@@ -862,7 +862,7 @@ export async function fetchClientHandshake(cfg = null) {
   try {
     const raw = await exec("/api/client/handshake", {
       method: "GET",
-      headers: { "X-Cairn-Client": "browser" },
+      headers: { "X-Cairn-Caller": "browser" },
       timeoutMs: 4000,
     });
     return normalizeHandshakePayload(raw);
@@ -963,12 +963,13 @@ export async function installRouterPlugin(appId = "native-web-monitor", cfg = nu
   try {
     const res = await exec("/api/plugins/catalog/install", {
       method: "POST",
-      headers: { "X-Cairn-Client": "browser" },
+      headers: { "X-Cairn-Caller": "browser" },
       timeoutMs: 60000,
       timeoutMessage: "路由器安装插件超时，请稍后重试",
       body: {
         app_id: pid,
         id: pid,
+        source_id: "official",
         source: "official",
         auto_start: true,
       },
@@ -1012,7 +1013,7 @@ export async function actionRouterPlugin(pluginId = "native-web-monitor", action
   try {
     const res = await exec("/api/plugins/action", {
       method: "POST",
-      headers: { "X-Cairn-Client": "browser" },
+      headers: { "X-Cairn-Caller": "browser" },
       timeoutMs: 20000,
       timeoutMessage: act === "stop" ? "停止路由器插件超时，请稍后重试" : "启动路由器插件超时，请稍后重试",
       body: { plugin_id: pid, id: pid, action: act },
@@ -1169,10 +1170,19 @@ export function extractAiResponseMeta(headers = null, body = null, prev = null) 
   const bMeta = b.meta && typeof b.meta === "object" ? b.meta : {};
 
   const model = pickNonEmptyString(b.model, b.actual_model, b.used_model, bMeta.model, base.model);
-  const provider = pickNonEmptyString(b.x_cairn_provider, b.provider, bMeta.provider, hProvider, base.provider);
+  const provider = pickNonEmptyString(
+    b.x_cairn_provider,
+    b.provider,
+    bMeta.x_cairn_provider,
+    bMeta.provider,
+    hProvider,
+    base.provider,
+  );
   const providerTier = pickNonEmptyString(
+    b.x_cairn_provider_tier,
     b.provider_tier,
     b.providerTier,
+    bMeta.x_cairn_provider_tier,
     bMeta.provider_tier,
     bMeta.providerTier,
     hTier,
@@ -1478,7 +1488,7 @@ export async function fetchAiBusStatus(cfg = null) {
   try {
     return await execWithCfg("/api/ai-bus/status", {
       method: "GET",
-      headers: { "X-Cairn-Client": "browser" },
+      headers: { "X-Cairn-Caller": "browser" },
       timeoutMs: 5000,
     }, cfg);
   } catch (err) {
@@ -1527,7 +1537,7 @@ export async function postAiBusChat(
       const body = wantStream ? { ...safeBody, stream: true } : { ...safeBody };
       return {
         path: "/api/ai-bus/chat",
-        headers: { "X-Cairn-Client": "browser" },
+        headers: { "X-Cairn-Caller": "browser" },
         body,
         fallbackStatuses: new Set([404, 405, 501]),
       };
@@ -1556,7 +1566,7 @@ export async function postAiBusChat(
       }
       return {
         path: "/v1/chat/completions",
-        headers: { "X-Cairn-Client": "browser" },
+        headers: { "X-Cairn-Caller": "browser" },
         body: oaiBody,
         // OpenAI-compatible gateways may reject X-Ext-Token with 401/403 or body schema with 400;
         // continue falling back to the native X-Ext-Token /api/ext/ai-chat endpoint.
@@ -1697,7 +1707,7 @@ export async function fetchRouterModels(cfg = null) {
       "/v1/models",
       {
         method: "GET",
-        headers: { "X-Cairn-Client": "browser" },
+        headers: { "X-Cairn-Caller": "browser" },
         timeoutMs: 5000,
       },
       cfg,
@@ -1718,7 +1728,7 @@ export async function planAiBusIntent({ query, pageContext = null, host = "", at
   try {
     return await execWithCfg("/api/ai-bus/intent", {
       method: "POST",
-      headers: { "X-Cairn-Client": "browser" },
+      headers: { "X-Cairn-Caller": "browser" },
       timeoutMs: 20000,
       timeoutMessage: "意图分拣超时，已自动切回直连对话",
       body: {
@@ -1748,7 +1758,7 @@ export async function inheritExtPairing(
   const namePayload = resolvePairNamePayload(clientName, id, explicitName);
   return request(origin, "/api/pairing/inherit-ext", {
     method: "POST",
-    headers: { "X-Cairn-Client": "browser" },
+    headers: { "X-Cairn-Caller": "browser" },
     timeoutMs: 30000,
     timeoutMessage: "等待电脑助手确认超时，请重试",
     body: {
@@ -1756,6 +1766,7 @@ export async function inheritExtPairing(
       client_name: namePayload.client_name,
       explicit_name: namePayload.explicit_name,
       instance_id: id,
+      browser_instance_id: id,
       extension_version: EXTENSION_VERSION,
       inherit_token: String(inheritToken || "").trim() || undefined,
       approval_ticket: String(approvalTicket || "").trim() || undefined,
@@ -1767,28 +1778,33 @@ export async function inheritExtPairing(
 export function createHandoffTask(taskPayload, cfg = null) {
   return execWithCfg("/api/handoff/tasks", {
     method: "POST",
-    headers: { "X-Cairn-Client": "browser" },
+    headers: { "X-Cairn-Caller": "browser" },
     timeoutMs: 15000,
     body: taskPayload,
   }, cfg);
 }
 
-// fetchHandoffTask polls GET /api/handoff/tasks/:id for live status (including pending_approval).
+// fetchHandoffTask polls GET /api/handoff/tasks?task_id=<id> for live status (including pending_approval).
 export function fetchHandoffTask(taskId, cfg = null) {
-  return execWithCfg(`/api/handoff/tasks/${encodeURIComponent(String(taskId || "").trim())}`, {
+  const id = String(taskId || "").trim();
+  return execWithCfg(`/api/handoff/tasks?task_id=${encodeURIComponent(id)}`, {
     method: "GET",
-    headers: { "X-Cairn-Client": "browser" },
+    headers: { "X-Cairn-Caller": "browser" },
     timeoutMs: 8000,
   }, cfg);
 }
 
-// undoHandoffTask requests undo/cancel for a handed-off task.
-export function undoHandoffTask(taskId, { action = "undo" } = {}, cfg = null) {
-  return execWithCfg(`/api/handoff/tasks/${encodeURIComponent(String(taskId || "").trim())}/undo`, {
+// undoHandoffTask requests atomic snapshot rollback via POST /api/handoff/tasks/rollback.
+export function undoHandoffTask(taskId, { action = "undo", snapshotId = "" } = {}, cfg = null) {
+  const id = String(taskId || "").trim();
+  const snap = String(snapshotId || "").trim();
+  const body = { task_id: id, action: String(action || "undo") };
+  if (snap) body.snapshot_id = snap;
+  return execWithCfg("/api/handoff/tasks/rollback", {
     method: "POST",
-    headers: { "X-Cairn-Client": "browser" },
+    headers: { "X-Cairn-Caller": "browser" },
     timeoutMs: 10000,
-    body: { action: String(action || "undo") },
+    body,
   }, cfg);
 }
 
@@ -1796,7 +1812,7 @@ export function undoHandoffTask(taskId, { action = "undo" } = {}, cfg = null) {
 export function syncHandoffReceipt(receiptPayload, cfg = null) {
   return execWithCfg("/api/handoff/receipts", {
     method: "POST",
-    headers: { "X-Cairn-Client": "browser" },
+    headers: { "X-Cairn-Caller": "browser" },
     timeoutMs: 6000,
     body: receiptPayload,
   }, cfg);

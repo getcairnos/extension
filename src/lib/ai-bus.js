@@ -209,7 +209,7 @@ export function buildAiBusChatPayload({
       : tier === "fast" && (normPrefs ? normPrefs.fastDisableThinking !== false : true);
   if (shouldDisableThinking) {
     payload.reasoning_effort = "none";
-    payload.thinking = false;
+    payload.thinking = { type: "disabled" };
   }
 
   if (forceUntrusted) {

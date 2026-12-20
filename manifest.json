@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AI浏览器助手",
   "short_name": "AI浏览器助手",
-  "version": "4.3.1",
+  "version": "4.3.2",
   "description": "连接局域网内的成蹊 AI 路由器：实时守护站点分流与固定安全出口、发包前可逆脱敏防泄密（DLP）、网页异常一键诊断、三端联动与网页定时监控，变更可回执、可撤回。",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzGviGYHbpW87mtrTmySqD8qQWkz5sH/OsKEB7Lp/vLgMaFjQDFEMrsQIBWJ9OTuR3OEllAbwPF03Jh19miDapNQHOQgw3bu6CZjGozImrj+LQl2b0kNCiyzjy47w4tisRQTOJT/LQfBfbTYmXUBxNXEuJ1dFc2IUINaKiXcWT6rEZxlDnSXoP8mqK9MN4Y35rl+xaZ4CoeWU+BN/mjIzvMdIkRBDU97BkTXYU7vDMEepgOLvR1LocoARMa5xBVSu1uz5JP3Nbb7+JrTGJBZgTLYI4mRfZebXrrdOVZlNwKVz1rE5yYfRMp6bkXSEj26nGaYNRC10a2PNkNqRxyKE4QIDAQAB",
   "minimum_chrome_version": "116",

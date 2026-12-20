@@ -1563,7 +1563,11 @@ function renderIntentHandoffCard(result) {
   handoffUndoBtn.addEventListener("click", async () => {
     handoffUndoBtn.disabled = true;
     try {
-      await requestHandoffUndo({ taskId: result.taskId, transport: result.transport || "router" });
+      await requestHandoffUndo({
+        taskId: result.taskId,
+        snapshotId: result.rollbackSnapshotId || "",
+        transport: result.transport || "router",
+      });
       updateStatusRow({ ok: true, statusTone: "muted", statusIcon: "↩️", statusLabel: "已撤回", transport: result.transport });
       summaryEl.textContent = "已撤回本次本机任务变更。";
       handoffUndoBtn.textContent = "已撤回";
@@ -1615,6 +1619,9 @@ function renderIntentHandoffCard(result) {
           result.resultUrl = next.resultUrl;
           result.resultPath = next.resultPath;
           openBtn.hidden = false;
+        }
+        if (next.rollbackSnapshotId) {
+          result.rollbackSnapshotId = next.rollbackSnapshotId;
         }
         if (next.canUndo) handoffUndoBtn.hidden = false;
         if (next.status === "completed" || next.status === "failed" || next.status === "undone" || next.status === "cancelled") {

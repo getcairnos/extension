@@ -1,9 +1,9 @@
 {
-  "version": "4.3.1",
-  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.3.1/cairn-browser-assistant-v4.3.1.zip",
-  "sha256": "b0da1b9027c55129df41b120dcb96ce03529d52d1ac2978436ed0e283345321e",
-  "size_bytes": 302147,
-  "updated_at": "2026-12-20T10:15:14.671Z",
-  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.3.1",
+  "version": "4.3.2",
+  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.3.2/cairn-browser-assistant-v4.3.2.zip",
+  "sha256": "aba933dbc652d6a4621933273a800657084a0d614bd1fcc3e505d5837b0d80f3",
+  "size_bytes": 302672,
+  "updated_at": "2026-12-20T11:03:19.430Z",
+  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.3.2",
   "notes": "Adaptive Light/Dark theme (auto-follow OS + manual override) & pure-white release packaging."
 }

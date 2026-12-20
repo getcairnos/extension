@@ -112,7 +112,7 @@ test("extractAiResponseMeta and postAiBusChat extract HTTP headers + JSON body +
       body: makeSseStream([
         'data: {"model":"gemini-2.5-flash","choices":[{"delta":{"content":"你好"}}]}\n\n',
         'data: {"choices":[{"delta":{"content":"世界"}}]}\n\n',
-        'data: {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":25,"total_tokens":125,"estimated_cost":0.0001}}\n\n',
+        'data: {"choices":[],"model":"gemini-2.5-flash","x_cairn_provider":"ai-service","x_cairn_provider_tier":"router_fallback","usage":{"prompt_tokens":100,"completion_tokens":25,"total_tokens":125,"estimated_cost":0.0001}}\n\n',
         "data: [DONE]\n\n",
       ]),
     };
@@ -131,8 +131,8 @@ test("extractAiResponseMeta and postAiBusChat extract HTTP headers + JSON body +
     assert.equal(res.reply, "你好世界");
     assert.equal(res.endpoint, "ai_bus");
     assert.equal(res.model, "gemini-2.5-flash");
-    assert.equal(res.provider, "desktop");
-    assert.equal(res.providerTier, "l1_host");
+    assert.equal(res.provider, "ai-service");
+    assert.equal(res.providerTier, "router_fallback");
     assert.equal(res.cacheHit, false);
     assert.equal(res.usage.total_tokens, 125);
     assert.equal(res.usage.estimated_cost, 0.0001);
@@ -226,7 +226,7 @@ test("fast tier tightens timeout to 35s, computes dynamic max_tokens, disables t
   assert.equal(fastCall.opts.timeoutMs, 35000);
   assert.equal(fastCall.payload.max_tokens, 480);
   assert.equal(fastCall.payload.reasoning_effort, "none");
-  assert.equal(fastCall.payload.thinking, false);
+  assert.deepEqual(fastCall.payload.thinking, { type: "disabled" });
   assert.equal(fastCall.payload.untrusted_content, true);
   assert.equal(fastCall.payload.tool_mode, "none");
 
@@ -335,11 +335,11 @@ test("fetchRouterModels parses /v1/models and degrades gracefully on error", asy
   }
 });
 
-test("v4.3.1 static security & copy guards: zero innerHTML, zero '扩展' in options model card, valid manifest 4.3.1", () => {
+test("v4.3.2 static security & copy guards: zero innerHTML, zero '扩展' in options model card, valid manifest 4.3.2", () => {
   const manifest = JSON.parse(readFileSync(join(ROOT, "manifest.json"), "utf8"));
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-  assert.equal(manifest.version, "4.3.1");
-  assert.equal(pkg.version, "4.3.1");
+  assert.equal(manifest.version, "4.3.2");
+  assert.equal(pkg.version, "4.3.2");
   assert.ok(manifest.key && manifest.key.length > 100, "manifest key must remain intact");
 
   for (const rel of [

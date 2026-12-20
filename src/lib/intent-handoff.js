@@ -74,7 +74,7 @@ export function normalizeIntentPlan(raw) {
   if (!raw || typeof raw !== "object") return null;
   if (raw.legacy) return { legacy: true, target: "chat" };
   const plan = raw.plan && typeof raw.plan === "object" ? raw.plan : raw;
-  const target = String(plan.target || plan.route || plan.path || "").trim().toLowerCase();
+  const target = String(plan.route_target || plan.target || plan.route || plan.path || "").trim().toLowerCase();
   if (!INTENT_TARGETS.includes(target)) {
     return {
       legacy: false,
@@ -82,22 +82,41 @@ export function normalizeIntentPlan(raw) {
       reason: String(plan.reason || plan.summary || "").trim(),
     };
   }
+  const recPlugin =
+    plan.recommended_plugin && typeof plan.recommended_plugin === "object"
+      ? plan.recommended_plugin
+      : null;
+  const defaultPluginAction =
+    recPlugin && recPlugin.already_installed
+      ? recPlugin.running
+        ? "already_running"
+        : "start"
+      : "install";
+  const handoffTpl =
+    plan.handoff_template && typeof plan.handoff_template === "object"
+      ? plan.handoff_template
+      : null;
   return {
     legacy: false,
     schema: String(plan.schema || "cairn.intent.plan/v1"),
     target,
     targetLabel: getIntentTargetLabel(target),
-    title: String(plan.title || plan.summary || "").trim(),
+    fulfillmentTier: String(plan.fulfillment_tier || "").trim(),
+    agentMode: String(plan.agent_mode || "").trim(),
+    title: String(plan.title || (recPlugin && recPlugin.title) || plan.summary || "").trim(),
     summary: String(plan.summary || plan.reason || "").trim(),
-    pluginId: String(plan.plugin_id || plan.pluginId || "").trim(),
-    pluginAction: String(plan.plugin_action || plan.action || "install").trim().toLowerCase(),
+    pluginId: String(plan.plugin_id || plan.pluginId || (recPlugin && recPlugin.plugin_id) || "").trim(),
+    pluginAction: String(plan.plugin_action || plan.action || defaultPluginAction).trim().toLowerCase(),
     runnerMode:
       target === "local_agent_cli"
         ? "local_agent_cli"
-        : String(plan.runner_mode || "desktop_primitive").trim(),
+        : String(plan.runner_mode || (handoffTpl && handoffTpl.runner_mode) || "desktop_primitive").trim(),
+    preferredAgentCli: String(plan.preferred_agent_cli || "").trim(),
+    sameMachineMatched: Boolean(plan.same_machine_matched),
+    sameMachineReady: Boolean(plan.same_machine_ready),
     approvalLevel: String(plan.approval_level || (target === "local_agent_cli" ? "red" : "yellow")).trim(),
-    recipe: plan.recipe || plan.capability_recipe || null,
-    payload: plan.payload && typeof plan.payload === "object" ? plan.payload : {},
+    recipe: plan.recipe || plan.capability_recipe || plan.recipe_template || null,
+    payload: plan.payload && typeof plan.payload === "object" ? plan.payload : handoffTpl || {},
     prompt: String(plan.prompt || plan.query || "").trim(),
   };
 }
@@ -193,7 +212,15 @@ export function normalizeHandoffTaskState(raw, { transport = "router", target = 
   const meta = getHandoffStatusMeta(status);
   const resultUrl = String(t.result_url || t.open_url || "").trim();
   const resultPath = String(t.result_path || t.output_path || "").trim();
-  const undoId = String(t.rollback_snapshot_id || t.undo_id || t.snapshot_id || "").trim();
+  const wb = t.whitebox_receipt || t.receipt || null;
+  const undoId = String(
+    t.rollback_snapshot_id ||
+      t.undo_id ||
+      t.snapshot_id ||
+      (wb && typeof wb === "object" ? wb.snapshot_id || wb.rollback_snapshot_id : "") ||
+      "",
+  ).trim();
+  const isUndone = Boolean(t.undone || status === "undone");
   return {
     ok: true,
     taskId: String(t.id || t.task_id || "").trim(),
@@ -213,8 +240,8 @@ export function normalizeHandoffTaskState(raw, { transport = "router", target = 
     resultPath,
     canOpenResult: Boolean(resultUrl || resultPath || t.can_open_result),
     rollbackSnapshotId: undoId,
-    canUndo: Boolean(undoId || t.can_undo || (status === "completed" && !t.undone)),
-    whiteboxReceipt: t.whitebox_receipt || t.receipt || null,
+    canUndo: Boolean(!isUndone && (undoId || t.can_undo)),
+    whiteboxReceipt: wb,
   };
 }
 
@@ -395,6 +422,21 @@ export async function dispatchIntentPlan(
   if (plan.target === "router") {
     const pid = plan.pluginId || "native-web-monitor";
     const act = plan.pluginAction || "install";
+    if (act === "already_running") {
+      return {
+        ok: true,
+        path: "router",
+        target: "router",
+        targetLabel: getIntentTargetLabel("router"),
+        pluginId: pid,
+        alreadyRunning: true,
+        title: plan.title || `${pid} 已在路由器运行中`,
+        summary: plan.summary || `${pid} 已安装并正在运行，无需重复安装`,
+        whiteboxReceipt: null,
+        rollbackSnapshotId: "",
+        canUndo: false,
+      };
+    }
     if (act !== "install" && act !== "start" && act !== "stop") {
       return {
         ok: false,
@@ -490,7 +532,7 @@ export async function pollHandoffStatus(
 
 // requestHandoffUndo triggers undo/rollback for either local loopback or router handoff task.
 export async function requestHandoffUndo(
-  { taskId, transport = "router" } = {},
+  { taskId, snapshotId = "", transport = "router" } = {},
   { cfg = null, fetchImpl = fetch, undoTaskFn = undoHandoffTask } = {},
 ) {
   const id = String(taskId || "").trim();
@@ -516,7 +558,7 @@ export async function requestHandoffUndo(
       clearTimeout(timer);
     }
   }
-  const res = await undoTaskFn(id, { action: "undo" }, cfg);
+  const res = await undoTaskFn(id, { action: "undo", snapshotId }, cfg);
   return { ok: true, status: "undone", data: res };
 }
 

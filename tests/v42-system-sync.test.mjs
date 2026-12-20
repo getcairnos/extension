@@ -32,7 +32,7 @@ import {
   normalizeSafeLocalRouterOrigin,
   probeLocalDesktopPairing,
 } from "../src/lib/local-pairing.js";
-import { actionRouterPlugin, installRouterPlugin, postAiBusChat } from "../src/lib/router-api.js";
+import { actionRouterPlugin, fetchHandoffTask, installRouterPlugin, postAiBusChat, undoHandoffTask } from "../src/lib/router-api.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -308,6 +308,7 @@ test("admin X-Ext-Token silent plugin install & action whitelists start/stop and
   globalThis.fetch = async (url, init) => {
     const body = JSON.parse(init.body);
     if (url.endsWith("/api/plugins/catalog/install")) {
+      assert.equal(body.source_id, "official");
       assert.equal(body.source, "official");
       assert.equal(body.auto_start, true);
       assert.equal(init.headers["X-Ext-Token"], "adm-tok");
@@ -455,4 +456,137 @@ test("v4.3 static guards: all untrusted AI sites use sendUntrustedAiBusChat, zer
     assert.doesNotMatch(code, /\beval\s*\(|new\s+Function\s*\(/, `${rel} must remain 100% MV3 pure-white`);
     assert.doesNotMatch(code, /reactflow|drawflow|rete\.js|workflow-canvas/i, `${rel} must obey ADR-044 (no workflow node canvas)`);
   }
+});
+
+test("v4.3.2 router live contract alignment: CairnIntentPlanV1 route_target, handoff query/rollback paths, and inherit label", async () => {
+  // 1. Router CairnIntentPlanV1 uses route_target + recommended_plugin + recipe_template + handoff_template
+  const routerPlan = normalizeIntentPlan({
+    ok: true,
+    schema: "cairn.intent.plan/v1",
+    query: "24小时监控商品价格变动",
+    route_target: "router",
+    fulfillment_tier: "official_plugin",
+    agent_mode: "inference_only",
+    summary: "推荐启用网页监控插件",
+    recommended_plugin: {
+      plugin_id: "native-web-monitor",
+      title: "24×7 网页定时监控",
+      already_installed: true,
+      running: false,
+    },
+  });
+  assert.equal(routerPlan.target, "router");
+  assert.equal(routerPlan.pluginId, "native-web-monitor");
+  assert.equal(routerPlan.pluginAction, "start");
+  assert.equal(routerPlan.title, "24×7 网页定时监控");
+  assert.equal(routerPlan.fulfillmentTier, "official_plugin");
+
+  // Already installed & running must NOT trigger reinstall
+  let reinstallCalled = false;
+  const runningRes = await dispatchIntentPlan(
+    {
+      ok: true,
+      schema: "cairn.intent.plan/v1",
+      route_target: "router",
+      recommended_plugin: {
+        plugin_id: "native-web-monitor",
+        title: "24×7 网页定时监控",
+        already_installed: true,
+        running: true,
+      },
+    },
+    {
+      installPluginFn: async () => {
+        reinstallCalled = true;
+        return { ok: true };
+      },
+    },
+  );
+  assert.equal(reinstallCalled, false, "already_installed && running must skip installRouterPlugin");
+  assert.equal(runningRes.ok, true);
+  assert.equal(runningRes.alreadyRunning, true);
+
+  // Router HandoffTaskRecord stores snapshot_id inside whitebox_receipt
+  const polledWithReceipt = await pollHandoffStatus(
+    { taskId: "t-wb-1", transport: "router" },
+    {
+      fetchTaskFn: async () => ({
+        ok: true,
+        task: {
+          id: "t-wb-1",
+          status: "completed",
+          whitebox_receipt: { snapshot_id: "snap-wb-88", summary: "已修改本地配置" },
+        },
+      }),
+    },
+  );
+  assert.equal(polledWithReceipt.rollbackSnapshotId, "snap-wb-88");
+  assert.equal(polledWithReceipt.canUndo, true);
+
+  const polledNoSnap = await pollHandoffStatus(
+    { taskId: "t-wb-2", transport: "router" },
+    {
+      fetchTaskFn: async () => ({
+        ok: true,
+        task: { id: "t-wb-2", status: "completed", summary: "只读查询完成" },
+      }),
+    },
+  );
+  assert.equal(polledNoSnap.rollbackSnapshotId, "");
+  assert.equal(polledNoSnap.canUndo, false);
+
+  const desktopPlan = normalizeIntentPlan({
+    ok: true,
+    schema: "cairn.intent.plan/v1",
+    route_target: "local_agent_cli",
+    preferred_agent_cli: "claude-cli",
+    same_machine_matched: true,
+    same_machine_ready: true,
+    handoff_template: { action: "cli.run", cmd: "test" },
+  });
+  assert.equal(desktopPlan.target, "local_agent_cli");
+  assert.equal(desktopPlan.runnerMode, "local_agent_cli");
+  assert.equal(desktopPlan.preferredAgentCli, "claude-cli");
+  assert.deepEqual(desktopPlan.payload, { action: "cli.run", cmd: "test" });
+
+  // 2. fetchHandoffTask uses GET /api/handoff/tasks?task_id=... and undoHandoffTask uses POST /api/handoff/tasks/rollback
+  const seen = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    seen.push({ url, method: init.method, body: init.body ? JSON.parse(init.body) : null });
+    return mockJsonResp({ ok: true, task: { id: "t-42", status: "completed" } });
+  };
+  try {
+    await fetchHandoffTask("t-42", { routerOrigin: "http://192.168.101.203", token: "adm-tok" });
+    await undoHandoffTask("t-42", { snapshotId: "snap-42" }, { routerOrigin: "http://192.168.101.203", token: "adm-tok" });
+    assert.equal(seen[0].url, "http://192.168.101.203/api/handoff/tasks?task_id=t-42");
+    assert.equal(seen[0].method, "GET");
+    assert.equal(seen[1].url, "http://192.168.101.203/api/handoff/tasks/rollback");
+    assert.equal(seen[1].method, "POST");
+    assert.equal(seen[1].body.task_id, "t-42");
+    assert.equal(seen[1].body.snapshot_id, "snap-42");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 3. executeInheritPairing reads router's label field and sends browser_instance_id
+  let sentHelperBody = null;
+  const pairOut = await executeInheritPairing(
+    { routerOrigin: "http://192.168.101.203", persist: false },
+    {
+      getInstanceIdFn: async () => "inst-abc",
+      fetchImpl: async (_url, init) => {
+        sentHelperBody = JSON.parse(init.body);
+        return mockJsonResp({
+          ok: true,
+          router_origin: "http://192.168.101.203",
+          token: "ext-tok-minted",
+          label: "WorkPC · AI浏览器助手（同机互信）",
+          role: "admin",
+        });
+      },
+    },
+  );
+  assert.equal(sentHelperBody.browser_instance_id, "inst-abc");
+  assert.equal(pairOut.pairing.name, "WorkPC · AI浏览器助手（同机互信）");
 });

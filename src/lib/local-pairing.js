@@ -120,6 +120,7 @@ export async function executeInheritPairing(
         client_name: namePayload.client_name,
         explicit_name: namePayload.explicit_name,
         instance_id: id,
+        browser_instance_id: id,
         extension_version: EXTENSION_VERSION,
         router_origin: normalizeSafeLocalRouterOrigin(routerOrigin) || undefined,
       }),
@@ -149,7 +150,7 @@ export async function executeInheritPairing(
 
   // Mode A: Desktop helper already called router POST /api/pairing/inherit-ext and returned the minted token.
   let token = String(helperRes.token || helperRes.ext_token || "").trim();
-  let finalClientName = String(helperRes.client_name || namePayload.client_name).trim();
+  let finalClientName = String(helperRes.client_name || helperRes.label || namePayload.client_name).trim();
   let role = normalizePairingRole(helperRes.role);
 
   // Mode B: Desktop helper returned an inherit_token / approval_ticket for the browser to exchange directly on router.
@@ -162,7 +163,7 @@ export async function executeInheritPairing(
       instanceId: id,
     });
     token = String((claimed && (claimed.token || claimed.ext_token)) || "").trim();
-    finalClientName = String((claimed && claimed.client_name) || finalClientName).trim();
+    finalClientName = String((claimed && (claimed.client_name || claimed.label)) || finalClientName).trim();
     role = normalizePairingRole(claimed && claimed.role);
   }
 
