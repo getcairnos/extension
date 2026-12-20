@@ -1,20 +1,14 @@
 {
   "manifest_version": 3,
-  "name": "成蹊 AI 助手",
-  "short_name": "成蹊 AI 助手",
-  "version": "3.6.26",
-  "description": "连接局域网内的成蹊 AI 路由器：工具栏实时显示出口线路、快速加速与右键快捷操作，内置 AI 助手侧边栏与网页元素净化，变更可回执、可撤回。",
+  "name": "AI浏览器助手",
+  "short_name": "AI浏览器助手",
+  "version": "4.3.0",
+  "description": "连接局域网内的成蹊 AI 路由器：实时守护站点分流与固定安全出口、发包前可逆脱敏防泄密（DLP）、网页异常一键诊断、三端联动与网页定时监控，变更可回执、可撤回。",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzGviGYHbpW87mtrTmySqD8qQWkz5sH/OsKEB7Lp/vLgMaFjQDFEMrsQIBWJ9OTuR3OEllAbwPF03Jh19miDapNQHOQgw3bu6CZjGozImrj+LQl2b0kNCiyzjy47w4tisRQTOJT/LQfBfbTYmXUBxNXEuJ1dFc2IUINaKiXcWT6rEZxlDnSXoP8mqK9MN4Y35rl+xaZ4CoeWU+BN/mjIzvMdIkRBDU97BkTXYU7vDMEepgOLvR1LocoARMa5xBVSu1uz5JP3Nbb7+JrTGJBZgTLYI4mRfZebXrrdOVZlNwKVz1rE5yYfRMp6bkXSEj26nGaYNRC10a2PNkNqRxyKE4QIDAQAB",
   "minimum_chrome_version": "116",
-  "permissions": ["storage", "tabs", "sidePanel", "scripting", "contextMenus", "activeTab", "alarms", "declarativeNetRequest"],
+  "permissions": ["storage", "tabs", "sidePanel", "scripting", "contextMenus", "activeTab", "alarms"],
   "optional_permissions": ["privacy"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
-  "web_accessible_resources": [
-    {
-      "resources": ["src/guard/guard.html"],
-      "matches": ["http://*/*", "https://*/*"]
-    }
-  ],
   "options_ui": {
     "page": "src/options/options.html",
     "open_in_tab": true
@@ -27,7 +21,7 @@
     "type": "module"
   },
   "action": {
-    "default_title": "成蹊 AI 助手",
+    "default_title": "AI浏览器助手",
     "default_popup": "src/popup/popup.html",
     "default_icon": {
       "16": "icons/icon16.png",

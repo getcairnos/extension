@@ -25,7 +25,7 @@ import {
 test("buildContextMenuSpecs builds 5 in-place items + 1 separator with zero router-admin jump items", () => {
   const specs = buildContextMenuSpecs();
   assert.equal(specs[0].id, MENU_ROOT);
-  assert.equal(specs[0].title, "成蹊 AI 助手");
+  assert.equal(specs[0].title, "AI浏览器助手");
 
   const children = specs.slice(1);
   assert.ok(children.every((s) => s.parentId === MENU_ROOT), "all items must sit directly under root");

@@ -23,7 +23,7 @@ export function buildContextMenuSpecs({ role = "admin" } = {}) {
   const items = [
     {
       id: MENU_ROOT,
-      title: "成蹊 AI 助手",
+      title: "AI浏览器助手",
       contexts: [...DEFAULT_CONTEXTS],
     },
     {
@@ -867,7 +867,7 @@ export function buildRouteDetailsCardData({
       splitRelatedDomains: [],
       isLocked: false,
       canLock: false,
-      notice: cleanNotice || "请点击浏览器工具栏“成蹊 AI 助手”完成配对，普通员工无需路由器后台账密即可查看。",
+      notice: cleanNotice || "请点击浏览器工具栏“AI浏览器助手”完成配对，普通员工无需路由器后台账密即可查看。",
       noticeTone: cleanNotice ? noticeTone : "warn",
     };
   }
@@ -1204,7 +1204,7 @@ export function formatSanitizedDiagText({
   timestamp = "",
 } = {}) {
   const domain = sanitizeHostOnly(host) || "(当前页面无公网域名)";
-  const lines = ["【成蹊 AI 助手 · 脱敏排障信息】"];
+  const lines = ["【AI浏览器助手 · 脱敏排障信息】"];
   if (timestamp) lines.push(`时间：${String(timestamp).trim()}`);
   lines.push(`主域名：${domain}`);
 
@@ -1929,7 +1929,7 @@ export function showCairnRouteCardInPage(initialPayload) {
       '</g><circle cx="256" cy="302" r="15" fill="#F2F6FF"/></svg>';
     brand.appendChild(brandTpl.content.firstChild);
     const brandTxt = document.createElement("span");
-    brandTxt.textContent = "成蹊 AI 助手 · 分流详情";
+    brandTxt.textContent = "AI浏览器助手 · 分流详情";
     brand.appendChild(brandTxt);
     const isDomestic = data.viewMode === "domestic";
     const domainRow = document.createElement("div");
@@ -2328,9 +2328,38 @@ export function showCairnToastInPage(payload) {
   head.className = "head";
   const dot = document.createElement("span");
   dot.className = "dot";
+  const safeText = (v, fallback, cap) => {
+    const pick = (val, depth) => {
+      if (val === null || val === undefined || depth > 5) return "";
+      if (typeof val === "string") {
+        const s = val.trim();
+        return s && !/^\[object\s+[A-Za-z0-9_]+\]$/.test(s) ? s : "";
+      }
+      if (typeof val === "number" || typeof val === "boolean") return String(val);
+      if (Array.isArray(val)) return val.map((it) => pick(it, depth + 1)).filter(Boolean).join("\n").trim();
+      if (typeof val === "object") {
+        for (const k of ["message", "detail", "error", "reason", "text", "content", "summary"]) {
+          if (val[k] !== undefined && val[k] !== null) {
+            const sub = pick(val[k], depth + 1);
+            if (sub) return sub;
+          }
+        }
+        try {
+          const j = JSON.stringify(val);
+          if (j && j !== "{}" && j !== "[]") return j.slice(0, 240);
+        } catch {
+          /* ignore */
+        }
+      }
+      return "";
+    };
+    const out = pick(v, 0) || fallback;
+    return String(out || "").slice(0, cap);
+  };
+
   const titleEl = document.createElement("span");
   titleEl.className = "title";
-  titleEl.textContent = String(payload.title || "成蹊 AI 助手");
+  titleEl.textContent = safeText(payload.title, "AI浏览器助手", 120);
   const closeBtn = document.createElement("button");
   closeBtn.className = "close";
   closeBtn.type = "button";
@@ -2340,10 +2369,13 @@ export function showCairnToastInPage(payload) {
   box.appendChild(head);
 
   if (payload.detail) {
-    const detailEl = document.createElement("div");
-    detailEl.className = "detail";
-    detailEl.textContent = String(payload.detail);
-    box.appendChild(detailEl);
+    const detailText = safeText(payload.detail, "", 400);
+    if (detailText) {
+      const detailEl = document.createElement("div");
+      detailEl.className = "detail";
+      detailEl.textContent = detailText;
+      box.appendChild(detailEl);
+    }
   }
 
   shadow.append(style, box);

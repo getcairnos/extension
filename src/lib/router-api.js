@@ -1,40 +1,14 @@
 // Router API client. The token lives only in chrome.storage.local and is sent only in the
 // X-Ext-Token request header, never in a URL.
 
-import { AUTH_EXPIRED_KEY, isAuthExpiredStatus } from "./preflight-guard.js";
 import { buildLegacyFallbackHandshake, normalizeHandshakePayload } from "./client-handshake.js";
 import { sanitizeDlpAlertPayload } from "./ai-dlp.js";
+import { formatReadableError, formatReadableText } from "./readable-text.js";
 
 const CONFIG_KEY = "pairing";
 const LAST_ROUTER_KEY = "lastRouterOrigin";
 export const INSTANCE_ID_KEY = "instance_id";
 const TIMEOUT_MS = 8000;
-
-export { AUTH_EXPIRED_KEY };
-
-export async function recordAuthExpired(status, message = "", storage = typeof chrome !== "undefined" && chrome.storage ? chrome.storage.local : null) {
-  if (!storage || typeof storage.set !== "function") return null;
-  const payload = {
-    expired: true,
-    status: Number(status) || 401,
-    message: String(message || "").trim() || "配对凭证已失效或被吊销，请重新配对",
-    ts: Date.now(),
-  };
-  await storage.set({ [AUTH_EXPIRED_KEY]: payload }).catch(() => {});
-  return payload;
-}
-
-export async function clearAuthExpired(storage = typeof chrome !== "undefined" && chrome.storage ? chrome.storage.local : null) {
-  if (!storage || typeof storage.remove !== "function") return;
-  await storage.remove(AUTH_EXPIRED_KEY).catch(() => {});
-}
-
-export async function loadAuthExpired(storage = typeof chrome !== "undefined" && chrome.storage ? chrome.storage.local : null) {
-  if (!storage || typeof storage.get !== "function") return null;
-  const got = await storage.get(AUTH_EXPIRED_KEY).catch(() => ({}));
-  const item = got && got[AUTH_EXPIRED_KEY];
-  return item && item.expired ? item : null;
-}
 
 export const EXTENSION_VERSION =
   typeof chrome !== "undefined" && chrome.runtime && typeof chrome.runtime.getManifest === "function"
@@ -116,7 +90,6 @@ export async function savePairing(p) {
     [CONFIG_KEY]: p,
     [LAST_ROUTER_KEY]: p && p.routerOrigin ? p.routerOrigin : "",
   });
-  await clearAuthExpired();
 }
 
 export async function forgetPairing() {
@@ -134,9 +107,19 @@ export async function saveLastRouterOrigin(origin) {
 
 export class RouterError extends Error {
   constructor(message, status) {
-    super(message);
+    const fallback = status ? `路由器返回错误（HTTP ${status}）` : "路由器请求失败，请稍后重试";
+    super(formatReadableError(message, fallback));
     this.status = status;
   }
+}
+
+// shouldPreservePairingOnError returns true when an error is a transient network/roaming transition
+// (e.g. Follow-me AI Guard encrypted tunnel virtual IP switch) so stored X-Ext-Token is never wiped.
+export function shouldPreservePairingOnError(err) {
+  if (!err) return true;
+  const status = Number(err.status || 0);
+  if (status === 401 || status === 403) return false;
+  return true;
 }
 
 async function request(
@@ -171,7 +154,8 @@ async function request(
     data = null;
   }
   if (!resp.ok || !data || data.ok === false) {
-    throw new RouterError((data && data.error) || `路由器返回错误（HTTP ${resp.status}）`, resp.status);
+    const fallback = `路由器返回错误（HTTP ${resp.status}）`;
+    throw new RouterError(formatReadableError(data, fallback), resp.status);
   }
   return data;
 }
@@ -244,16 +228,7 @@ export function renameSelfPairing(name) {
 async function call(path, opts = {}) {
   const p = await loadPairing();
   if (!p) throw new RouterError("尚未与路由器配对", 401);
-  try {
-    const res = await request(p.routerOrigin, path, { ...opts, token: p.token });
-    await clearAuthExpired();
-    return res;
-  } catch (err) {
-    if (err instanceof RouterError && isAuthExpiredStatus(err.status, err.message)) {
-      await recordAuthExpired(err.status, err.message);
-    }
-    throw err;
-  }
+  return request(p.routerOrigin, path, { ...opts, token: p.token });
 }
 
 export function inspectDomain(domain) {
@@ -273,7 +248,7 @@ export function fetchDeviceEnv() {
 export function setDomainExit(domain, targetSlot, scope) {
   return call("/api/ext/domain-slot-rule", {
     method: "POST",
-    body: { domain, target_slot: targetSlot, scope, note: "成蹊 AI 助手指定" },
+    body: { domain, target_slot: targetSlot, scope, note: "AI浏览器助手指定" },
   });
 }
 
@@ -291,15 +266,10 @@ export function confirmAiPlan(planId, approve = true) {
 }
 
 // fetchNotifications polls unified router notifications and records browser liveness heartbeat.
-// When foreground is provided, sends X-Cairn-Foreground so notifyArbiter routes popups accurately.
-export function fetchNotifications({ foreground } = {}) {
-  const headers = { "X-Cairn-Client": "browser" };
-  if (typeof foreground === "boolean") {
-    headers["X-Cairn-Foreground"] = foreground ? "true" : "false";
-  }
+export function fetchNotifications() {
   return call("/api/notifications", {
     method: "GET",
-    headers,
+    headers: { "X-Cairn-Client": "browser" },
   });
 }
 
@@ -344,17 +314,35 @@ export const AI_CHAT_TIMEOUT_MS = 125000;
 export const AI_CHAT_STREAM_TIMEOUT_MS = 300000;
 export const AI_CHAT_TIMEOUT_MESSAGE = "AI 诊断响应超时，请稍后重试";
 
-export function sendAiChat({ message, pageContext = null, history = [], attachments = [] }) {
+export function sendAiChat({
+  message,
+  pageContext = null,
+  history = [],
+  attachments = [],
+  model = "",
+  untrustedContent = false,
+  toolMode = "",
+} = {}) {
+  const isUntrusted = Boolean(untrustedContent);
+  const body = {
+    message,
+    page_context: pageContext || undefined,
+    history: Array.isArray(history) ? history.slice(-12) : [],
+    attachments: Array.isArray(attachments) && attachments.length > 0 ? attachments : undefined,
+  };
+  if (model) body.model = String(model).trim();
+  if (isUntrusted) {
+    // Hard isolation (ADR-044): untrusted web/DOM/archive content MUST strip all tool handles.
+    body.untrusted_content = true;
+    body.tool_mode = "none";
+  } else if (toolMode) {
+    body.tool_mode = String(toolMode).trim();
+  }
   return call("/api/ext/ai-chat", {
     method: "POST",
     timeoutMs: AI_CHAT_TIMEOUT_MS,
     timeoutMessage: AI_CHAT_TIMEOUT_MESSAGE,
-    body: {
-      message,
-      page_context: pageContext || undefined,
-      history: Array.isArray(history) ? history.slice(-12) : [],
-      attachments: Array.isArray(attachments) && attachments.length > 0 ? attachments : undefined,
-    },
+    body,
   });
 }
 
@@ -435,20 +423,17 @@ export async function streamAiChat({
     } catch {
       data = null;
     }
-    const errMsg = (data && data.error) || `路由器返回错误（HTTP ${resp.status}）`;
-    if (isAuthExpiredStatus(resp.status, errMsg)) {
-      await recordAuthExpired(resp.status, errMsg);
-    }
-    throw new RouterError(errMsg, resp.status);
+    const fallback = `路由器返回错误（HTTP ${resp.status}）`;
+    throw new RouterError(formatReadableError(data, fallback), resp.status);
   }
-  await clearAuthExpired();
 
   // Fallback for non-SSE JSON responses (e.g. older router firmware or immediate JSON fallback).
   if (!ct.includes("text/event-stream") || !resp.body) {
     try {
       const data = await resp.json();
       if (!data || data.ok === false) {
-        throw new RouterError((data && data.error) || `路由器返回错误（HTTP ${resp.status}）`, resp.status);
+        const fallback = `路由器返回错误（HTTP ${resp.status}）`;
+        throw new RouterError(formatReadableError(data, fallback), resp.status);
       }
       if (typeof onDelta === "function" && typeof data.reply === "string" && data.reply) {
         onDelta(data.reply);
@@ -499,7 +484,7 @@ export async function streamAiChat({
         if (typeof onReceipt === "function") onReceipt(payload);
       }
     } else if (eventName === "error") {
-      throw new RouterError((payload && payload.error) || "AI 对话出错", (payload && payload.status) || 500);
+      throw new RouterError(formatReadableError(payload, "AI 对话出错"), (payload && payload.status) || 500);
     } else if (eventName === "done") {
       donePayload = payload;
     }
@@ -596,16 +581,13 @@ export function extBusHeartbeat({ clientId = "" } = {}) {
   });
 }
 
-// pollExtBus long-polls for pending Tool Bus invocations, notification updates, and guard rule invalidations.
-export function pollExtBus({ clientId = "", timeoutSec = 15, notifSeq, rulesVersion = "" } = {}) {
+// pollExtBus long-polls for pending Tool Bus invocations and real-time notification updates.
+export function pollExtBus({ clientId = "", timeoutSec = 15, notifSeq } = {}) {
   const p = new URLSearchParams();
   if (clientId) p.set("client_id", clientId);
   p.set("timeout_sec", String(timeoutSec));
   if (notifSeq !== undefined && notifSeq !== null && Number.isFinite(Number(notifSeq)) && Number(notifSeq) >= 0) {
     p.set("notif_seq", String(Math.floor(Number(notifSeq))));
-  }
-  if (rulesVersion) {
-    p.set("rules_version", String(rulesVersion));
   }
   return call(`/api/ext/bus/poll?${p.toString()}`, {
     method: "GET",
@@ -807,6 +789,8 @@ export function generateMonitorRecipe(cfgOrOpts = null, maybeOpts = undefined) {
         auto_import: opts.autoImport !== undefined ? Boolean(opts.autoImport) : true,
         overwrite: Boolean(opts.overwrite),
         client_id: String(opts.clientId || ""),
+        untrusted_content: true,
+        tool_mode: "none",
       },
     },
     cfg,
@@ -895,12 +879,16 @@ export async function reportAiDlpAlert(summary, cfg = null) {
 export async function checkRouterPluginStatus(pluginId = "native-web-monitor", cfg = null) {
   const pid = String(pluginId || "native-web-monitor").trim();
   const handshake = await fetchClientHandshake(cfg);
-  const plugins = Array.isArray(handshake && handshake.installed_plugins) ? handshake.installed_plugins : [];
+  const plugins = Array.isArray(handshake && handshake.installedPlugins)
+    ? handshake.installedPlugins
+    : Array.isArray(handshake && handshake.installed_plugins)
+      ? handshake.installed_plugins
+      : [];
   const hit = plugins.find((p) => p && String(p.id || "").trim() === pid) || null;
   return {
     ok: true,
     pluginId: pid,
-    legacy: Boolean(handshake && handshake.legacy),
+    legacy: Boolean(handshake && (handshake.legacy || handshake.legacyFallback)),
     installed: Boolean(hit),
     running: Boolean(hit && hit.running),
     version: String((hit && hit.version) || "").trim(),
@@ -908,9 +896,10 @@ export async function checkRouterPluginStatus(pluginId = "native-web-monitor", c
   };
 }
 
-// installRouterPlugin invokes POST /api/plugins/catalog/install to install & start an official
-// catalog plugin (e.g. native-web-monitor) from getcairnos/apps. If router enforces admin WebUI
-// session/same-origin (401/403), returns a structured needsAdminAuth fallback instead of crashing.
+const ALLOWED_EXT_PLUGIN_ACTIONS = new Set(["start", "stop"]);
+
+// installRouterPlugin invokes POST /api/plugins/catalog/install with admin X-Ext-Token
+// (locked to official signed getcairnos/apps catalog) and returns whitebox_receipt directly.
 export async function installRouterPlugin(appId = "native-web-monitor", cfg = null) {
   const pid = String(appId || "native-web-monitor").trim();
   const exec = (path, opts) => {
@@ -922,11 +911,23 @@ export async function installRouterPlugin(appId = "native-web-monitor", cfg = nu
   try {
     const res = await exec("/api/plugins/catalog/install", {
       method: "POST",
+      headers: { "X-Cairn-Client": "browser" },
       timeoutMs: 60000,
-      timeoutMessage: "路由器安装插件超时，请稍后在路由器应用市场查看进度",
-      body: { app_id: pid, id: pid },
+      timeoutMessage: "路由器安装插件超时，请稍后重试",
+      body: {
+        app_id: pid,
+        id: pid,
+        source: "official",
+        auto_start: true,
+      },
     });
-    return { ok: true, pluginId: pid, data: res };
+    return {
+      ok: true,
+      pluginId: pid,
+      data: res,
+      whitebox_receipt: (res && (res.whitebox_receipt || res.receipt)) || null,
+      rollback_snapshot_id: String((res && (res.rollback_snapshot_id || res.snapshot_id)) || "").trim(),
+    };
   } catch (err) {
     if (err instanceof RouterError && (err.status === 401 || err.status === 403)) {
       return {
@@ -934,7 +935,7 @@ export async function installRouterPlugin(appId = "native-web-monitor", cfg = nu
         pluginId: pid,
         needsAdminAuth: true,
         status: err.status,
-        error: err.message || "需要路由器管理员会话授权",
+        error: err.message || "仅管理员配对令牌可执行路由器插件安装",
         fallbackLoc: { target_tab: "plugins", target_sub_tab: "market" },
       };
     }
@@ -942,9 +943,14 @@ export async function installRouterPlugin(appId = "native-web-monitor", cfg = nu
   }
 }
 
-// startRouterPlugin invokes POST /api/plugins/action { action: "start" } for an installed plugin.
-export async function startRouterPlugin(pluginId = "native-web-monitor", cfg = null) {
+// actionRouterPlugin invokes POST /api/plugins/action with admin X-Ext-Token.
+// Strictly whitelists "start" and "stop" (blocks uninstall/restart/reset_breaker).
+export async function actionRouterPlugin(pluginId = "native-web-monitor", action = "start", cfg = null) {
   const pid = String(pluginId || "native-web-monitor").trim();
+  const act = String(action || "start").trim().toLowerCase();
+  if (!ALLOWED_EXT_PLUGIN_ACTIONS.has(act)) {
+    throw new RouterError(`浏览器插件仅允许执行 start/stop，已拦截危险动作：${act}`, 400);
+  }
   const exec = (path, opts) => {
     if (cfg && cfg.routerOrigin && cfg.token) {
       return request(cfg.routerOrigin, path, { ...opts, token: cfg.token });
@@ -954,22 +960,792 @@ export async function startRouterPlugin(pluginId = "native-web-monitor", cfg = n
   try {
     const res = await exec("/api/plugins/action", {
       method: "POST",
+      headers: { "X-Cairn-Client": "browser" },
       timeoutMs: 20000,
-      timeoutMessage: "启动路由器插件超时，请稍后重试",
-      body: { plugin_id: pid, id: pid, action: "start" },
+      timeoutMessage: act === "stop" ? "停止路由器插件超时，请稍后重试" : "启动路由器插件超时，请稍后重试",
+      body: { plugin_id: pid, id: pid, action: act },
     });
-    return { ok: true, pluginId: pid, data: res };
+    return {
+      ok: true,
+      pluginId: pid,
+      action: act,
+      data: res,
+      whitebox_receipt: (res && (res.whitebox_receipt || res.receipt)) || null,
+      rollback_snapshot_id: String((res && (res.rollback_snapshot_id || res.snapshot_id)) || "").trim(),
+    };
   } catch (err) {
     if (err instanceof RouterError && (err.status === 401 || err.status === 403)) {
       return {
         ok: false,
         pluginId: pid,
+        action: act,
         needsAdminAuth: true,
         status: err.status,
-        error: err.message || "需要路由器管理员会话授权",
+        error: err.message || "仅管理员配对令牌可执行路由器插件启停",
         fallbackLoc: { target_tab: "plugins", target_sub_tab: "installed" },
       };
     }
     throw err;
   }
+}
+
+// startRouterPlugin invokes POST /api/plugins/action { action: "start" } for an installed plugin.
+export function startRouterPlugin(pluginId = "native-web-monitor", cfg = null) {
+  return actionRouterPlugin(pluginId, "start", cfg);
+}
+
+// stopRouterPlugin invokes POST /api/plugins/action { action: "stop" } for an installed plugin.
+export function stopRouterPlugin(pluginId = "native-web-monitor", cfg = null) {
+  return actionRouterPlugin(pluginId, "stop", cfg);
+}
+
+// ---------- v1.1 System Layer APIs (AI Shared Bus, Intent, Inherit Pairing, Team Recipes, Handoff) ----------
+
+const AI_BUS_ENDPOINT_CACHE_TTL_MS = 10 * 60 * 1000;
+const aiBusEndpointCache = new Map(); // routerOrigin -> { endpoint: "ai_bus" | "oai" | "ext", ts }
+
+export function resetAiBusEndpointCache() {
+  aiBusEndpointCache.clear();
+}
+
+function getCachedAiBusEndpoint(origin) {
+  const key = String(origin || "").trim();
+  if (!key) return "";
+  const hit = aiBusEndpointCache.get(key);
+  if (!hit) return "";
+  if (Date.now() - hit.ts > AI_BUS_ENDPOINT_CACHE_TTL_MS) {
+    aiBusEndpointCache.delete(key);
+    return "";
+  }
+  return hit.endpoint;
+}
+
+function setCachedAiBusEndpoint(origin, endpoint) {
+  const key = String(origin || "").trim();
+  if (!key || !endpoint) return;
+  aiBusEndpointCache.set(key, { endpoint, ts: Date.now() });
+}
+
+function clearCachedAiBusEndpoint(origin, endpoint) {
+  const key = String(origin || "").trim();
+  if (!key) return;
+  const cur = aiBusEndpointCache.get(key);
+  if (!cur || !endpoint || cur.endpoint === endpoint) {
+    aiBusEndpointCache.delete(key);
+  }
+}
+
+function execWithCfg(path, opts, cfg = null) {
+  if (cfg && cfg.routerOrigin && cfg.token) {
+    return request(cfg.routerOrigin, path, { ...opts, token: cfg.token });
+  }
+  return call(path, opts);
+}
+
+// normalizeAiUsage extracts finite numeric token/cost metrics from router or OpenAI usage payloads.
+export function normalizeAiUsage(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const toNum = (v) => {
+    if (v === null || v === undefined || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  };
+  const promptTokens = toNum(raw.prompt_tokens ?? raw.promptTokens ?? raw.input_tokens);
+  const completionTokens = toNum(raw.completion_tokens ?? raw.completionTokens ?? raw.output_tokens);
+  let totalTokens = toNum(raw.total_tokens ?? raw.totalTokens);
+  if (totalTokens === null && (promptTokens !== null || completionTokens !== null)) {
+    totalTokens = (promptTokens || 0) + (completionTokens || 0);
+  }
+  const costUsd = toNum(raw.cost_usd ?? raw.costUsd);
+  const estimatedCost = toNum(raw.estimated_cost ?? raw.estimatedCost);
+  if (
+    promptTokens === null &&
+    completionTokens === null &&
+    totalTokens === null &&
+    costUsd === null &&
+    estimatedCost === null
+  ) {
+    return null;
+  }
+  const out = {};
+  if (promptTokens !== null) out.prompt_tokens = Math.floor(promptTokens);
+  if (completionTokens !== null) out.completion_tokens = Math.floor(completionTokens);
+  if (totalTokens !== null) out.total_tokens = Math.floor(totalTokens);
+  if (costUsd !== null) out.cost_usd = costUsd;
+  if (estimatedCost !== null) out.estimated_cost = estimatedCost;
+  return out;
+}
+
+function parseBoolHeader(val) {
+  const s = String(val || "").trim().toLowerCase();
+  if (!s) return undefined;
+  if (s === "hit" || s === "true" || s === "1" || s === "yes") return true;
+  if (s === "miss" || s === "false" || s === "0" || s === "no" || s === "bypass") return false;
+  return undefined;
+}
+
+function readHeaderSafe(headers, name) {
+  if (!headers) return "";
+  if (typeof headers.get === "function") {
+    return String(headers.get(name) || "").trim();
+  }
+  const lower = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (String(k).toLowerCase() === lower) return String(v || "").trim();
+  }
+  return "";
+}
+
+function pickNonEmptyString(...candidates) {
+  for (const c of candidates) {
+    if (typeof c === "string") {
+      const s = c.trim();
+      if (s && s !== "undefined" && s !== "null" && s !== "[object Object]") return s;
+    }
+  }
+  return "";
+}
+
+// extractAiResponseMeta merges router HTTP response headers with JSON/SSE body metadata.
+export function extractAiResponseMeta(headers = null, body = null, prev = null) {
+  const base = prev && typeof prev === "object" ? { ...prev } : {};
+  const hProvider = readHeaderSafe(headers, "X-Cairn-Provider");
+  const hTier = readHeaderSafe(headers, "X-Cairn-Provider-Tier");
+  const hCache = parseBoolHeader(readHeaderSafe(headers, "X-Cairn-Bus-Cache"));
+
+  const b = body && typeof body === "object" ? body : {};
+  const bMeta = b.meta && typeof b.meta === "object" ? b.meta : {};
+
+  const model = pickNonEmptyString(b.model, b.actual_model, b.used_model, bMeta.model, base.model);
+  const provider = pickNonEmptyString(b.x_cairn_provider, b.provider, bMeta.provider, hProvider, base.provider);
+  const providerTier = pickNonEmptyString(
+    b.provider_tier,
+    b.providerTier,
+    bMeta.provider_tier,
+    bMeta.providerTier,
+    hTier,
+    base.providerTier,
+  );
+
+  let cacheHit = typeof base.cacheHit === "boolean" ? base.cacheHit : false;
+  if (typeof hCache === "boolean") cacheHit = hCache;
+  if (typeof b.cache_hit === "boolean") cacheHit = b.cache_hit;
+  else if (typeof b.cacheHit === "boolean") cacheHit = b.cacheHit;
+  else if (typeof bMeta.cache_hit === "boolean") cacheHit = bMeta.cache_hit;
+  else if (typeof b.x_cairn_bus_cache === "string") {
+    const parsed = parseBoolHeader(b.x_cairn_bus_cache);
+    if (typeof parsed === "boolean") cacheHit = parsed;
+  }
+
+  const usage =
+    normalizeAiUsage(b.usage) ||
+    normalizeAiUsage(bMeta.usage) ||
+    (base.usage ? normalizeAiUsage(base.usage) : null);
+
+  return {
+    model,
+    provider,
+    providerTier,
+    cacheHit,
+    usage,
+  };
+}
+
+function attachAiMeta(target, meta) {
+  const out = target && typeof target === "object" ? { ...target } : { ok: true };
+  if (meta && typeof meta === "object") {
+    if (meta.model) out.model = meta.model;
+    if (meta.provider) out.provider = meta.provider;
+    if (meta.providerTier) out.providerTier = meta.providerTier;
+    out.cacheHit = Boolean(meta.cacheHit);
+    if (meta.usage) out.usage = meta.usage;
+    out.aiMeta = {
+      model: meta.model || "",
+      provider: meta.provider || "",
+      providerTier: meta.providerTier || "",
+      cacheHit: Boolean(meta.cacheHit),
+      usage: meta.usage || null,
+    };
+  }
+  return out;
+}
+
+// requestAiResponse supports BOTH standard JSON and SSE (text/event-stream) responses
+// across /api/ai-bus/chat, /v1/chat/completions, and /api/ext/ai-chat.
+async function requestAiResponse(
+  origin,
+  path,
+  {
+    body,
+    token,
+    headers: extraHeaders,
+    timeoutMs = AI_CHAT_TIMEOUT_MS,
+    timeoutMessage = AI_CHAT_TIMEOUT_MESSAGE,
+    onDelta = null,
+    onStatus = null,
+    onMeta = null,
+  } = {},
+) {
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ctrl.abort();
+  }, timeoutMs);
+
+  const headers = {
+    Accept: "text/event-stream, application/json",
+    "Content-Type": "application/json",
+    ...(extraHeaders || {}),
+  };
+  if (token) headers["X-Ext-Token"] = token;
+
+  let resp;
+  try {
+    resp = await fetch(origin + path, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      credentials: "omit",
+      cache: "no-store",
+      signal: ctrl.signal,
+    });
+  } catch (err) {
+    clearTimeout(timer);
+    throw new RouterError(
+      timedOut || (err && err.name === "AbortError")
+        ? timeoutMessage
+        : "无法连接路由器，请确认电脑在路由器局域网内",
+      0,
+    );
+  }
+
+  const ct = String(readHeaderSafe(resp.headers, "content-type")).toLowerCase();
+
+  if (!resp.ok) {
+    clearTimeout(timer);
+    let data = null;
+    try {
+      data = await resp.json();
+    } catch {
+      data = null;
+    }
+    const fallback = `路由器返回错误（HTTP ${resp.status}）`;
+    throw new RouterError(formatReadableError(data, fallback), resp.status);
+  }
+
+  let currentMeta = extractAiResponseMeta(resp.headers, null, null);
+  const emitMeta = (nextMeta) => {
+    if (typeof onMeta !== "function") return;
+    try {
+      onMeta({ ...nextMeta });
+    } catch {
+      /* ignore UI callback errors */
+    }
+  };
+  if (currentMeta.model || currentMeta.provider || currentMeta.providerTier || currentMeta.cacheHit) {
+    emitMeta(currentMeta);
+  }
+
+  // Standard JSON response (or fallback when response has no ReadableStream body)
+  if (!ct.includes("text/event-stream") || !resp.body || typeof resp.body.getReader !== "function") {
+    try {
+      let data = null;
+      try {
+        data = await resp.json();
+      } catch {
+        data = null;
+      }
+      if (!data || data.ok === false) {
+        const fallback = `路由器返回错误（HTTP ${resp.status}）`;
+        throw new RouterError(formatReadableError(data, fallback), resp.status);
+      }
+      currentMeta = extractAiResponseMeta(resp.headers, data, currentMeta);
+      emitMeta(currentMeta);
+      return attachAiMeta(data, currentMeta);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // SSE text/event-stream response: supports both Cairn SSE (event: delta/done/status/error)
+  // and OpenAI SSE (data: {"choices":[{"delta":{"content":"..."}}]} + data: [DONE]).
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let streamedText = "";
+  let donePayload = null;
+
+  const updateStreamMeta = (payload) => {
+    if (!payload || typeof payload !== "object") return;
+    const prevKey = JSON.stringify(currentMeta);
+    currentMeta = extractAiResponseMeta(null, payload, currentMeta);
+    if (JSON.stringify(currentMeta) !== prevKey) {
+      emitMeta(currentMeta);
+    }
+  };
+
+  const emitDelta = (chunk) => {
+    const piece = typeof chunk === "string" ? chunk : "";
+    if (!piece) return;
+    streamedText += piece;
+    if (typeof onDelta === "function") {
+      try {
+        onDelta(piece, streamedText);
+      } catch {
+        /* ignore UI callback errors */
+      }
+    }
+  };
+
+  const processFrame = (rawFrame) => {
+    const lines = rawFrame.split(/\r?\n/);
+    let eventName = "message";
+    const dataLines = [];
+    for (const line of lines) {
+      if (!line || line.startsWith(":")) continue;
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim() || "message";
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+    if (!dataLines.length) return;
+    const rawData = dataLines.join("\n").trim();
+    if (!rawData || rawData === "[DONE]") return;
+    let payload = null;
+    try {
+      payload = JSON.parse(rawData);
+    } catch {
+      if (eventName === "error") {
+        throw new RouterError(formatReadableError(rawData, "AI 对话出错"), 500);
+      }
+      if (eventName === "delta") emitDelta(rawData);
+      return;
+    }
+    if (!payload || typeof payload !== "object") return;
+    updateStreamMeta(payload);
+
+    if (eventName === "status") {
+      if (typeof onStatus === "function") {
+        try {
+          onStatus(payload);
+        } catch {
+          /* ignore */
+        }
+      }
+      return;
+    }
+    if (eventName === "error") {
+      throw new RouterError(formatReadableError(payload, "AI 对话出错"), Number(payload.status) || 500);
+    }
+    if (eventName === "done") {
+      donePayload = payload;
+      return;
+    }
+    if (eventName === "delta") {
+      const piece =
+        typeof payload.text === "string"
+          ? payload.text
+          : typeof payload.content === "string"
+            ? payload.content
+            : typeof payload.delta === "string"
+              ? payload.delta
+              : "";
+      emitDelta(piece);
+      return;
+    }
+    // Generic OpenAI / AI-Bus SSE message frame
+    if (Array.isArray(payload.choices) && payload.choices[0]) {
+      const c0 = payload.choices[0];
+      const deltaContent =
+        (c0.delta && typeof c0.delta.content === "string" && c0.delta.content) ||
+        (c0.message && typeof c0.message.content === "string" && c0.message.content) ||
+        (typeof c0.text === "string" && c0.text) ||
+        "";
+      emitDelta(deltaContent);
+    } else if (typeof payload.text === "string" && payload.text) {
+      emitDelta(payload.text);
+    } else if (typeof payload.reply === "string" && payload.reply && !donePayload) {
+      donePayload = payload;
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (value) {
+        buffer += decoder.decode(value, { stream: true });
+        let sepIdx;
+        while ((sepIdx = buffer.search(/\r?\n\r?\n/)) !== -1) {
+          const frame = buffer.slice(0, sepIdx);
+          const sepMatch = buffer.slice(sepIdx).match(/^\r?\n\r?\n/);
+          buffer = buffer.slice(sepIdx + (sepMatch ? sepMatch[0].length : 2));
+          if (frame.trim()) processFrame(frame);
+        }
+      }
+      if (done) {
+        buffer += decoder.decode();
+        if (buffer.trim()) processFrame(buffer);
+        break;
+      }
+    }
+  } catch (err) {
+    if (err instanceof RouterError) throw err;
+    throw new RouterError(
+      timedOut || (err && err.name === "AbortError") ? timeoutMessage : "与路由器的流式连接意外中断，请重试",
+      0,
+    );
+  } finally {
+    clearTimeout(timer);
+    try {
+      reader.releaseLock();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  if (donePayload && typeof donePayload === "object") {
+    const out = { ...donePayload };
+    if (!out.reply && streamedText) out.reply = streamedText;
+    if (out.ok === undefined) out.ok = true;
+    return attachAiMeta(out, currentMeta);
+  }
+  return attachAiMeta(
+    {
+      ok: true,
+      reply: streamedText,
+      streamed: true,
+    },
+    currentMeta,
+  );
+}
+
+// fetchAiBusStatus queries GET /api/ai-bus/status and falls back to /api/ext/ai-status on 404.
+export async function fetchAiBusStatus(cfg = null) {
+  try {
+    return await execWithCfg("/api/ai-bus/status", {
+      method: "GET",
+      headers: { "X-Cairn-Client": "browser" },
+      timeoutMs: 5000,
+    }, cfg);
+  } catch (err) {
+    if (err instanceof RouterError && (err.status === 404 || err.status === 405 || err.status === 501)) {
+      return execWithCfg("/api/ext/ai-status", { method: "GET", timeoutMs: 5000 }, cfg);
+    }
+    throw err;
+  }
+}
+
+function stripThinkingParams(body) {
+  if (!body || typeof body !== "object") return { body, stripped: false };
+  if (!("reasoning_effort" in body) && !("thinking" in body)) {
+    return { body, stripped: false };
+  }
+  const next = { ...body };
+  delete next.reasoning_effort;
+  delete next.thinking;
+  return { body: next, stripped: true };
+}
+
+// postAiBusChat invokes POST /api/ai-bus/chat (or compatible /v1/chat/completions / legacy /api/ext/ai-chat).
+// Supports both JSON and SSE (text/event-stream) responses, extracts router AI metadata, auto-strips unsupported
+// thinking/reasoning_effort params on HTTP 400, and caches the last working endpoint per routerOrigin.
+export async function postAiBusChat(
+  payload,
+  cfg = null,
+  { timeoutMs = AI_CHAT_TIMEOUT_MS, stream = false, onDelta = null, onStatus = null, onMeta = null } = {},
+) {
+  const safeBody = { ...(payload && typeof payload === "object" ? payload : {}) };
+  if (safeBody.untrusted_content) {
+    safeBody.untrusted_content = true;
+    safeBody.tool_mode = "none";
+  }
+  const wantStream = Boolean(stream);
+  const resolvedCfg = cfg && cfg.routerOrigin && cfg.token ? cfg : await loadPairing();
+  if (!resolvedCfg || !resolvedCfg.routerOrigin || !resolvedCfg.token) {
+    throw new RouterError("尚未与路由器配对", 401);
+  }
+
+  const origin = resolvedCfg.routerOrigin;
+  const token = resolvedCfg.token;
+
+  const buildReqFor = (endpoint) => {
+    if (endpoint === "ai_bus") {
+      const body = wantStream ? { ...safeBody, stream: true } : { ...safeBody };
+      return {
+        path: "/api/ai-bus/chat",
+        headers: { "X-Cairn-Client": "browser" },
+        body,
+        fallbackStatuses: new Set([404, 405, 501]),
+      };
+    }
+    if (endpoint === "oai") {
+      const messages = Array.isArray(safeBody.messages) && safeBody.messages.length > 0
+        ? safeBody.messages
+        : [{ role: "user", content: formatReadableText(safeBody.message, { fallback: "" }) }];
+      const oaiBody = {
+        model: safeBody.model || "cairn-auto",
+        messages,
+        stream: wantStream,
+      };
+      if (Number.isFinite(Number(safeBody.max_tokens)) && Number(safeBody.max_tokens) > 0) {
+        oaiBody.max_tokens = Math.floor(Number(safeBody.max_tokens));
+      }
+      if (safeBody.reasoning_effort !== undefined) {
+        oaiBody.reasoning_effort = safeBody.reasoning_effort;
+      }
+      if (safeBody.thinking !== undefined) {
+        oaiBody.thinking = safeBody.thinking;
+      }
+      if (safeBody.untrusted_content) {
+        oaiBody.untrusted_content = true;
+        oaiBody.tool_mode = "none";
+      }
+      return {
+        path: "/v1/chat/completions",
+        headers: { "X-Cairn-Client": "browser" },
+        body: oaiBody,
+        // OpenAI-compatible gateways may reject X-Ext-Token with 401/403 or body schema with 400;
+        // continue falling back to the native X-Ext-Token /api/ext/ai-chat endpoint.
+        fallbackStatuses: new Set([400, 401, 403, 404, 405, 501]),
+      };
+    }
+    // Legacy / native X-Ext-Token /api/ext/ai-chat (preserving untrusted_content + tool_mode="none")
+    const lastMsg = Array.isArray(safeBody.messages) && safeBody.messages.length > 0
+      ? safeBody.messages[safeBody.messages.length - 1]
+      : null;
+    const legacyMessage = formatReadableText(
+      safeBody.message || (lastMsg && lastMsg.content) || "",
+      { fallback: "" },
+    );
+    const extBody = {
+      message: legacyMessage,
+      model: safeBody.model || undefined,
+      untrusted_content: safeBody.untrusted_content ? true : undefined,
+      tool_mode: safeBody.untrusted_content ? "none" : (safeBody.tool_mode || undefined),
+      page_context: safeBody.page_context || undefined,
+    };
+    if (Number.isFinite(Number(safeBody.max_tokens)) && Number(safeBody.max_tokens) > 0) {
+      extBody.max_tokens = Math.floor(Number(safeBody.max_tokens));
+    }
+    if (wantStream) extBody.stream = true;
+    return {
+      path: "/api/ext/ai-chat",
+      headers: {},
+      body: extBody,
+      fallbackStatuses: new Set([404, 405, 501]),
+    };
+  };
+
+  const defaultOrder = ["ai_bus", "oai", "ext"];
+  const cached = getCachedAiBusEndpoint(origin);
+  const order = cached && defaultOrder.includes(cached)
+    ? [cached, ...defaultOrder.filter((ep) => ep !== cached)]
+    : defaultOrder;
+
+  let lastErr = null;
+  for (let i = 0; i < order.length; i += 1) {
+    const ep = order[i];
+    const spec = buildReqFor(ep);
+    const isLast = i === order.length - 1;
+    try {
+      const res = await requestAiResponse(origin, spec.path, {
+        body: spec.body,
+        token,
+        headers: spec.headers,
+        timeoutMs,
+        timeoutMessage: AI_CHAT_TIMEOUT_MESSAGE,
+        onDelta,
+        onStatus,
+        onMeta,
+      });
+      setCachedAiBusEndpoint(origin, ep);
+      if (res && typeof res === "object" && !res.endpoint) {
+        return { ...res, endpoint: ep };
+      }
+      return res;
+    } catch (err) {
+      // Auto-downgrade retry: if upstream rejects reasoning_effort/thinking with HTTP 400,
+      // strip those two fields and retry the same endpoint once before falling back or throwing.
+      if (err instanceof RouterError && err.status === 400) {
+        const cleaned = stripThinkingParams(spec.body);
+        if (cleaned.stripped) {
+          try {
+            const retryRes = await requestAiResponse(origin, spec.path, {
+              body: cleaned.body,
+              token,
+              headers: spec.headers,
+              timeoutMs,
+              timeoutMessage: AI_CHAT_TIMEOUT_MESSAGE,
+              onDelta,
+              onStatus,
+              onMeta,
+            });
+            setCachedAiBusEndpoint(origin, ep);
+            if (retryRes && typeof retryRes === "object" && !retryRes.endpoint) {
+              return { ...retryRes, endpoint: ep, thinkingFallback: true };
+            }
+            return retryRes;
+          } catch (retryErr) {
+            err = retryErr;
+          }
+        }
+      }
+      lastErr = err;
+      const canFallback =
+        !isLast &&
+        err instanceof RouterError &&
+        spec.fallbackStatuses &&
+        spec.fallbackStatuses.has(err.status);
+      if (canFallback) {
+        clearCachedAiBusEndpoint(origin, ep);
+        continue;
+      }
+      if (err instanceof RouterError && (err.status === 404 || err.status === 405 || err.status === 501)) {
+        clearCachedAiBusEndpoint(origin, ep);
+      }
+      throw err;
+    }
+  }
+  throw lastErr || new RouterError(AI_CHAT_TIMEOUT_MESSAGE, 0);
+}
+
+// fetchRouterModels queries GET /v1/models on the paired router to list available AI models.
+// Gracefully degrades to { ok: false, models: [], error } when unpaired or unsupported.
+export async function fetchRouterModels(cfg = null) {
+  const normalizeList = (raw) => {
+    const arr = Array.isArray(raw)
+      ? raw
+      : Array.isArray(raw && raw.data)
+        ? raw.data
+        : Array.isArray(raw && raw.models)
+          ? raw.models
+          : [];
+    const seen = new Set();
+    const out = [];
+    for (const item of arr) {
+      let id = "";
+      let ownedBy = "";
+      if (typeof item === "string") {
+        id = item.trim();
+      } else if (item && typeof item === "object") {
+        id = String(item.id || item.name || item.model || "").trim();
+        ownedBy = String(item.owned_by || item.provider || "").trim();
+      }
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      out.push({ id, ownedBy });
+    }
+    return out;
+  };
+
+  try {
+    const raw = await execWithCfg(
+      "/v1/models",
+      {
+        method: "GET",
+        headers: { "X-Cairn-Client": "browser" },
+        timeoutMs: 5000,
+      },
+      cfg,
+    );
+    return { ok: true, models: normalizeList(raw) };
+  } catch (err) {
+    return {
+      ok: false,
+      models: [],
+      status: (err && err.status) || 0,
+      error: formatReadableError(err, "暂无法拉取路由器模型列表"),
+    };
+  }
+}
+
+// planAiBusIntent invokes POST /api/ai-bus/intent (cairn.intent.plan/v1) for unified 4-tier routing.
+export async function planAiBusIntent({ query, pageContext = null, host = "", attachments = [] } = {}, cfg = null) {
+  try {
+    return await execWithCfg("/api/ai-bus/intent", {
+      method: "POST",
+      headers: { "X-Cairn-Client": "browser" },
+      timeoutMs: 20000,
+      timeoutMessage: "意图分拣超时，已自动切回直连对话",
+      body: {
+        schema: "cairn.intent.plan/v1",
+        client: "browser",
+        query: String(query || "").trim(),
+        host: String(host || "").trim(),
+        page_context: pageContext || undefined,
+        has_attachments: Array.isArray(attachments) && attachments.length > 0,
+      },
+    }, cfg);
+  } catch (err) {
+    if (err instanceof RouterError && (err.status === 404 || err.status === 405 || err.status === 501)) {
+      return { ok: false, legacy: true, status: err.status };
+    }
+    throw err;
+  }
+}
+
+// inheritExtPairing invokes POST /api/pairing/inherit-ext to claim an independently audited X-Ext-Token
+// inherited from a same-machine authenticated Desktop Assistant.
+export async function inheritExtPairing(
+  origin,
+  { inheritToken = "", approvalTicket = "", clientName = "", explicitName, instanceId = "" } = {},
+) {
+  const id = String(instanceId || "").trim() || (await getOrCreateInstanceId());
+  const namePayload = resolvePairNamePayload(clientName, id, explicitName);
+  return request(origin, "/api/pairing/inherit-ext", {
+    method: "POST",
+    headers: { "X-Cairn-Client": "browser" },
+    timeoutMs: 30000,
+    timeoutMessage: "等待电脑助手确认超时，请重试",
+    body: {
+      client_type: "browser",
+      client_name: namePayload.client_name,
+      explicit_name: namePayload.explicit_name,
+      instance_id: id,
+      extension_version: EXTENSION_VERSION,
+      inherit_token: String(inheritToken || "").trim() || undefined,
+      approval_ticket: String(approvalTicket || "").trim() || undefined,
+    },
+  });
+}
+
+// createHandoffTask posts a cross-machine or fallback task (<= 256 KiB) to POST /api/handoff/tasks.
+export function createHandoffTask(taskPayload, cfg = null) {
+  return execWithCfg("/api/handoff/tasks", {
+    method: "POST",
+    headers: { "X-Cairn-Client": "browser" },
+    timeoutMs: 15000,
+    body: taskPayload,
+  }, cfg);
+}
+
+// fetchHandoffTask polls GET /api/handoff/tasks/:id for live status (including pending_approval).
+export function fetchHandoffTask(taskId, cfg = null) {
+  return execWithCfg(`/api/handoff/tasks/${encodeURIComponent(String(taskId || "").trim())}`, {
+    method: "GET",
+    headers: { "X-Cairn-Client": "browser" },
+    timeoutMs: 8000,
+  }, cfg);
+}
+
+// undoHandoffTask requests undo/cancel for a handed-off task.
+export function undoHandoffTask(taskId, { action = "undo" } = {}, cfg = null) {
+  return execWithCfg(`/api/handoff/tasks/${encodeURIComponent(String(taskId || "").trim())}/undo`, {
+    method: "POST",
+    headers: { "X-Cairn-Client": "browser" },
+    timeoutMs: 10000,
+    body: { action: String(action || "undo") },
+  }, cfg);
+}
+
+// syncHandoffReceipt syncs a compact byte-sized white-box receipt after same-host direct handoff.
+export function syncHandoffReceipt(receiptPayload, cfg = null) {
+  return execWithCfg("/api/handoff/receipts", {
+    method: "POST",
+    headers: { "X-Cairn-Client": "browser" },
+    timeoutMs: 6000,
+    body: receiptPayload,
+  }, cfg);
 }

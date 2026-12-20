@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="color-scheme" content="light dark">
   <script src="../lib/theme-init.js"></script>
-  <title>成蹊 AI 助手</title>
+  <title>AI浏览器助手</title>
   <link rel="stylesheet" href="../styles/cairn-tokens.css">
   <link rel="stylesheet" href="sidepanel.css">
   <script type="module" src="sidepanel.js"></script>
@@ -16,7 +16,7 @@
         <img class="brand-logo brand-logo-light" src="../../icons/cairn-icon-light.svg" alt="" width="22" height="22">
         <img class="brand-logo brand-logo-dark" src="../../icons/cairn-icon-dark.svg" alt="" width="22" height="22">
       </span>
-      <h1>成蹊 AI 助手</h1>
+      <h1>AI浏览器助手</h1>
       <span id="brainBadge" class="badge">检测中</span>
     </div>
     <button id="refreshAllBtn" type="button" class="mini" title="刷新当前标签页与路由器状态">刷新</button>
@@ -33,7 +33,6 @@
       <span id="tabTierBadge" class="badge" hidden></span>
     </div>
     <div id="tabMeta" class="capsule-meta muted"></div>
-    <div id="tabDeviceEnvNote" class="capsule-warn" hidden></div>
     <div id="tabL7Note" class="capsule-warn" hidden></div>
     <!-- Anomaly quick-diagnosis chips (moved from Popup) -->
     <div id="anomalyQuickBar" class="anomaly-bar" aria-label="网页异常快捷诊断">
@@ -55,19 +54,14 @@
     <p id="spDiagError" class="error" role="alert" hidden></p>
   </section>
 
-  <!-- Auth expired / revoked (401/403) re-pairing banner -->
-  <section id="authExpiredBanner" class="card warn-card" hidden role="alert">
-    <p class="lead"><strong>路由器配对凭证已失效，需要重新配对</strong></p>
-    <p id="authExpiredDetail" class="hint">当前浏览器助手令牌已过期、被吊销或设备 IP 已变更，请点击下方按钮重新配对路由器。</p>
-    <div class="row wrap">
-      <button id="spRepairBtn" type="button" class="primary">立即重新配对</button>
-      <button id="spAuthRecheckBtn" type="button">重新检测</button>
-    </div>
-  </section>
-
   <!-- Unpaired guidance & inline code-free pairing -->
   <section id="unpairedBanner" class="card warn-card" hidden>
     <p class="lead"><strong>尚未与局域网成蹊路由器配对</strong></p>
+    <!-- v4.2 Same-machine Desktop Assistant inherit pairing -->
+    <div id="spInheritPairBox" class="inherit-pair-box" hidden>
+      <p id="spInheritPairDesc" class="hint">检测到本机电脑助手已连接路由器，点一下即可免输码继承配对。</p>
+      <button id="spInheritPairBtn" type="button" class="primary">一键免输码继承配对</button>
+    </div>
     <p class="hint">点击下方按钮自动探测局域网路由器并申请免码授权，审批通过后即可直连路由器 AI 大脑并查看实时出口；当前也可先使用下方零 Key 网页版借力助诊。</p>
     <input id="spRouterInput" type="text" inputmode="url" autocomplete="off" spellcheck="false"
            placeholder="路由器地址（留空自动探测，如 192.168.101.1）">
@@ -113,6 +107,7 @@
 
     <div class="quick-chips" aria-label="快捷提问">
       <button type="button" class="chip" data-quick-prompt="请帮我检查当前网站的 DNS 解析与路由状态。">检查当前网站路由与 DNS</button>
+      <button type="button" class="chip" data-quick-prompt="帮我 24×7 监控当前网页的重要更新或价格变化。">24×7 监控当前页</button>
       <button type="button" class="chip" data-quick-prompt="检查当前路由器和本机网络环境是否正常。">检查本机网络环境</button>
     </div>
 
@@ -122,7 +117,7 @@
       <div id="attachmentStrip" class="attachment-strip" hidden aria-label="待发送附件预览"></div>
       <div id="attachmentProgress" class="attachment-progress" hidden aria-live="polite"></div>
       <input id="mediaFileInput" type="file" accept="image/*,video/*" multiple hidden>
-      <textarea id="chatInput" rows="2" maxlength="2000" placeholder="向 AI 助手提问，或粘贴/拖拽图片与视频（Enter 发送）…"></textarea>
+      <textarea id="chatInput" rows="2" maxlength="2000" placeholder="有事只管开口：网络排障、24×7 监控、网页处理或本机难题都能直接办结（Enter 发送）…"></textarea>
       <div class="chat-form-foot">
         <div class="composer-tools" aria-label="多模态附件工具">
           <button id="uploadMediaBtn" type="button" class="mini tool-btn" title="上传图片或视频（支持拖拽与 Ctrl+V 粘贴）">

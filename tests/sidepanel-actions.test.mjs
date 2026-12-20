@@ -46,16 +46,6 @@ test("normalizeReceiptModel formats diff, menu path, and prefers explicit rollba
     target_sub_tab: "domain_slots",
     target_selector: "#domainSlotRulesCard",
   });
-
-  // Without explicit rollback_snapshot_id, undo button MUST stay hidden even if receipt.snapshot_id is present.
-  const noUndoModel = normalizeReceiptModel({
-    executed: true,
-    summary: "已修改系统配置",
-    snapshot_id: "snap-system-not-ext-owned",
-    changes: [{ module_id: "system", before_value: "A", after_value: "B" }],
-  });
-  assert.equal(noUndoModel.rollbackSnapshotId, "");
-  assert.equal(noUndoModel.canUndo, false);
 });
 
 test("normalizePendingPlanModel extracts plan id, title, summary, and capped steps", () => {

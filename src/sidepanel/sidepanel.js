@@ -2,19 +2,14 @@ import { loadDefaultConfig } from "../lib/ai-usage.js";
 import { badgeFor, exitSummary, tierLabel } from "../lib/badge.js";
 import { candidateRouterOrigins, inspectableHost, jumpURL, normalizeRouterOrigin, summarizeSlowResources } from "../lib/host.js";
 import {
-  AUTH_EXPIRED_KEY,
-  clearAuthExpired,
   confirmAiPlan,
   fetchAiDlpPolicy,
   fetchAiStatus,
   fetchClientHandshake,
-  fetchDeviceEnv,
   fetchDiagContext,
-  forgetPairing,
   guardLock,
   inspectDomain,
   isMemberRole,
-  loadAuthExpired,
   loadLastRouterOrigin,
   loadPairing,
   normalizePairingRole,
@@ -25,10 +20,20 @@ import {
   requestCodeFreePair,
   RouterError,
   saveLastRouterOrigin,
+  saveMonitorRecipe,
   savePairing,
   streamAiChat,
   undoChange,
 } from "../lib/router-api.js";
+import { getUnifiedAiBusStatus } from "../lib/ai-bus.js";
+import { formatReadableError, formatReadableText } from "../lib/readable-text.js";
+import {
+  dispatchIntentPlan,
+  planAiBusIntent,
+  pollHandoffStatus,
+  requestHandoffUndo,
+} from "../lib/intent-handoff.js";
+import { executeInheritPairing, probeLocalDesktopPairing } from "../lib/local-pairing.js";
 import {
   createDlpStreamRestorer,
   DEFAULT_DLP_POLICY,
@@ -67,8 +72,6 @@ const SIDEPANEL_ACTION_KEY = "sidepanel:pending_action";
 
 const sp = {
   pairing: null,
-  authExpired: null,
-  deviceEnv: null,
   lastRouterOrigin: "",
   defaultRouterOrigin: "",
   aiStatus: null,
@@ -104,16 +107,18 @@ function tierClass(res) {
 
 function setChatError(msg) {
   const el = $("chatError");
-  el.textContent = msg || "";
-  el.hidden = !msg;
+  const text = msg ? formatReadableError(msg, "") : "";
+  el.textContent = text;
+  el.hidden = !text;
 }
 
 function setL3Feedback(msg, isErr = false) {
+  const text = msg ? (isErr ? formatReadableError(msg, "") : formatReadableText(msg, { fallback: "" })) : "";
   for (const id of ["l3Status", "l3FoldStatus"]) {
     const el = $(id);
     if (!el) continue;
-    el.textContent = msg || "";
-    el.hidden = !msg;
+    el.textContent = text;
+    el.hidden = !text;
     el.className = isErr ? "error" : "hint";
   }
 }
@@ -121,8 +126,9 @@ function setL3Feedback(msg, isErr = false) {
 function setPairStatus(msg, isErr = false) {
   const el = $("spPairStatus");
   if (!el) return;
-  el.textContent = msg || "";
-  el.hidden = !msg;
+  const text = msg ? (isErr ? formatReadableError(msg, "") : formatReadableText(msg, { fallback: "" })) : "";
+  el.textContent = text;
+  el.hidden = !text;
   el.className = isErr ? "error" : "hint";
 }
 
@@ -253,55 +259,12 @@ function buildPageContextPayload() {
 
 // ---------- router AI brain status ----------
 
-function renderAuthExpiredBanner() {
-  const banner = $("authExpiredBanner");
-  const detail = $("authExpiredDetail");
-  if (!banner) return;
-  if (!sp.pairing || !sp.authExpired || !sp.authExpired.expired) {
-    banner.hidden = true;
-    return;
-  }
-  banner.hidden = false;
-  if (detail) {
-    const code = sp.authExpired.status ? `HTTP ${sp.authExpired.status}` : "";
-    const msg = String(sp.authExpired.message || "").trim();
-    detail.textContent = msg
-      ? `${msg}${code ? `（${code}）` : ""}，请重新配对以恢复实时出口查询与 AI 助诊。`
-      : "当前浏览器助手令牌已过期或被吊销，请重新配对以恢复实时出口查询与 AI 助诊。";
-  }
-}
-
-function renderDeviceEnvNote() {
-  const el = $("tabDeviceEnvNote");
-  if (!el) return;
-  const snap = sp.deviceEnv && sp.deviceEnv.available ? sp.deviceEnv.snapshot : null;
-  if (!snap) {
-    el.hidden = true;
-    return;
-  }
-  const issues = [];
-  if (snap.vpn_tun_conflict) issues.push("本机存在冲突虚拟网卡（TUN）");
-  if (snap.doh_bypass || (snap.os_env && snap.os_env.doh_bypass)) issues.push("检测到外部加密 DoH 绕过");
-  if (snap.dns_bypass) issues.push("本机 DNS 未指向路由器");
-  if (snap.system_proxy_on) issues.push("系统代理已开启");
-  if (snap.stale) issues.push("环境快照已超 60 秒未刷新");
-  if (!issues.length) {
-    el.hidden = true;
-    return;
-  }
-  el.textContent = `本机环境提醒：${issues.join("；")}`;
-  el.hidden = false;
-}
-
 function renderBrainMode() {
   const badge = $("brainBadge");
   const unpaired = $("unpairedBanner");
   const l3Primary = $("l3PrimaryCard");
   const chatSec = $("chatSection");
   const openSettingsBtn = $("openRouterAiSettingsBtn");
-
-  renderAuthExpiredBanner();
-  renderDeviceEnvNote();
 
   if (!sp.pairing) {
     badge.textContent = "未配对";
@@ -344,20 +307,13 @@ function renderBrainMode() {
 async function refreshAll() {
   sp.lastRouterOrigin = await loadLastRouterOrigin();
   sp.pairing = await loadPairing();
-  sp.authExpired = await loadAuthExpired();
   if (!sp.pairing && !sp.defaultRouterOrigin) {
     sp.defaultRouterOrigin = (await loadDefaultConfig()).routerUrl;
   }
   if (sp.pairing) {
-    const [aiRes, envRes] = await Promise.all([
-      fetchAiStatus().catch(() => null),
-      fetchDeviceEnv().catch(() => null),
-    ]);
-    sp.authExpired = await loadAuthExpired();
-    sp.deviceEnv = envRes;
-    if (aiRes) {
-      sp.aiStatus = aiRes;
-    } else {
+    try {
+      sp.aiStatus = await getUnifiedAiBusStatus();
+    } catch {
       sp.aiStatus = { ok: false, ready: false, mode: "l3_web_only", summary: "暂未连通路由器 AI 状态，可先使用 L3 零 Key 网页版助诊" };
     }
     try {
@@ -377,9 +333,9 @@ async function refreshAll() {
     sp.dlpPolicy = mergeDlpPolicies(remoteDlp, localDlp);
   } else {
     sp.aiStatus = null;
-    sp.deviceEnv = null;
     sp.handshake = null;
     sp.dlpPolicy = await loadLocalDlpPolicy();
+    probeSidepanelInheritPairing();
   }
   renderBrainMode();
   await refreshTabCapsule();
@@ -560,7 +516,7 @@ function attachPendingPlanBox(container, pendingPlan) {
         doneNote.className = "receipt-box";
         const h = document.createElement("div");
         h.className = "receipt-head";
-        h.textContent = (res && res.reply) || "修复方案已执行";
+        h.textContent = formatReadableText(res && res.reply, { fallback: "修复方案已执行" });
         doneNote.appendChild(h);
         container.appendChild(doneNote);
       }
@@ -1055,6 +1011,40 @@ async function submitChatMessage(rawText) {
   let receivedFirstDelta = false;
 
   try {
+    // v4.2 Unified Entry ("有事只管开口"): try POST /api/ai-bus/intent (4-tier seamless resolution) first.
+    let intentHandled = false;
+    if (sp.pairing && outboundMessage) {
+      try {
+        streamBubble.setStatus("正在识别意图并匹配最佳执行端…");
+        const intentRaw = await planAiBusIntent({
+          query: outboundMessage,
+          pageContext: buildPageContextPayload(),
+          host: sp.host || "",
+          attachments: wireAttachments,
+        });
+        if (intentRaw && !intentRaw.legacy) {
+          const dispatched = await dispatchIntentPlan(intentRaw, {
+            query: outboundMessage,
+            host: sp.host || "",
+            payload: wireAttachments.length ? { attachments: wireAttachments } : null,
+          });
+          if (dispatched && !dispatched.passthroughChat) {
+            intentHandled = true;
+            if (streamBubble && streamBubble.el) streamBubble.el.remove();
+            renderIntentHandoffCard(dispatched);
+            sp.history.push({ role: "user", content: historyUserText });
+            sp.history.push({ role: "assistant", content: dispatched.summary || dispatched.title || "已自动分拣处理" });
+            if (sp.history.length > 24) sp.history = sp.history.slice(-24);
+          }
+        }
+      } catch {
+        // Fall through smoothly to direct streamAiChat if intent router is unavailable
+      }
+    }
+    if (intentHandled) {
+      return;
+    }
+
     const res = await streamAiChat({
       message: outboundMessage,
       pageContext: buildPageContextPayload(),
@@ -1084,7 +1074,7 @@ async function submitChatMessage(rawText) {
       streamBubble.setContent(streamedText);
     }
 
-    const rawReply = String((res && res.reply) || "").trim();
+    const rawReply = formatReadableText(res && (res.reply ?? res), { fallback: "" });
     const replyText = (rawReply ? restoreDlpText(rawReply, sp.dlpVault) : streamedText || "已完成处理。").trim();
     const receipt = (res && res.whitebox_receipt) || null;
     const rollbackSnapshotId = String((res && res.rollback_snapshot_id) || "").trim();
@@ -1448,10 +1438,249 @@ $("l3CopyOnlyBtn").addEventListener("click", async () => {
 
 $("openRouterAiSettingsBtn").addEventListener("click", () => {
   if (!sp.pairing) return;
-  openRouterLoc({ target_tab: "aiservice" });
+  openRouterLoc({ target_tab: "settings", target_sub_tab: "ai" });
 });
 
 $("refreshAllBtn").addEventListener("click", () => refreshAll());
+
+// ---------- v4.2.0 4-Tier Intent Handoff Card & Same-Machine Inherit Pairing ----------
+
+function renderIntentHandoffCard(result) {
+  const box = $("chatMessages");
+  if (!box || !result) return;
+  const wrap = document.createElement("div");
+  wrap.className = "intent-card";
+  wrap.dataset.intentPath = String(result.path || result.target || "");
+
+  const head = document.createElement("div");
+  head.className = "intent-head";
+  const titleEl = document.createElement("strong");
+  titleEl.className = "intent-title";
+  titleEl.textContent = result.title || "已自动分拣处理";
+  const badgeEl = document.createElement("span");
+  badgeEl.className = "intent-route-badge";
+  badgeEl.textContent = result.targetLabel || "智能处理";
+  head.append(titleEl, badgeEl);
+  wrap.append(head);
+
+  const statusRow = document.createElement("div");
+  statusRow.className = `intent-status-row ${result.statusTone || (result.ok ? "ok" : "warn")}`;
+  const updateStatusRow = (st) => {
+    statusRow.className = `intent-status-row ${st.statusTone || (st.ok ? "ok" : "warn")}`;
+    const transportTag = st.transport === "local_loopback" ? "同机直传" : st.transport === "router" ? "路由器接力" : "";
+    const parts = [st.statusIcon || (st.ok ? "✅" : "⚠️"), st.statusLabel || (st.ok ? "已办结" : "需处理")];
+    if (transportTag) parts.push(`· ${transportTag}`);
+    statusRow.textContent = parts.join(" ");
+  };
+  updateStatusRow(result);
+  wrap.append(statusRow);
+
+  const summaryEl = document.createElement("p");
+  summaryEl.className = "intent-summary";
+  summaryEl.textContent =
+    result.pendingApproval && result.approvalPrompt
+      ? result.approvalPrompt
+      : result.summary || result.error || "";
+  wrap.append(summaryEl);
+
+  const previewEl = document.createElement("pre");
+  previewEl.className = "intent-preview";
+  if (result.outputPreview) {
+    previewEl.textContent = result.outputPreview;
+  } else {
+    previewEl.hidden = true;
+  }
+  wrap.append(previewEl);
+
+  const actions = document.createElement("div");
+  actions.className = "intent-actions";
+
+  // Browser path: one-click save monitor recipe
+  if (result.path === "browser" && result.recipe) {
+    const applyBtn = document.createElement("button");
+    applyBtn.type = "button";
+    applyBtn.className = "mini primary";
+    applyBtn.textContent = "保存并启用监控";
+    applyBtn.addEventListener("click", async () => {
+      applyBtn.disabled = true;
+      try {
+        const saved = await saveMonitorRecipe(result.recipe);
+        if (saved && saved.ok !== false) {
+          summaryEl.textContent = `已将「${(result.recipe.meta && result.recipe.meta.name) || "监控配方"}」保存并启用。`;
+          applyBtn.textContent = "已启用";
+        } else {
+          summaryEl.textContent = (saved && saved.error) || "保存监控配方失败";
+          applyBtn.disabled = false;
+        }
+      } catch (err) {
+        summaryEl.textContent = (err && err.message) || "保存监控配方失败";
+        applyBtn.disabled = false;
+      }
+    });
+    actions.append(applyBtn);
+  }
+
+  // Router path: white-box undo
+  if (result.path === "router" && result.rollbackSnapshotId) {
+    const undoBtn = document.createElement("button");
+    undoBtn.type = "button";
+    undoBtn.className = "mini";
+    undoBtn.textContent = "撤回";
+    undoBtn.addEventListener("click", async () => {
+      undoBtn.disabled = true;
+      try {
+        await undoChange(result.rollbackSnapshotId);
+        summaryEl.textContent = "已撤回本次路由器变更。";
+        undoBtn.textContent = "已撤回";
+      } catch (err) {
+        summaryEl.textContent = (err && err.message) || "撤回失败";
+        undoBtn.disabled = false;
+      }
+    });
+    actions.append(undoBtn);
+  }
+
+  // Desktop / local_agent_cli path: [打开结果] + [撤回] + live polling for pending_approval 🔴
+  const openBtn = document.createElement("button");
+  openBtn.type = "button";
+  openBtn.className = "mini primary";
+  openBtn.textContent = "打开结果";
+  openBtn.hidden = !result.canOpenResult;
+  openBtn.addEventListener("click", () => {
+    const targetUrl = result.resultUrl || "";
+    if (targetUrl && /^https?:\/\//i.test(targetUrl)) {
+      chrome.tabs.create({ url: targetUrl }).catch(() => {});
+    } else if (result.resultPath) {
+      summaryEl.textContent = `结果位于本机：${result.resultPath}`;
+    }
+  });
+
+  const handoffUndoBtn = document.createElement("button");
+  handoffUndoBtn.type = "button";
+  handoffUndoBtn.className = "mini";
+  handoffUndoBtn.textContent = "撤回";
+  handoffUndoBtn.hidden = !(result.path === "desktop" || result.path === "local_agent_cli") || !result.canUndo;
+  handoffUndoBtn.addEventListener("click", async () => {
+    handoffUndoBtn.disabled = true;
+    try {
+      await requestHandoffUndo({ taskId: result.taskId, transport: result.transport || "router" });
+      updateStatusRow({ ok: true, statusTone: "muted", statusIcon: "↩️", statusLabel: "已撤回", transport: result.transport });
+      summaryEl.textContent = "已撤回本次本机任务变更。";
+      handoffUndoBtn.textContent = "已撤回";
+    } catch (err) {
+      summaryEl.textContent = (err && err.message) || "撤回失败";
+      handoffUndoBtn.disabled = false;
+    }
+  });
+
+  if (result.path === "desktop" || result.path === "local_agent_cli") {
+    actions.append(openBtn, handoffUndoBtn);
+  }
+  if (actions.childElementCount > 0) wrap.append(actions);
+
+  box.append(wrap);
+  if (sp.autoScroll) box.scrollTop = box.scrollHeight;
+
+  // Poll live status while queued / running / pending_approval
+  if (
+    (result.path === "desktop" || result.path === "local_agent_cli") &&
+    result.taskId &&
+    (result.status === "queued" || result.status === "running" || result.status === "pending_approval")
+  ) {
+    let attempts = 0;
+    const pollTimer = setInterval(async () => {
+      attempts += 1;
+      if (attempts > 30 || !wrap.isConnected) {
+        clearInterval(pollTimer);
+        return;
+      }
+      try {
+        const next = await pollHandoffStatus({
+          taskId: result.taskId,
+          transport: result.transport || "router",
+          target: result.target,
+          runnerMode: result.runnerMode,
+        });
+        updateStatusRow(next);
+        if (next.pendingApproval && next.approvalPrompt) {
+          summaryEl.textContent = next.approvalPrompt;
+        } else if (next.summary) {
+          summaryEl.textContent = next.summary;
+        }
+        if (next.outputPreview) {
+          previewEl.textContent = next.outputPreview;
+          previewEl.hidden = false;
+        }
+        if (next.canOpenResult) {
+          result.resultUrl = next.resultUrl;
+          result.resultPath = next.resultPath;
+          openBtn.hidden = false;
+        }
+        if (next.canUndo) handoffUndoBtn.hidden = false;
+        if (next.status === "completed" || next.status === "failed" || next.status === "undone" || next.status === "cancelled") {
+          clearInterval(pollTimer);
+        }
+      } catch {
+        clearInterval(pollTimer);
+      }
+    }, 2000);
+  }
+}
+
+let spInheritCandidate = null;
+
+async function probeSidepanelInheritPairing() {
+  const box = $("spInheritPairBox");
+  if (!box) return;
+  spInheritCandidate = null;
+  box.hidden = true;
+  try {
+    const res = await probeLocalDesktopPairing();
+    if (res && res.available && res.paired && res.routerOrigin && res.supportsInheritPairing !== false) {
+      spInheritCandidate = res;
+      if ($("spInheritPairDesc")) {
+        const hostLabel = res.routerOrigin.replace(/^https?:\/\//, "");
+        $("spInheritPairDesc").textContent = `检测到本机电脑助手已连接 ${hostLabel}，点一下即可在托盘确认并免输码继承配对。`;
+      }
+      box.hidden = false;
+    }
+  } catch {
+    box.hidden = true;
+  }
+}
+
+if ($("spInheritPairBtn")) {
+  $("spInheritPairBtn").addEventListener("click", () => {
+    const btn = $("spInheritPairBtn");
+    const origin = (spInheritCandidate && spInheritCandidate.routerOrigin) || "";
+    if (!origin) return;
+    btn.disabled = true;
+    setPairStatus("正在请求访问局域网路由器权限…");
+    const permPromise =
+      typeof chrome !== "undefined" && chrome.permissions && typeof chrome.permissions.request === "function"
+        ? chrome.permissions.request({ origins: [origin + "/*"] })
+        : Promise.resolve(true);
+    permPromise
+      .then(async (granted) => {
+        if (!granted) {
+          setPairStatus("需要允许访问该路由器地址才能完成继承配对，请再点一次并选择允许", true);
+          return;
+        }
+        setPairStatus("已向本机电脑助手发起请求，请在电脑托盘点「确认」…");
+        const res = await executeInheritPairing({ routerOrigin: origin });
+        if (res && res.ok) {
+          setPairStatus("继承配对成功！");
+          await refreshAll();
+        }
+      })
+      .catch((err) => {
+        setPairStatus((err && err.message) || "一键继承配对失败，请改用下方免码授权", true);
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+}
 
 // ---------- inline code-free pairing inside #unpairedBanner ----------
 
@@ -1505,7 +1734,7 @@ $("spQuickPairBtn").addEventListener("click", () => {
       if (routerInput) routerInput.value = foundOrigin;
 
       setPairStatus("已发现路由器，正在发起免码授权申请…");
-      const req = await requestCodeFreePair(foundOrigin, "成蹊 AI 助手");
+      const req = await requestCodeFreePair(foundOrigin, "AI浏览器助手");
       sp.pairPendingOrigin = foundOrigin;
       setPairStatus("");
       $("spPairWaitText").textContent = `已向 ${foundOrigin.replace(/^https?:\/\//, "")} 发送授权申请，请在路由器管理页“异地组网 → 终端配对与授权”点“批准配对”（约 ${req.expires_in || 300} 秒内有效）…`;
@@ -1522,7 +1751,7 @@ $("spQuickPairBtn").addEventListener("click", () => {
               token: st.token,
               pairingId: st.pairing_id,
               deviceIp: st.device_ip,
-              name: st.name || "成蹊 AI 助手",
+              name: st.name || "AI浏览器助手",
               role: normalizePairingRole(st.role),
             });
             await refreshAll();
@@ -1549,7 +1778,7 @@ $("spQuickPairBtn").addEventListener("click", () => {
 
 $("spOpenApproveBtn").addEventListener("click", () => {
   if (sp.pairPendingOrigin) {
-    chrome.tabs.create({ url: `${sp.pairPendingOrigin}/#remote/pairing` });
+    chrome.tabs.create({ url: `${sp.pairPendingOrigin}/#overview` });
   }
 });
 
@@ -1577,27 +1806,6 @@ $("recheckPairBtn").addEventListener("click", async () => {
   }
 });
 
-if ($("spRepairBtn")) {
-  $("spRepairBtn").addEventListener("click", async () => {
-    await forgetPairing();
-    await clearAuthExpired();
-    sp.pairing = null;
-    sp.authExpired = null;
-    sp.aiStatus = null;
-    sp.deviceEnv = null;
-    renderBrainMode();
-    const routerInput = $("spRouterInput");
-    if (routerInput) routerInput.focus();
-  });
-}
-
-if ($("spAuthRecheckBtn")) {
-  $("spAuthRecheckBtn").addEventListener("click", async () => {
-    await clearAuthExpired();
-    await refreshAll();
-  });
-}
-
 window.addEventListener("unload", stopPairPolling);
 
 // Keep tab capsule synchronized when the user switches or navigates tabs.
@@ -1612,10 +1820,6 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.pairing) {
     refreshAll();
-  }
-  if (area === "local" && changes[AUTH_EXPIRED_KEY]) {
-    sp.authExpired = changes[AUTH_EXPIRED_KEY].newValue || null;
-    renderAuthExpiredBanner();
   }
   if (area === "session" && changes[SIDEPANEL_ACTION_KEY] && changes[SIDEPANEL_ACTION_KEY].newValue) {
     consumePendingSidepanelAction();

@@ -15,9 +15,7 @@ import {
 } from "./lib/exit-history.js";
 import { inspectableHost, jumpURL, summarizeSlowResources } from "./lib/host.js";
 import { effectiveMuteState, loadNotifPrefs, NOTIF_PREF_KEY, shouldShowNotifBadge } from "./lib/notif-prefs.js";
-import { applyCleanerIfEnabled, toggleCleanerForTab } from "./lib/page-cleaner.js";
 import { isFeatureEnabled } from "./lib/feature-hub.js";
-import { addManualSelectorRule, syncContentFilterForTab } from "./lib/content-filter.js";
 import {
   clearPendingPair,
   loadPendingPair,
@@ -51,7 +49,6 @@ import {
   EXTENSION_VERSION,
   extBusHeartbeat,
   fetchClientHandshake,
-  fetchDeviceEnv,
   fetchGuardProtectedList,
   fetchMonitorPendingTasks,
   fetchMonitorRecipes,
@@ -74,6 +71,7 @@ import {
   savePairing,
   submitExtBusResult,
 } from "./lib/router-api.js";
+import { formatReadableError, formatReadableText } from "./lib/readable-text.js";
 import {
   clearMonitorAuthAlert,
   closeLeftoverMonitorTabs,
@@ -85,27 +83,14 @@ import {
   untrackMonitorTab,
 } from "./lib/monitor-runner.js";
 import {
-  buildDnrAllowRules,
-  buildDnrRedirectRules,
-  buildFailClosedPreflight,
-  DEFAULT_HIGH_RISK_DOMAINS,
-  DEVICE_ENV_CACHE_KEY,
-  DNR_ALLOW_RULE_ID_BASE,
-  DNR_ALLOW_RULE_ID_MAX,
-  DNR_REDIRECT_RULE_ID_BASE,
-  DNR_REDIRECT_RULE_ID_MAX,
   extractSanitizedPageErrorSignals,
   findHighRiskGroup,
-  GUARD_ALLOW_ONCE_ALARM,
   GUARD_ALLOW_ONCE_KEY,
   GUARD_DIAG_RESULT_KEY,
   GUARD_PROTECTED_CACHE_KEY,
-  GUARD_VERIFIED_PASS_KEY,
   isLocalAllowOnceActive,
   isProtectedDomain,
-  nextAllowOnceExpiryMs,
   normalizeDomain,
-  pruneLocalAllowOnce,
   shouldInterceptPreflight,
 } from "./lib/preflight-guard.js";
 import {
@@ -163,13 +148,12 @@ let lastActiveWasRouter = false;
 let extBusClientId = "";
 let extBusLoopActive = false;
 let extBusRetryTimer = null;
-let extBusRulesVersion = "";
 // Signature of the tool list last registered, so a resident-mode change re-registers.
 let extBusToolsSig = "";
 // Persistent code-free pairing background poller (survives popup close & SW sleep via alarms).
 let pendingPairTimer = null;
 let pendingPairPollInflight = false;
-// Background tabs opened by a resident run in this worker: no badge, cleaner or slow tracking.
+// Background tabs opened by a resident run in this worker: no badge or slow tracking.
 const residentTabIds = new Set();
 // Unified web monitor Track-B heartbeat alarm (every 5 minutes).
 const MONITOR_TICK_ALARM = "cairn-monitor-tick";
@@ -214,8 +198,8 @@ async function clearBadge(tabId, title) {
     if (chrome.action.setBadgeTextColor) await chrome.action.setBadgeTextColor({ tabId, color: "#ffffff" });
     await chrome.action.setBadgeText({ tabId, text: String(Math.min(notif.activeCount, 99)) });
     const fullTitle = muteSt.badgeOnly
-      ? title || "成蹊 AI 助手"
-      : `${title || "成蹊 AI 助手"} · ${notif.activeCount} 条未读告警`;
+      ? title || "AI浏览器助手"
+      : `${title || "AI浏览器助手"} · ${notif.activeCount} 条未读告警`;
     await chrome.action.setTitle({ tabId, title: fullTitle });
     return;
   }
@@ -225,12 +209,12 @@ async function clearBadge(tabId, title) {
     await chrome.action.setBadgeText({ tabId, text: "!" });
     await chrome.action.setTitle({
       tabId,
-      title: `${title || "成蹊 AI 助手"} · ${authAlerts.length} 项网页监控需刷新登录态`,
+      title: `${title || "AI浏览器助手"} · ${authAlerts.length} 项网页监控需刷新登录态`,
     });
     return;
   }
   await chrome.action.setBadgeText({ tabId, text: "" });
-  await chrome.action.setTitle({ tabId, title: title || "成蹊 AI 助手" });
+  await chrome.action.setTitle({ tabId, title: title || "AI浏览器助手" });
 }
 
 async function applyBadge(tabId, result) {
@@ -305,7 +289,7 @@ function isRouterTabUrl(url, routerOrigin) {
   }
 }
 
-async function pollNotifications(force = false, { minIntervalMs, foreground } = {}) {
+async function pollNotifications(force = false, { minIntervalMs } = {}) {
   const now = Date.now();
   const cooldownMs = typeof minIntervalMs === "number" ? minIntervalMs : (NOTIF_INTERVAL_MS - 5000);
   if (!force && now - lastNotifPollAt < cooldownMs) return null;
@@ -318,8 +302,7 @@ async function pollNotifications(force = false, { minIntervalMs, foreground } = 
   lastNotifPollAt = now;
   notifPollInflight = (async () => {
     try {
-      const opts = typeof foreground === "boolean" ? { foreground } : {};
-      const res = await fetchNotifications(opts);
+      const res = await fetchNotifications();
       return await applyNotificationsFromServer(res, { refreshIfChangedOnly: false });
     } catch {
       return null;
@@ -328,22 +311,6 @@ async function pollNotifications(force = false, { minIntervalMs, foreground } = 
     }
   })();
   return notifPollInflight;
-}
-
-async function pollDeviceEnv() {
-  const pairing = await loadPairing();
-  if (!pairing) {
-    await chrome.storage.session.remove(DEVICE_ENV_CACHE_KEY).catch(() => {});
-    return null;
-  }
-  try {
-    const res = await fetchDeviceEnv();
-    const payload = { ts: Date.now(), data: res };
-    await chrome.storage.session.set({ [DEVICE_ENV_CACHE_KEY]: payload }).catch(() => {});
-    return res;
-  } catch {
-    return null;
-  }
 }
 
 function clearSlowTracker(tabId) {
@@ -513,7 +480,7 @@ async function refreshTab(tab, force = false, { evaluateCapsule = false } = {}) 
   if (!tab || tab.id === undefined || tab.id < 0) return;
   const pairing = await loadPairing();
   const host = pairing ? inspectableHost(tab.url, pairing.routerOrigin) : "";
-  if (!host) return clearBadge(tab.id, pairing ? "成蹊 AI 助手" : "成蹊 AI 助手 · 尚未配对");
+  if (!host) return clearBadge(tab.id, pairing ? "AI浏览器助手" : "AI浏览器助手 · 尚未配对");
   try {
     const result = await cachedInspect(host, force);
     // The tab may have navigated elsewhere while the request was running.
@@ -527,7 +494,7 @@ async function refreshTab(tab, force = false, { evaluateCapsule = false } = {}) 
     }
   } catch (err) {
     const msg = err instanceof RouterError && err.status === 401 ? "配对已失效，请重新配对" : (err && err.message) || "查询失败";
-    await clearBadge(tab.id, `成蹊 AI 助手 · ${msg}`);
+    await clearBadge(tab.id, `AI浏览器助手 · ${msg}`);
   }
 }
 
@@ -644,10 +611,6 @@ async function startCodeFreePairInBackground({ candidates = [], rawName = "", ex
 if (chrome.alarms && chrome.alarms.onAlarm) {
   chrome.alarms.onAlarm.addListener((alarm) => {
     if (!alarm) return;
-    if (alarm.name === GUARD_ALLOW_ONCE_ALARM) {
-      syncDnrGuardRules().catch(() => {});
-      return;
-    }
     if (alarm.name === PENDING_PAIR_ALARM) {
       ensurePendingPairPolling()
         .then((active) => {
@@ -692,16 +655,6 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   } else if (changeInfo.status === "complete") {
     clearSlowTracker(tabId);
     await chrome.storage.session.remove(SLOW_PREFIX + tabId).catch(() => {});
-    const host = inspectableHost((tab && tab.url) || changeInfo.url || "");
-    if (host) {
-      isFeatureEnabled("content-filter")
-        .then((enabled) => {
-          if (!enabled) return;
-          applyCleanerIfEnabled(tabId, host).catch(() => {});
-          syncContentFilterForTab(tabId, host, { featureEnabled: true }).catch(() => {});
-        })
-        .catch(() => {});
-    }
   }
   if (changeInfo.url || changeInfo.status === "complete") {
     const isComplete = changeInfo.status === "complete";
@@ -720,13 +673,12 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 chrome.windows.onFocusChanged.addListener(async (windowId) => {
   if (windowId !== chrome.windows.WINDOW_ID_NONE) {
     await refreshActive();
-    pollDeviceEnv().catch(() => {});
     const busReady = extBusLoopActive && !!extBusClientId;
     if (!busReady) {
       startExtBusLoop();
-      pollNotifications(true, { minIntervalMs: 1500, foreground: true });
+      pollNotifications(false, { minIntervalMs: 1500 });
     } else {
-      pollNotifications(true, { minIntervalMs: 1500, foreground: true });
+      pollNotifications(false);
     }
   }
 });
@@ -759,10 +711,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
     if (stale.length) await chrome.storage.session.remove(stale);
     lastNotifPollAt = 0;
     extBusClientId = "";
-    extBusRulesVersion = "";
     await pollNotifications(true);
-    await pollDeviceEnv();
-    await invalidateGuardCacheAndResync();
     await refreshAllTabs(true);
     startExtBusLoop();
     if (newP) syncRouterHandshake(true).catch(() => {});
@@ -1172,32 +1121,53 @@ async function openAndPrefillWebAiAssist(targetId, promptText) {
 
 // ---------- Context Menus (右键快捷操作) ----------
 
+let contextMenuSyncSeq = 0;
+let contextMenuSyncChain = Promise.resolve();
+
 function registerContextMenus(explicitRole) {
   if (!chrome.contextMenus || !chrome.contextMenus.removeAll) return;
-  const apply = (role) => {
-    chrome.contextMenus.removeAll(() => {
-      for (const spec of buildContextMenuSpecs({ role })) {
-        chrome.contextMenus.create(spec);
-      }
-    });
-  };
-  if (typeof explicitRole === "string") {
-    apply(explicitRole);
-    return;
-  }
-  loadPairing()
-    .then((p) => apply((p && p.role) || "admin"))
-    .catch(() => apply("admin"));
+  const seq = ++contextMenuSyncSeq;
+  contextMenuSyncChain = contextMenuSyncChain
+    .then(async () => {
+      if (seq !== contextMenuSyncSeq) return;
+      const role =
+        typeof explicitRole === "string"
+          ? explicitRole
+          : await loadPairing()
+              .then((p) => (p && p.role) || "admin")
+              .catch(() => "admin");
+      if (seq !== contextMenuSyncSeq) return;
+      await new Promise((resolve) => {
+        chrome.contextMenus.removeAll(() => {
+          if (seq !== contextMenuSyncSeq) {
+            resolve();
+            return;
+          }
+          for (const spec of buildContextMenuSpecs({ role })) {
+            chrome.contextMenus.create(spec);
+          }
+          resolve();
+        });
+      });
+    })
+    .catch(() => {});
 }
 
 async function notifyTabToast(tabId, payload) {
   if (typeof tabId !== "number" || tabId < 0 || !chrome.scripting || !chrome.scripting.executeScript) return false;
   const theme = await loadThemePref();
+  const safePayload = payload && typeof payload === "object" ? { ...payload } : {};
+  if (safePayload.title !== undefined) {
+    safePayload.title = formatReadableText(safePayload.title, { fallback: "AI浏览器助手", maxLen: 120 });
+  }
+  if (safePayload.detail !== undefined && safePayload.detail !== null && safePayload.detail !== "") {
+    safePayload.detail = formatReadableError(safePayload.detail, "", { maxLen: 400 });
+  }
   try {
     await chrome.scripting.executeScript({
       target: { tabId },
       func: showCairnToastInPage,
-      args: [{ ...payload, theme }],
+      args: [{ ...safePayload, theme }],
     });
     return true;
   } catch {
@@ -1545,16 +1515,6 @@ const EXT_BUS_TOOLS = [
     description: "刷新浏览器当前活动标签页以验证线路调整效果",
     input_schema: { type: "object", properties: {} },
   },
-  {
-    name: "browser_toggle_page_clean",
-    description: "开关当前域名的用户自定义网页元素净化样式",
-    input_schema: {
-      type: "object",
-      properties: {
-        enabled: { type: "boolean", description: "可选：true 开启净化，false 暂停净化；不传则切换状态" },
-      },
-    },
-  },
 ];
 
 // currentExtBusTools adds resident.read_template while resident mode is on, and
@@ -1597,12 +1557,12 @@ async function markOpenApiReading(tabId, on) {
   else openApiReading.delete(tabId);
   const restore = new Set();
   if (on) {
-    await flashBadge(tabId, "读", "#1565c0", "成蹊 AI 助手 · 外部程序正在读取这个标签页");
+    await flashBadge(tabId, "读", "#1565c0", "AI浏览器助手 · 外部程序正在读取这个标签页");
     const active = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
     for (const t of active) {
       if (typeof t.id !== "number" || t.id === tabId) continue;
       openApiActiveMarked.add(t.id);
-      await flashBadge(t.id, "读", "#1565c0", "成蹊 AI 助手 · 外部程序正在读取其他标签页");
+      await flashBadge(t.id, "读", "#1565c0", "AI浏览器助手 · 外部程序正在读取其他标签页");
     }
     return;
   }
@@ -1615,7 +1575,7 @@ async function markOpenApiReading(tabId, on) {
     if (openApiReading.has(id)) continue;
     const tab = await chrome.tabs.get(id).catch(() => null);
     if (!tab) continue;
-    await clearBadge(id, "成蹊 AI 助手");
+    await clearBadge(id, "AI浏览器助手");
     await refreshTab(tab);
   }
 }
@@ -1751,7 +1711,7 @@ async function residentBeat() {
     const pairing = await loadPairing();
     if (!pairing) return;
     await registerExtBus({
-      clientName: pairing.name || "成蹊 AI 助手",
+      clientName: pairing.name || "AI浏览器助手",
       version: EXTENSION_VERSION,
       tools: await currentExtBusTools(),
     }).catch(() => {});
@@ -1888,14 +1848,6 @@ async function executeExtBusTool(toolName, args = {}) {
     return { ok: true, result: { reloaded: true, tab_id: tab.id, host } };
   }
 
-  if (toolName === "browser_toggle_page_clean") {
-    if (!host) return { ok: false, error: "当前页面不支持网页元素净化" };
-    const forceEnabled = typeof args.enabled === "boolean" ? args.enabled : undefined;
-    const res = await toggleCleanerForTab(tab.id, host, forceEnabled);
-    if (!res.ok) return { ok: false, error: res.error || "切换网页元素净化失败" };
-    return { ok: true, result: res };
-  }
-
   return { ok: false, error: `未知浏览器工具：${toolName}` };
 }
 
@@ -1924,36 +1876,18 @@ async function startExtBusLoop() {
       const toolsSig = JSON.stringify(tools);
       if (!extBusClientId || toolsSig !== extBusToolsSig) {
         const reg = await registerExtBus({
-          clientName: curPairing.name || "成蹊 AI 助手",
+          clientName: curPairing.name || "AI浏览器助手",
           version: EXTENSION_VERSION,
           tools,
         });
         extBusClientId = (reg && reg.client_id) || "";
         extBusToolsSig = toolsSig;
-        if (reg && reg.domain_rules_version) {
-          extBusRulesVersion = String(reg.domain_rules_version);
-        }
         await applyNotificationsFromServer(reg, { refreshIfChangedOnly: false });
       }
       const cachedNotif = await getCachedNotifications();
       const notifSeq = cachedNotif && typeof cachedNotif.notifSeq === "number" ? cachedNotif.notifSeq : 0;
-      const polled = await pollExtBus({
-        clientId: extBusClientId,
-        timeoutSec: 15,
-        notifSeq,
-        rulesVersion: extBusRulesVersion,
-      });
+      const polled = await pollExtBus({ clientId: extBusClientId, timeoutSec: 15, notifSeq });
       await applyNotificationsFromServer(polled, { refreshIfChangedOnly: true });
-      const polledEvents = (polled && Array.isArray(polled.events)) ? polled.events : [];
-      const polledRulesVer = polled && polled.domain_rules_version ? String(polled.domain_rules_version) : "";
-      const hasRulesChangedEvent = polledEvents.some((ev) => ev && ev.type === "guard_rules_changed")
-        || (polledRulesVer && extBusRulesVersion && polledRulesVer !== extBusRulesVersion);
-      if (polledRulesVer) {
-        extBusRulesVersion = polledRulesVer;
-      }
-      if (hasRulesChangedEvent) {
-        invalidateGuardCacheAndResync().catch(() => {});
-      }
       const invs = (polled && Array.isArray(polled.invocations)) ? polled.invocations : [];
       sweepOpenApiTabs().catch(() => {});
       for (const inv of invs) {
@@ -1986,104 +1920,7 @@ closeLeftoverMonitorTabs(chrome.storage.session, (id) => chrome.tabs.remove(id))
 // Open API tasks wait for this, so a tab opened by a new task is never taken for an orphan.
 const openApiOrphansClosed = closeOrphanTabs(chrome.storage.local, chrome.storage.session, (id) => chrome.tabs.get(id).catch(() => null), (id) => chrome.tabs.remove(id)).catch(() => {});
 
-// ---------- Pre-flight Anti-Ban Guard (MV3 DNR Sync + Fail-Closed) & Right-Click AI Page Diagnose ----------
-
-function isManagedDnrRuleId(id) {
-  return (id >= DNR_REDIRECT_RULE_ID_BASE && id <= DNR_REDIRECT_RULE_ID_MAX)
-    || (id >= DNR_ALLOW_RULE_ID_BASE && id <= DNR_ALLOW_RULE_ID_MAX);
-}
-
-async function syncDnrGuardRules() {
-  if (!chrome.declarativeNetRequest || !chrome.declarativeNetRequest.updateDynamicRules) {
-    return;
-  }
-  const existing = await chrome.declarativeNetRequest.getDynamicRules().catch(() => []);
-  const removeRuleIds = existing.map((r) => r.id).filter(isManagedDnrRuleId);
-  const pairing = await loadPairing();
-  if (!pairing) {
-    if (removeRuleIds.length > 0) {
-      await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules: [] }).catch(() => {});
-    }
-    if (chrome.alarms && chrome.alarms.clear) {
-      await chrome.alarms.clear(GUARD_ALLOW_ONCE_ALARM).catch(() => {});
-    }
-    return;
-  }
-
-  const now = Date.now();
-  const got = await chrome.storage.session
-    .get([GUARD_PROTECTED_CACHE_KEY, GUARD_ALLOW_ONCE_KEY, GUARD_VERIFIED_PASS_KEY])
-    .catch(() => ({}));
-  const protectedCache = got && got[GUARD_PROTECTED_CACHE_KEY];
-  const locked = (protectedCache && Array.isArray(protectedCache.lockedDomains)) ? protectedCache.lockedDomains : [];
-  const highRisk = (protectedCache && Array.isArray(protectedCache.highRiskDomains)) ? protectedCache.highRiskDomains : [];
-  const allProtected = [...DEFAULT_HIGH_RISK_DOMAINS, ...locked, ...highRisk];
-
-  const rawAllowOnce = (got && got[GUARD_ALLOW_ONCE_KEY]) || {};
-  const rawVerified = (got && got[GUARD_VERIFIED_PASS_KEY]) || {};
-  const prunedAllowOnce = pruneLocalAllowOnce(rawAllowOnce, now);
-  const prunedVerified = pruneLocalAllowOnce(rawVerified, now);
-
-  const updates = {};
-  if (Object.keys(prunedAllowOnce).length !== Object.keys(rawAllowOnce).length) {
-    updates[GUARD_ALLOW_ONCE_KEY] = prunedAllowOnce;
-  }
-  if (Object.keys(prunedVerified).length !== Object.keys(rawVerified).length) {
-    updates[GUARD_VERIFIED_PASS_KEY] = prunedVerified;
-  }
-  if (Object.keys(updates).length > 0) {
-    await chrome.storage.session.set(updates).catch(() => {});
-  }
-
-  const combinedAllow = { ...prunedVerified };
-  for (const [k, exp] of Object.entries(prunedAllowOnce)) {
-    combinedAllow[k] = Math.max(Number(combinedAllow[k] || 0), Number(exp) || 0);
-  }
-
-  const guardPageUrl = chrome.runtime.getURL("src/guard/guard.html");
-  let grantedOrigins = [];
-  if (chrome.permissions && chrome.permissions.getAll) {
-    const perms = await chrome.permissions.getAll().catch(() => null);
-    if (perms && Array.isArray(perms.origins)) {
-      grantedOrigins = perms.origins;
-    }
-  }
-  const redirectRules = buildDnrRedirectRules(allProtected, guardPageUrl, { grantedOrigins });
-  const allowRules = buildDnrAllowRules(combinedAllow, { now });
-
-  await chrome.declarativeNetRequest
-    .updateDynamicRules({
-      removeRuleIds,
-      addRules: [...redirectRules, ...allowRules],
-    })
-    .catch(() => {});
-
-  const nextExpiry = nextAllowOnceExpiryMs(combinedAllow, now);
-  if (chrome.alarms) {
-    if (nextExpiry > now && chrome.alarms.create) {
-      chrome.alarms.create(GUARD_ALLOW_ONCE_ALARM, { when: nextExpiry + 500 });
-    } else if (chrome.alarms.clear) {
-      await chrome.alarms.clear(GUARD_ALLOW_ONCE_ALARM).catch(() => {});
-    }
-  }
-}
-
-async function grantDnrTemporaryPass(storageKey, domain, ttlSec = 600) {
-  const key = normalizeDomain(domain);
-  if (!key) return;
-  const now = Date.now();
-  const got = await chrome.storage.session.get(storageKey).catch(() => ({}));
-  const cur = pruneLocalAllowOnce(got && got[storageKey], now);
-  cur[key] = now + Math.max(5, Number(ttlSec) || 600) * 1000;
-  await chrome.storage.session.set({ [storageKey]: cur });
-  await syncDnrGuardRules();
-}
-
-async function invalidateGuardCacheAndResync() {
-  await chrome.storage.session.remove([GUARD_PROTECTED_CACHE_KEY, GUARD_VERIFIED_PASS_KEY]).catch(() => {});
-  await syncGuardProtectedList(true);
-  await syncDnrGuardRules();
-}
+// ---------- Pre-flight Anti-Ban Guard & Right-Click AI Page Diagnose ----------
 
 async function syncGuardProtectedList(force = false) {
   const pairing = await loadPairing();
@@ -2101,7 +1938,6 @@ async function syncGuardProtectedList(force = false) {
       highRiskDomains: Array.isArray(res.high_risk_domains) ? res.high_risk_domains : [],
     };
     await chrome.storage.session.set({ [GUARD_PROTECTED_CACHE_KEY]: payload });
-    await syncDnrGuardRules();
     return payload;
   } catch {
     return cached || null;
@@ -2124,13 +1960,9 @@ async function maybeRunPreflightGuard(tabId, rawUrl) {
     return false;
   }
 
-  // Respect local ephemeral allow-once or verified-safe pass token.
-  const allowGot = await chrome.storage.session.get([GUARD_ALLOW_ONCE_KEY, GUARD_VERIFIED_PASS_KEY]);
-  const now = Date.now();
-  if (
-    isLocalAllowOnceActive(allowGot && allowGot[GUARD_ALLOW_ONCE_KEY], host, now) ||
-    isLocalAllowOnceActive(allowGot && allowGot[GUARD_VERIFIED_PASS_KEY], host, now)
-  ) {
+  // Respect local ephemeral allow-once token.
+  const allowGot = await chrome.storage.session.get(GUARD_ALLOW_ONCE_KEY);
+  if (isLocalAllowOnceActive(allowGot && allowGot[GUARD_ALLOW_ONCE_KEY], host, Date.now())) {
     return false;
   }
 
@@ -2142,38 +1974,30 @@ async function maybeRunPreflightGuard(tabId, rawUrl) {
     if (preflightInflight.get(tabId) === dedupKey) preflightInflight.delete(tabId);
   }, 2500);
 
-  const grp = findHighRiskGroup(host);
-  const redirectToGuard = async (pfPayload) => {
-    const token = `guard_block_${tabId}_${Date.now()}`;
-    await chrome.storage.session.set({
-      [token]: {
-        targetUrl: rawUrl,
-        domain: normalizeDomain(host),
-        preflight: pfPayload,
-        ts: Date.now(),
-      },
-    });
-    const guardUrl = chrome.runtime.getURL(`src/guard/guard.html?k=${encodeURIComponent(token)}`);
-    await chrome.tabs.update(tabId, { url: guardUrl });
-    return true;
-  };
-
   try {
+    const grp = findHighRiskGroup(host);
     const pf = await guardPreflight(host, {
       relatedDomains: grp ? grp.domains : [],
       highRiskHint: !!grp,
       serviceGroup: grp ? grp.name : "",
     });
     if (!shouldInterceptPreflight(pf, { strictHighRisk: true })) {
-      await grantDnrTemporaryPass(GUARD_VERIFIED_PASS_KEY, host, 60);
-      await chrome.tabs.update(tabId, { url: rawUrl }).catch(() => {});
       return false;
     }
-    return await redirectToGuard(pf);
-  } catch (err) {
-    // Fail-Closed: timeout, network outage, or 401/403 MUST intercept (never silently allow).
-    const failPf = buildFailClosedPreflight(host, err, { group: grp });
-    return await redirectToGuard(failPf);
+    const token = `guard_block_${tabId}_${Date.now()}`;
+    await chrome.storage.session.set({
+      [token]: {
+        targetUrl: rawUrl,
+        domain: normalizeDomain(host),
+        preflight: pf,
+        ts: Date.now(),
+      },
+    });
+    const guardUrl = chrome.runtime.getURL(`src/guard/guard.html?k=${encodeURIComponent(token)}`);
+    await chrome.tabs.update(tabId, { url: guardUrl });
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -2259,67 +2083,11 @@ async function runContextPageDiagnose(tab, host) {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (!msg) return undefined;
-  if (msg.type === "guard_refresh_protected") {
-    invalidateGuardCacheAndResync()
+  if (!msg || !sender || sender.id !== chrome.runtime.id) return false;
+  if (msg && msg.type === "guard_refresh_protected") {
+    syncGuardProtectedList(true)
       .then(() => sendResponse({ ok: true }))
       .catch(() => sendResponse({ ok: false }));
-    return true;
-  }
-  if (msg.type === "guard_allow_once") {
-    grantDnrTemporaryPass(GUARD_ALLOW_ONCE_KEY, msg.domain, Number(msg.ttlSec) || 600)
-      .then(() => sendResponse({ ok: true }))
-      .catch(() => sendResponse({ ok: false }));
-    return true;
-  }
-  if (msg.type === "guard_verified_allow") {
-    grantDnrTemporaryPass(GUARD_VERIFIED_PASS_KEY, msg.domain, Number(msg.ttlSec) || 60)
-      .then(() => sendResponse({ ok: true }))
-      .catch(() => sendResponse({ ok: false }));
-    return true;
-  }
-  if (msg.type === "fetch-device-env") {
-    pollDeviceEnv()
-      .then((data) => sendResponse({ ok: !!data, data }))
-      .catch(() => sendResponse({ ok: false, data: null }));
-    return true;
-  }
-  if (msg.type === "content-filter-picker-save") {
-    (async () => {
-      const tabId = sender && sender.tab && typeof sender.tab.id === "number" ? sender.tab.id : msg.tabId;
-      const saved = await addManualSelectorRule(msg.host, msg.selector, {
-        name: msg.name || "补刀笔隐藏元素",
-        source: "picker",
-      });
-      if (saved.ok && typeof tabId === "number") {
-        await syncContentFilterForTab(tabId, msg.host, { featureEnabled: true });
-        chrome.scripting
-          .executeScript({
-            target: { tabId },
-            func: showCairnToastInPage,
-            args: [{ text: "已隐藏所选元素并记住规则（可在弹窗中撤回）", tone: "ok" }],
-          })
-          .catch(() => {});
-      }
-      sendResponse(saved);
-    })().catch((err) => sendResponse({ ok: false, error: (err && err.message) || "保存规则失败" }));
-    return true;
-  }
-  if (msg.type === "content-filter-sync-tab") {
-    (async () => {
-      const enabled = await isFeatureEnabled("content-filter");
-      const res = await syncContentFilterForTab(msg.tabId, msg.host, { featureEnabled: enabled });
-      sendResponse(res);
-    })().catch((err) => sendResponse({ ok: false, error: (err && err.message) || "同步失败" }));
-    return true;
-  }
-  if (msg.type === "feature-hub-changed") {
-    (async () => {
-      if (msg.id === "content-filter" && typeof msg.tabId === "number" && msg.host) {
-        await syncContentFilterForTab(msg.tabId, msg.host, { featureEnabled: Boolean(msg.enabled) });
-      }
-      sendResponse({ ok: true });
-    })().catch(() => sendResponse({ ok: false }));
     return true;
   }
   return undefined;
@@ -2369,13 +2137,13 @@ async function runPendingMonitorTasks() {
     for (const task of tasks) {
       const outcome = await runBrowserMonitorTask(task, monitorRunnerDeps);
       ran += 1;
-      await reportMonitorResult({
+      const reportRes = await reportMonitorResult({
         recipe_id: outcome.recipe_id,
         client_id: clientId,
         status: outcome.status,
         values: outcome.values,
         error_hint: outcome.error_hint || "",
-      }).catch(() => {});
+      }).catch(() => null);
 
       if (outcome.status === "auth_expired") {
         await recordMonitorAuthAlert(
@@ -2438,10 +2206,7 @@ ensureMonitorTickAlarm();
 
 // Start ext-bus loop when service worker wakes up (no-op if unpaired).
 startExtBusLoop();
-syncGuardProtectedList(false)
-  .then(() => syncDnrGuardRules())
-  .catch(() => {});
-pollDeviceEnv().catch(() => {});
+syncGuardProtectedList(false).catch(() => {});
 syncRouterHandshake(false).catch(() => {});
 
 // Resume any pending code-free pairing request persisted across SW sleep or popup close.

@@ -93,7 +93,7 @@ export function buildWebAiDiagPrompt({
   const safeRouterDiag = redactSecrets(String(routerDiagText || "").trim(), extraSecrets);
 
   const lines = [
-    "你好，请帮我诊断以下网页或网络异常（上下文已由成蹊 AI 助手自动脱敏，不含任何密钥或凭证）：",
+    "你好，请帮我诊断以下网页或网络异常（上下文已由AI浏览器助手自动脱敏，不含任何密钥或凭证）：",
     "",
     "【需要解决的问题】",
     cleanQuestion,

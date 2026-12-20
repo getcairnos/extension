@@ -1,6 +1,7 @@
 import { jumpURL } from "../lib/host.js";
 import { GUARD_DIAG_RESULT_KEY } from "../lib/preflight-guard.js";
 import { guardLock, loadPairing, undoChange } from "../lib/router-api.js";
+import { formatReadableError } from "../lib/readable-text.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -14,8 +15,9 @@ const state = {
 
 function showError(msg) {
   const el = $("diagError");
-  el.textContent = msg || "";
-  el.hidden = !msg;
+  const text = msg ? formatReadableError(msg, "") : "";
+  el.textContent = text;
+  el.hidden = !text;
 }
 
 async function init() {
@@ -24,7 +26,9 @@ async function init() {
   const payload = got && got[GUARD_DIAG_RESULT_KEY];
   if (!payload || !payload.result) {
     $("diagTitle").textContent = "暂无诊断结果";
-    $("diagExplanation").textContent = payload && payload.error ? payload.error : "请在目标异常网页上右键选择“诊断并修复当前页面异常”。";
+    $("diagExplanation").textContent = payload && payload.error
+      ? formatReadableError(payload.error, "诊断失败，请检查路由器连接")
+      : "请在目标异常网页上右键选择“诊断并修复当前页面异常”。";
     $("severityPill").textContent = "提示";
     return;
   }

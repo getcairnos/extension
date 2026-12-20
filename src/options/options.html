@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="color-scheme" content="light dark">
   <script src="../lib/theme-init.js"></script>
-  <title>成蹊 AI 助手 · 设置</title>
+  <title>AI浏览器助手 · 设置</title>
   <link rel="stylesheet" href="../styles/cairn-tokens.css">
   <link rel="stylesheet" href="options.css">
   <script type="module" src="options.js"></script>
@@ -17,7 +17,7 @@
         <img class="brand-logo brand-logo-light" src="../../icons/cairn-icon-light.svg" alt="" width="28" height="28">
         <img class="brand-logo brand-logo-dark" src="../../icons/cairn-icon-dark.svg" alt="" width="28" height="28">
       </span>
-      <h1>成蹊 AI 助手 · 设置</h1>
+      <h1>AI浏览器助手 · 设置</h1>
     </header>
 
     <!-- Local device pairing info, self-rename & unpair -->
@@ -49,8 +49,58 @@
           <p id="renameSelfError" class="error" role="alert" hidden></p>
         </div>
       </div>
-      <p id="pairingUnpairedHint" class="hint" hidden>当前尚未与局域网成蹊路由器配对，请点击浏览器工具栏“成蹊 AI 助手”图标完成免码授权。</p>
+      <p id="pairingUnpairedHint" class="hint" hidden>当前尚未与局域网成蹊路由器配对，请点击浏览器工具栏“AI浏览器助手”图标完成免码授权。</p>
+      <div id="optInheritPairBox" class="perm-box" hidden>
+        <p id="optInheritPairDesc" class="hint">检测到本机电脑助手已连接路由器，点一下即可免输码继承配对。</p>
+        <div class="tpl-actions">
+          <button id="optInheritPairBtn" type="button" class="primary">一键免输码继承配对</button>
+        </div>
+      </div>
       <p id="pairingStatus" class="status" hidden aria-live="polite"></p>
+    </section>
+
+    <!-- AI model tier & cost-saving preferences (v4.2.3) -->
+    <section id="aiModelPrefsSection" class="card" aria-labelledby="aiModelPrefsTitle">
+      <div class="row-between">
+        <h2 id="aiModelPrefsTitle">AI 模型分档与省钱策略</h2>
+        <button id="aiModelsRefreshBtn" type="button">拉取路由器模型列表</button>
+      </div>
+      <p class="hint">将轻问答、摘要等轻量任务与网页监控规则生成、改版自愈等重任务分档路由，既提速又省 Token。</p>
+      <p id="aiModelsFetchStatus" class="status" hidden aria-live="polite"></p>
+
+      <div class="model-pref-grid">
+        <div class="model-pref-item">
+          <label class="model-pref-label" for="fastModelSelect">极速省钱档（轻问答 / 摘要 / 快速诊断）</label>
+          <div class="model-pref-controls">
+            <select id="fastModelSelect" class="model-select" aria-label="极速省钱档模型选择">
+              <option value="">cairn-fast（自动极速档）</option>
+            </select>
+            <input id="fastModelInput" class="model-input" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="留空使用 cairn-fast，或手动填写模型 ID">
+          </div>
+        </div>
+
+        <div class="model-pref-item">
+          <label class="model-pref-label" for="strongModelSelect">强力推理档（网页监控规则生成 / 改版自愈 / 复杂诊断）</label>
+          <div class="model-pref-controls">
+            <select id="strongModelSelect" class="model-select" aria-label="强力推理档模型选择">
+              <option value="">cairn-strong（自动强力档）</option>
+            </select>
+            <input id="strongModelInput" class="model-input" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="留空使用 cairn-strong，或手动填写模型 ID">
+          </div>
+        </div>
+      </div>
+
+      <label class="switch model-thinking-row">
+        <input id="fastDisableThinkingToggle" type="checkbox" checked>
+        <span>极速档默认关闭深度思考（减少轻任务延迟与思考 Token 消耗）</span>
+      </label>
+
+      <div class="model-pref-actions">
+        <button id="aiModelPrefsSaveBtn" type="button" class="primary">保存模型偏好</button>
+        <button id="aiModelPrefsResetBtn" type="button">恢复默认</button>
+      </div>
+      <p id="aiModelPrefsStatus" class="status" hidden aria-live="polite"></p>
+      <p id="aiModelPrefsError" class="error" role="alert" hidden></p>
     </section>
 
     <!-- Theme preference (auto / light / dark) -->
@@ -109,7 +159,7 @@
       </div>
       <p class="hint">适合 24 小时开机的电脑：打开后，路由器可以请这台电脑在后台标签页打开下面已允许的官方后台页面，读出页面上的数字交回路由器。</p>
       <ul class="hint rules">
-        <li>只打开扩展内置白名单里的页面，路由器只能指定模板，不能给网址或脚本。</li>
+        <li>只打开插件内置白名单里的页面，路由器只能指定模板，不能给网址或脚本。</li>
         <li>只看不改：只点模板里写死的查看类控件（比如把时间范围切到“今天”），不充值、不编辑、不提交、不导出，不填写任何内容，不读 Cookie 和密码；读完立刻关掉标签页，最长 60 秒。</li>
         <li>碰到登录页或人机验证就停下报告，不重试、不自动登录。</li>
         <li>读数只交给局域网里的路由器，不上传其它地方。</li>
@@ -128,7 +178,7 @@
       <h2 id="siteTitle">允许交互查看的站点</h2>
       <p class="hint">允许后，路由器上的 AI 可以请这台电脑在该站点内只读查看：在站内允许查看的页面之间切换，点 Tab、下拉、筛选、展开、翻页这类查看控件，读出页面文字。同样受上面“常驻模式”开关控制，默认都不允许，随时可以撤销。</p>
       <ul class="hint rules">
-        <li>只在扩展内置的站点和页面范围内，跳出站点或进到 API Key、充值、设置等页面立即停止。</li>
+        <li>只在插件内置的站点和页面范围内，跳出站点或进到 API Key、充值、设置等页面立即停止。</li>
         <li>充值、删除、创建、编辑、导出、退出登录等按钮一律拒绝，不输入文字、不提交表单。</li>
         <li>回传前去掉 API Key、卡号、手机号、邮箱等敏感内容，页面文字按不可信数据交给路由器。</li>
       </ul>
@@ -142,9 +192,9 @@
       <ul class="hint rules">
         <li>只能在后台打开和读取下面允许的网站，打开时去掉网址里的查询参数；程序默认只能读它自己打开的标签页，你自己开的标签页要在该网站上单独勾选才可读。</li>
         <li>只读：不点击、不输入、不提交，不运行程序给的脚本，不读 Cookie、存储、密码和输入框里的内容。</li>
-        <li>浏览器内部页、扩展页、路由器后台、密码管理、支付页面，以及退出登录、导出、下载、删除、密钥这类地址一律拒绝。</li>
+        <li>浏览器内部页、插件页、路由器后台、密码管理、支付页面，以及退出登录、导出、下载、删除、密钥这类地址一律拒绝。</li>
         <li>截图是当前画面原样，不做脱敏；只截在前台显示的标签页。</li>
-        <li>每个程序最多同时开 5 个标签页，30 分钟不用自动关闭；读取时扩展图标显示“读”。</li>
+        <li>每个程序最多同时开 5 个标签页，30 分钟不用自动关闭；读取时插件图标显示“读”。</li>
         <li>访问记录只记时间、程序、动作、网站和结果，不记页面内容，最近 200 条可在下方“外部程序访问记录”查看。</li>
       </ul>
       <form id="openApiAdd" class="add-row">

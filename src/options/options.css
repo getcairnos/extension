@@ -309,3 +309,69 @@ button.danger-btn:hover:not(:disabled) {
   font-weight: 600;
   box-shadow: var(--shadow-card);
 }
+
+/* AI model tier preferences card (v4.2.3, token-only colors) */
+.model-pref-grid {
+  display: grid;
+  gap: 10px;
+}
+
+.model-pref-item {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card-alt);
+}
+
+.model-pref-label {
+  font-size: var(--text-action);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.model-pref-controls {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr);
+  gap: 8px;
+}
+
+@media (max-width: 560px) {
+  .model-pref-controls {
+    grid-template-columns: 1fr;
+  }
+}
+
+.model-select,
+.model-input {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  height: var(--h-btn);
+  font: inherit;
+  font-size: var(--text-action);
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--input-bg);
+  color: var(--text);
+  transition: border-color 0.14s ease;
+}
+
+.model-select:focus,
+.model-input:focus {
+  border-color: var(--primary);
+  outline: none;
+}
+
+.model-thinking-row {
+  padding-top: 2px;
+}
+
+.model-pref-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}

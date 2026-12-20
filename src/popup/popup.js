@@ -14,14 +14,10 @@ import {
 } from "../lib/host.js";
 import { effectiveMuteState, loadNotifPrefs, saveNotifPrefs } from "../lib/notif-prefs.js";
 import {
-  addCleanerSelector,
-  buildCleanerCss,
-  clearCleanerRules,
-  loadCleanerRules,
-  removeCleanerSelector,
-  setCleanerEnabled,
-  syncCleanerForTab,
-} from "../lib/page-cleaner.js";
+  evaluateMonitorBaseStatus,
+  loadFeatureState,
+  setFeatureEnabled,
+} from "../lib/feature-hub.js";
 import {
   isPendingPairActive,
   loadPendingPair,
@@ -53,6 +49,7 @@ import {
 } from "../lib/monitor-recipe.js";
 import { extractInPageForMonitor, MONITOR_AUTH_ALERTS_KEY } from "../lib/monitor-runner.js";
 import {
+  checkRouterPluginStatus,
   defaultClientName,
   deleteMonitorRecipe,
   dismissNotification,
@@ -69,16 +66,20 @@ import {
   guardPreflight,
   importMonitorRecipes,
   inspectDomain,
+  installRouterPlugin,
   loadLastRouterOrigin,
   loadPairing,
   normalizePairingRole,
   RouterError,
   saveMonitorRecipe,
   savePairing,
-  sendAiChat,
   setDomainExit,
+  startRouterPlugin,
   undoChange,
 } from "../lib/router-api.js";
+import { sendUntrustedAiBusChat } from "../lib/ai-bus.js";
+import { formatReadableError, formatReadableText } from "../lib/readable-text.js";
+import { executeInheritPairing, probeLocalDesktopPairing } from "../lib/local-pairing.js";
 import {
   enableWebRTCProtection,
   readWebRTCProtectionState,
@@ -114,6 +115,9 @@ const ui = {
   monitorRepairedRecipe: null,
   monitorTemplates: [],
   monitorTemplatesLoaded: false,
+  featureState: { "web-monitor": true },
+  monitorBaseStatus: null,
+  todayAiRequests: 0,
 };
 
 function show(view) {
@@ -145,8 +149,9 @@ function showState(text, { retry = false, repair = false } = {}) {
 function setError(id, msg) {
   const el = $(id);
   if (!el) return;
-  el.textContent = msg || "";
-  el.hidden = !msg;
+  const text = msg ? formatReadableError(msg, "") : "";
+  el.textContent = text;
+  el.hidden = !text;
 }
 
 function busy(btn, on) {
@@ -190,6 +195,17 @@ $("openSettingsBtn").addEventListener("click", () => {
     chrome.runtime.openOptionsPage();
   }
 });
+
+if ($("siteDetailToggleBtn")) {
+  $("siteDetailToggleBtn").addEventListener("click", () => {
+    const card = $("siteCard");
+    if (!card) return;
+    const nextOpen = card.hidden;
+    card.hidden = !nextOpen;
+    $("siteDetailToggleBtn").setAttribute("aria-expanded", nextOpen ? "true" : "false");
+    $("siteDetailToggleBtn").textContent = nextOpen ? "收起 ⌄" : "详情 ›";
+  });
+}
 
 $("openSidePanelBtn").addEventListener("click", () => openSidePanel({ diagnose: false }));
 $("pairSidePanelBtn").addEventListener("click", () => openSidePanel({ diagnose: false }));
@@ -466,6 +482,85 @@ function renderPendingPairState(pending) {
   $("quickWaitBox").hidden = false;
 }
 
+let localInheritCandidate = null;
+
+async function probeInheritPairingCandidate() {
+  const card = $("inheritPairCard");
+  if (!card) return;
+  localInheritCandidate = null;
+  card.hidden = true;
+  setError("inheritPairError", "");
+  if ($("inheritPairStatus")) $("inheritPairStatus").hidden = true;
+  try {
+    const res = await probeLocalDesktopPairing();
+    if (res && res.available && res.paired && res.routerOrigin && res.supportsInheritPairing !== false) {
+      localInheritCandidate = res;
+      if ($("inheritPairDesc")) {
+        const hostLabel = res.routerOrigin.replace(/^https?:\/\//, "");
+        $("inheritPairDesc").textContent = `检测到本机电脑助手已连接 ${hostLabel}，点击即可在电脑托盘一键确认并签发独立分账令牌，免输 8 位配对码。`;
+      }
+      card.hidden = false;
+    }
+  } catch {
+    card.hidden = true;
+  }
+}
+
+if ($("inheritPairBtn")) {
+  $("inheritPairBtn").addEventListener("click", () => {
+    setError("inheritPairError", "");
+    const btn = $("inheritPairBtn");
+    const statusEl = $("inheritPairStatus");
+    const origin = (localInheritCandidate && localInheritCandidate.routerOrigin) || "";
+    if (!origin) {
+      setError("inheritPairError", "未检测到已配对的本机电脑助手，请使用下方免码申请");
+      return;
+    }
+    const name = ($("quickNameInput") && $("quickNameInput").value.trim()) || "";
+    busy(btn, true);
+    if (statusEl) {
+      statusEl.textContent = "正在申请访问局域网路由器权限…";
+      statusEl.hidden = false;
+    }
+    // Synchronously request site permission inside the click gesture before any await (MV3 requirement).
+    const permPromise =
+      typeof chrome !== "undefined" && chrome.permissions && typeof chrome.permissions.request === "function"
+        ? chrome.permissions.request({ origins: [origin + "/*"] })
+        : Promise.resolve(true);
+    permPromise
+      .then(async (granted) => {
+        if (!granted) {
+          if (statusEl) statusEl.hidden = true;
+          setError("inheritPairError", "需要允许访问该路由器地址才能完成配对，请再点一次并选择允许");
+          return;
+        }
+        if (statusEl) {
+          statusEl.textContent = "已向本机电脑助手发起请求，请在电脑托盘弹窗点「确认」…";
+          statusEl.hidden = false;
+        }
+        const res = await executeInheritPairing({
+          routerOrigin: origin,
+          clientName: name,
+          explicitName: Boolean(name),
+        });
+        if (res && res.ok) {
+          if (statusEl) {
+            statusEl.textContent = "继承配对成功，正在进入主界面…";
+            statusEl.hidden = false;
+          }
+          await refresh();
+        }
+      })
+      .catch((err) => {
+        if (statusEl) statusEl.hidden = true;
+        setError("inheritPairError", (err && err.message) || "一键继承配对失败，可改用下方免码授权");
+      })
+      .finally(() => {
+        busy(btn, false);
+      });
+  });
+}
+
 function renderPairForm(prefill, pending = null) {
   const initial = prefill || (pending && pending.routerOrigin) || ui.lastRouterOrigin || ui.defaultRouterOrigin || "";
   $("quickRouterInput").value = initial;
@@ -475,6 +570,7 @@ function renderPairForm(prefill, pending = null) {
   renderNotifications(null);
   renderPendingPairState(pending);
   show("pairView");
+  probeInheritPairingCandidate();
 }
 
 $("quickPairBtn").addEventListener("click", () => {
@@ -701,6 +797,58 @@ function renderSiteCard(cardData, inspectRes, consistency) {
   pill.className = `status-pill ${pillTone}`;
   $("statusPillText").textContent = compactStatusBadge(cardData.statusBadge || "");
 
+  // Update 1-line compact network status capsule bar & anomaly CTA highlight
+  const summaryDot = $("siteSummaryDot");
+  const summaryTextEl = $("siteSummaryText");
+  const exitSummaryLine = cardData.lineText || compactStatusBadge(cardData.statusBadge || "") || "已连接";
+  const latStr =
+    viewMode === "overseas" && Number((slot && slot.latency_ms) || 0) > 0
+      ? ` · ${Math.round(Number(slot.latency_ms))}ms`
+      : "";
+  const compactSummary = `${cardData.domain || ui.host || "当前页面"} · ${exitSummaryLine}${latStr}`;
+  if (summaryDot) summaryDot.className = `site-summary-dot ${pillTone}`;
+  if (summaryTextEl) {
+    summaryTextEl.textContent = compactSummary;
+    summaryTextEl.title = compactSummary;
+  }
+  const exitGuardPill = $("exitGuardPill");
+  if (exitGuardPill) {
+    if (viewMode === "domestic" || viewMode === "local") {
+      exitGuardPill.textContent = "本地直连";
+      exitGuardPill.className = "guard-pill muted";
+    } else if (slot && slot.pinned) {
+      exitGuardPill.textContent = "🔒 固定出口护航";
+      exitGuardPill.className = "guard-pill ok";
+    } else if (pillTone === "warn" || pillTone === "error") {
+      exitGuardPill.textContent = "出口需关注";
+      exitGuardPill.className = `guard-pill ${pillTone === "error" ? "bad" : "warn"}`;
+    } else {
+      exitGuardPill.textContent = "安全出口在线";
+      exitGuardPill.className = "guard-pill ok";
+    }
+  }
+  const dlpGuardPill = $("dlpGuardPill");
+  if (dlpGuardPill) {
+    const dlpMode = String((ui.dlpPolicy && ui.dlpPolicy.mode) || "auto_mask");
+    if (dlpMode === "off" || dlpMode === "disabled") {
+      dlpGuardPill.textContent = "DLP 脱敏已暂停";
+      dlpGuardPill.className = "guard-pill muted";
+    } else if (dlpMode === "warn_only") {
+      dlpGuardPill.textContent = "DLP 仅提醒";
+      dlpGuardPill.className = "guard-pill warn";
+    } else if (dlpMode === "strict_block") {
+      dlpGuardPill.textContent = "🛡️ DLP 严格拦截中";
+      dlpGuardPill.className = "guard-pill ok";
+    } else {
+      dlpGuardPill.textContent = "🛡️ DLP 可逆脱敏护航";
+      dlpGuardPill.className = "guard-pill ok";
+    }
+  }
+  if ($("diagActionBtn")) {
+    const isAnomaly = pillTone === "warn" || pillTone === "error";
+    $("diagActionBtn").classList.toggle("warn-cta", isAnomaly);
+  }
+
   // Row 1: Exit line + IP (single occurrence) + Copy + Latency
   const lineText = cardData.lineText || "—";
   $("exitLineText").textContent = lineText;
@@ -827,7 +975,7 @@ function renderSiteCard(cardData, inspectRes, consistency) {
   if (allowSwitch && inspectRes) {
     renderTargets(inspectRes);
   }
-  $("cleanerSection").hidden = !ui.host;
+  applyFeatureVisibility();
 
   show("routeView");
 }
@@ -1016,104 +1164,138 @@ $("reloadBtn").addEventListener("click", () => {
   window.close();
 });
 
-// ---------- pure-white on-demand page element cleaner (inside More Tools) ----------
+// ---------- Web Monitor Toggle & Router Monitor Base Linkage (v4.3.0) ----------
 
-async function renderCleanerUI(host) {
-  setError("cleanerError", "");
-  $("cleanerStatus").hidden = true;
-  if (!host) return;
-  const rules = await loadCleanerRules(host);
-  const listEl = $("cleanerSelectorList");
-  listEl.replaceChildren();
-  for (const sel of rules.selectors) {
-    const tag = document.createElement("span");
-    tag.className = "cleaner-tag";
-    const code = document.createElement("code");
-    code.textContent = sel;
-    code.title = sel;
-    const rm = document.createElement("button");
-    rm.type = "button";
-    rm.textContent = "×";
-    rm.title = "删除该选择器";
-    rm.addEventListener("click", async () => {
-      const prevCss = buildCleanerCss(rules.selectors);
-      await removeCleanerSelector(host, sel);
-      if (ui.tab && typeof ui.tab.id === "number") {
-        await syncCleanerForTab(ui.tab.id, host, prevCss);
-      }
-      await renderCleanerUI(host);
-    });
-    tag.append(code, rm);
-    listEl.appendChild(tag);
-  }
-  const hasRules = rules.selectors.length > 0;
-  $("cleanerToggleBtn").textContent = rules.enabled ? "暂停净化" : "开启净化";
-  $("cleanerToggleBtn").disabled = !hasRules;
-  $("cleanerClearBtn").disabled = !hasRules;
-  if (hasRules) {
-    $("cleanerStatus").textContent = rules.enabled
-      ? `已启用 ${rules.selectors.length} 条自定义净化选择器`
-      : `已保存 ${rules.selectors.length} 条选择器（当前已暂停）`;
-    $("cleanerStatus").hidden = false;
+function applyFeatureVisibility() {
+  const monitorOn = Boolean(ui.featureState && ui.featureState["web-monitor"]);
+  const toggle = $("monitorEnableToggle");
+  if (toggle) toggle.checked = monitorOn;
+  if ($("monitorBody")) $("monitorBody").hidden = !monitorOn;
+  if ($("monitorDisabledHint")) $("monitorDisabledHint").hidden = monitorOn;
+  if ($("monitorCreateBtn")) $("monitorCreateBtn").hidden = !monitorOn;
+  if ($("monitorAuthBanner")) {
+    $("monitorAuthBanner").hidden = !monitorOn || !ui.pairing || (ui.monitorAuthAlerts || []).length === 0;
   }
 }
 
-async function handleAddCleanerSelector() {
-  if (!ui.host) return;
-  setError("cleanerError", "");
-  const input = $("cleanerSelectorInput");
-  const cur = await loadCleanerRules(ui.host);
-  const prevCss = buildCleanerCss(cur.selectors);
-  const added = await addCleanerSelector(ui.host, input.value);
-  if (!added.ok) {
-    setError("cleanerError", added.error || "添加失败");
+if ($("monitorEnableToggle")) {
+  $("monitorEnableToggle").addEventListener("change", async () => {
+    const nextEnabled = Boolean($("monitorEnableToggle").checked);
+    const res = await setFeatureEnabled("web-monitor", nextEnabled);
+    if (res && res.ok) {
+      ui.featureState = res.state;
+      applyFeatureVisibility();
+      if (nextEnabled) {
+        checkMonitorBaseStatus();
+        loadMonitorDashboard();
+      }
+    }
+  });
+}
+
+function renderMonitorBaseBar(status) {
+  ui.monitorBaseStatus = status || null;
+  const bar = $("monitorBaseBar");
+  const readyPill = $("monitorBaseReadyPill");
+  const textEl = $("monitorBaseText");
+  const btn = $("monitorBaseActionBtn");
+  const msgEl = $("monitorBaseMsg");
+  if (!bar) return;
+
+  if (!status || status.state === "running") {
+    bar.hidden = true;
+    if (readyPill) {
+      readyPill.hidden = !(status && status.state === "running");
+      readyPill.title = (status && status.label) || "";
+    }
     return;
   }
-  input.value = "";
-  if (ui.tab && typeof ui.tab.id === "number") {
-    const syncRes = await syncCleanerForTab(ui.tab.id, ui.host, prevCss);
-    if (!syncRes.ok && syncRes.error) setError("cleanerError", syncRes.error);
+
+  if (readyPill) readyPill.hidden = true;
+  if (textEl) textEl.textContent = status.label || "路由器监控底座未就绪";
+  if (btn) {
+    btn.textContent = status.actionLabel || "前往应用市场查看";
+    btn.hidden = !status.actionLabel;
   }
-  await renderCleanerUI(ui.host);
+  if (msgEl) {
+    msgEl.textContent = "";
+    msgEl.hidden = true;
+  }
+  bar.hidden = false;
 }
 
-$("cleanerAddBtn").addEventListener("click", handleAddCleanerSelector);
-$("cleanerSelectorInput").addEventListener("keydown", (ev) => {
-  if (ev.key === "Enter") {
-    ev.preventDefault();
-    handleAddCleanerSelector();
+async function checkMonitorBaseStatus() {
+  if (!ui.pairing || !ui.featureState || !ui.featureState["web-monitor"]) return;
+  try {
+    const res = await checkRouterPluginStatus("native-web-monitor");
+    const status = evaluateMonitorBaseStatus(res.handshake, "native-web-monitor");
+    renderMonitorBaseBar(status);
+  } catch {
+    renderMonitorBaseBar(null);
   }
-});
+}
 
-$("cleanerToggleBtn").addEventListener("click", async () => {
-  if (!ui.host) return;
-  setError("cleanerError", "");
-  const cur = await loadCleanerRules(ui.host);
-  const prevCss = buildCleanerCss(cur.selectors);
-  await setCleanerEnabled(ui.host, !cur.enabled);
-  if (ui.tab && typeof ui.tab.id === "number") {
-    const syncRes = await syncCleanerForTab(ui.tab.id, ui.host, prevCss);
-    if (!syncRes.ok && syncRes.error) setError("cleanerError", syncRes.error);
-  }
-  await renderCleanerUI(ui.host);
-});
-
-$("cleanerClearBtn").addEventListener("click", async () => {
-  if (!ui.host) return;
-  setError("cleanerError", "");
-  const cleared = await clearCleanerRules(ui.host);
-  if (ui.tab && typeof ui.tab.id === "number" && cleared.prevCss) {
-    await syncCleanerForTab(ui.tab.id, ui.host, cleared.prevCss);
-  }
-  await renderCleanerUI(ui.host);
-});
+if ($("monitorBaseActionBtn")) {
+  $("monitorBaseActionBtn").addEventListener("click", async () => {
+    const status = ui.monitorBaseStatus;
+    const btn = $("monitorBaseActionBtn");
+    const msgEl = $("monitorBaseMsg");
+    if (!status) return;
+    if (!status.canAutoAction) {
+      openRouterPage({ target_tab: "plugins", target_sub_tab: "market" });
+      return;
+    }
+    busy(btn, true);
+    if (msgEl) {
+      msgEl.textContent = status.state === "stopped" ? "正在启动路由器监控底座…" : "正在从官方应用市场安装并启动 24×7 监控底座…";
+      msgEl.hidden = false;
+    }
+    try {
+      const res =
+        status.state === "stopped"
+          ? await startRouterPlugin("native-web-monitor")
+          : await installRouterPlugin("native-web-monitor");
+      if (res && res.ok) {
+        if (msgEl) {
+          const receiptSummary =
+            (res.whitebox_receipt && res.whitebox_receipt.summary) ||
+            "路由器 24×7 监控底座已 3 秒静默装好并启动，正在刷新列表…";
+          msgEl.textContent = receiptSummary;
+          msgEl.hidden = false;
+        }
+        await checkMonitorBaseStatus();
+        await loadMonitorDashboard();
+      } else if (res && res.needsAdminAuth) {
+        if (msgEl) {
+          msgEl.textContent = "当前为普通成员令牌，安装路由器底座需管理员授权。";
+          msgEl.hidden = false;
+        }
+      } else if (msgEl) {
+        msgEl.textContent = formatReadableError(res && res.error, "启用监控底座失败，请前往路由器应用市场操作");
+        msgEl.hidden = false;
+      }
+    } catch (err) {
+      if (msgEl) {
+        msgEl.textContent = formatReadableError(err, "连接路由器失败，请稍后重试");
+        msgEl.hidden = false;
+      }
+    } finally {
+      busy(btn, false);
+    }
+  });
+}
 
 // ---------- this device's AI usage today (inside More Tools) ----------
 
 function renderAiUsage(view) {
   const hint = formatUsageSummaryHint(view);
-  $("moreToolsUsageHint").textContent = hint;
-  $("moreToolsUsageHint").hidden = !hint;
+  if ($("statsUsageHint")) {
+    $("statsUsageHint").textContent = hint;
+    $("statsUsageHint").hidden = !hint;
+  }
+
+  const parsedReqs = view && view.ok ? parseInt(String(view.requests || "0").replace(/[^\d]/g, ""), 10) || 0 : 0;
+  ui.todayAiRequests = parsedReqs;
 
   $("aiUsageNumbers").hidden = !view.ok;
   $("aiUsagePartial").hidden = !(view.ok && view.partial);
@@ -1131,7 +1313,7 @@ function renderAiUsage(view) {
 
 async function loadAiUsage() {
   if (!ui.pairing) {
-    $("moreToolsUsageHint").hidden = true;
+    if ($("statsUsageHint")) $("statsUsageHint").hidden = true;
     return;
   }
   renderAiUsage({ ok: false, reason: "正在读取本机今天的 AI 用量…", meta: "" });
@@ -1140,7 +1322,7 @@ async function loadAiUsage() {
     renderAiUsage(describeAiUsage(res));
   } catch (err) {
     if (err instanceof RouterError && err.status === 401) {
-      $("moreToolsUsageHint").hidden = true;
+      if ($("statsUsageHint")) $("statsUsageHint").hidden = true;
       return;
     }
     renderAiUsage(describeAiUsage(null, err));
@@ -1221,7 +1403,6 @@ async function loadRoute({ keepReceipt = false } = {}) {
     });
     renderSiteCard(cardData, res, consistency);
     await checkSlowHint();
-    await renderCleanerUI(ui.host);
     await reportToBadge(res);
 
     if (cardData.viewMode === "overseas" && (!ui.webrtcStatus || !ui.webrtcStatus.policyProtected)) {
@@ -1296,10 +1477,17 @@ async function start() {
     .catch(() => {});
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   ui.tab = tab || null;
+  ui.featureState = await loadFeatureState().catch(() => ({
+    "web-monitor": true,
+  }));
+  applyFeatureVisibility();
   await syncMutePrefUI();
   syncNotifications();
   loadAiUsage();
-  loadMonitorDashboard();
+  if (ui.featureState["web-monitor"]) {
+    checkMonitorBaseStatus();
+    loadMonitorDashboard();
+  }
   await loadRoute();
 }
 
@@ -1583,8 +1771,12 @@ $("monitorGenerateBtn").addEventListener("click", async () => {
       clientId,
       mode,
     });
-    const aiRes = await sendAiChat({ message: prompt });
-    const replyText = String((aiRes && (aiRes.reply || aiRes.content || aiRes.message)) || "");
+    const aiRes = await sendUntrustedAiBusChat({
+      message: prompt,
+      taskType: "monitor_generate",
+      pageContext: { host: ui.host || "", url: (ui.monitorSample && ui.monitorSample.url) || "" },
+    });
+    const replyText = formatReadableText(aiRes, { fallback: "" });
     const parsed = parseRecipeFromAiReply(replyText, {
       url: ui.monitorSample.url,
       visibility,
@@ -1738,8 +1930,12 @@ async function startMonitorRepair(recipe) {
 
     statusEl.textContent = "2/3 正在调用 AI 修复失效选择器（仅替换 extract 字段）…";
     const prompt = buildMonitorRepairPrompt({ recipe, sample });
-    const aiRes = await sendAiChat({ message: prompt });
-    const replyText = String((aiRes && (aiRes.reply || aiRes.content || aiRes.message)) || "");
+    const aiRes = await sendUntrustedAiBusChat({
+      message: prompt,
+      taskType: "monitor_repair",
+      pageContext: { host: ui.host || "" },
+    });
+    const replyText = formatReadableText(aiRes, { fallback: "" });
     const merged = mergeRepairedExtractFromAiReply(recipe, replyText);
     if (!merged.ok) {
       throw new Error(`AI 修复结果校验未通过：${merged.errors.join("；")}`);
@@ -1849,7 +2045,7 @@ function switchMonitorToolsTab(tabKey) {
   setMonitorToolsFeedback({});
 }
 
-for (const btn of document.querySelectorAll(".monitor-seg-btn")) {
+for (const btn of document.querySelectorAll("[data-monitor-tab]")) {
   btn.addEventListener("click", () => {
     const key = btn.dataset.monitorTab || "templates";
     switchMonitorToolsTab(key);

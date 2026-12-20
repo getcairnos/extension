@@ -1,15 +1,12 @@
 import { jumpURL } from "../lib/host.js";
 import {
-  buildFailClosedPreflight,
-  findHighRiskGroup,
   GUARD_ALLOW_ONCE_KEY,
   normalizeDomain,
-  parseGuardLocationTarget,
   pruneLocalAllowOnce,
   reasonTitleForPreflight,
-  shouldInterceptPreflight,
 } from "../lib/preflight-guard.js";
-import { guardAllowOnce, guardLock, guardPreflight, loadPairing, undoChange } from "../lib/router-api.js";
+import { guardAllowOnce, guardLock, loadPairing, undoChange } from "../lib/router-api.js";
+import { formatReadableError } from "../lib/readable-text.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -23,8 +20,9 @@ const state = {
 
 function showError(msg) {
   const el = $("guardError");
-  el.textContent = msg || "";
-  el.hidden = !msg;
+  const text = msg ? formatReadableError(msg, "") : "";
+  el.textContent = text;
+  el.hidden = !text;
 }
 
 function setButtonsDisabled(disabled) {
@@ -43,8 +41,8 @@ async function grantLocalAllowOnce(domain, ttlSec = 600) {
 }
 
 async function init() {
-  const parsedLoc = parseGuardLocationTarget(window.location.search, window.location.hash);
-  const token = parsedLoc.token || "";
+  const params = new URLSearchParams(window.location.search);
+  const token = params.get("k") || "";
   state.pairing = await loadPairing();
 
   if (token) {
@@ -57,43 +55,10 @@ async function init() {
     }
   }
   if (!state.domain) {
-    state.domain = parsedLoc.domain || "";
+    state.domain = normalizeDomain(params.get("domain") || "");
   }
   if (!state.targetUrl) {
-    state.targetUrl = parsedLoc.targetUrl || "";
-  }
-
-  // Synchronous MV3 DNR redirect path: browser redirected main_frame to guard.html?url=...
-  // BEFORE sending any packet to the remote host. Run live preflight here (Fail-Closed on error).
-  if (!state.preflight && state.domain) {
-    const grp = findHighRiskGroup(state.domain);
-    $("guardTitle").textContent = "正在执行发包前出口安全预检…";
-    $("guardMessage").textContent = `已暂缓向 ${state.domain} 发起连接，正在向路由器核验固定出口状态…`;
-    $("targetDomain").textContent = state.domain;
-    setButtonsDisabled(true);
-    try {
-      const pf = await guardPreflight(state.domain, {
-        relatedDomains: grp ? grp.domains : [],
-        highRiskHint: !!grp,
-        serviceGroup: grp ? grp.name : "",
-      });
-      if (!shouldInterceptPreflight(pf, { strictHighRisk: true })) {
-        await chrome.runtime.sendMessage({
-          type: "guard_verified_allow",
-          domain: state.domain,
-          ttlSec: 60,
-        }).catch(() => {});
-        if (state.targetUrl) {
-          window.location.replace(state.targetUrl);
-          return;
-        }
-      }
-      state.preflight = pf;
-    } catch (err) {
-      state.preflight = buildFailClosedPreflight(state.domain, err, { group: grp });
-    } finally {
-      setButtonsDisabled(false);
-    }
+    state.targetUrl = String(params.get("url") || "");
   }
 
   const pf = state.preflight || {};
@@ -138,23 +103,11 @@ async function init() {
     $("lockOptionRow").hidden = false;
   }
 
-  // For IP drift, residential outage, or Fail-Closed preflight failure, hide "lock" button to
-  // respect the fixed-exit-IP rule and Fail-Closed boundary. When the router is unreachable or
-  // pairing expired, also hide allowOnceBtn to avoid presenting an always-failing action.
-  if (
-    reasonCode === "ip_drifted" ||
-    reasonCode === "residential_down" ||
-    reasonCode === "preflight_failed" ||
-    reasonCode === "auth_expired"
-  ) {
+  // For IP drift or residential outage on an already-locked site, hide "lock" button to respect
+  // the fixed-exit-IP rule (never switch landing IP automatically).
+  if (reasonCode === "ip_drifted" || reasonCode === "residential_down") {
     $("lockAndOpenBtn").hidden = true;
     $("lockOptionRow").hidden = true;
-    if (reasonCode === "preflight_failed" || reasonCode === "auth_expired") {
-      if ($("allowOnceBtn")) $("allowOnceBtn").hidden = true;
-      if ($("openRouterBtn")) {
-        $("openRouterBtn").textContent = reasonCode === "auth_expired" ? "前往路由器检查/重新配对" : "前往路由器排查连接";
-      }
-    }
   } else if (!pf.suggested_residential) {
     $("lockAndOpenBtn").textContent = "去路由器添加海外住宅线路";
   }
@@ -165,8 +118,8 @@ $("lockAndOpenBtn").addEventListener("click", async () => {
   const pf = state.preflight || {};
   if (!pf.suggested_residential) {
     const url = jumpURL(state.pairing && state.pairing.routerOrigin, {
-      target_tab: "slots",
-      target_selector: "#slotTableView",
+      target_tab: "proxies",
+      target_selector: "#proxiesCard",
     });
     if (url) chrome.tabs.create({ url });
     return;
@@ -186,9 +139,8 @@ $("lockAndOpenBtn").addEventListener("click", async () => {
     const count = Array.isArray(res.locked_domains) ? res.locked_domains.length : 1;
     $("receiptText").textContent = `已将 ${state.domain} 等 ${count} 个域名锁定至固定出口“${res.target_slot_label || res.target_outbound}”，并刷新路由器 DNS 缓存。`;
     $("receiptBox").hidden = false;
-    // Notify background to refresh protected list cache and grant verified pass for the newly locked domain.
-    await chrome.runtime.sendMessage({ type: "guard_refresh_protected" }).catch(() => {});
-    await chrome.runtime.sendMessage({ type: "guard_verified_allow", domain: state.domain, ttlSec: 60 }).catch(() => {});
+    // Notify background to refresh protected list cache.
+    chrome.runtime.sendMessage({ type: "guard_refresh_protected" }).catch(() => {});
     if (state.targetUrl) {
       setTimeout(() => {
         window.location.replace(state.targetUrl);
@@ -207,11 +159,11 @@ $("allowOnceBtn").addEventListener("click", async () => {
   try {
     await guardAllowOnce(state.domain, 600);
     await grantLocalAllowOnce(state.domain, 600);
-    await chrome.runtime.sendMessage({ type: "guard_allow_once", domain: state.domain, ttlSec: 600 }).catch(() => {});
     if (state.targetUrl) {
       window.location.replace(state.targetUrl);
     }
   } catch (err) {
+    // Even if router call fails transiently, allow local fallback only if user explicitly confirmed.
     showError(err && err.message ? err.message : "临时放行请求失败");
     setButtonsDisabled(false);
   }

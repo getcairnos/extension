@@ -14,7 +14,14 @@ import {
 } from "../lib/resident-state.js";
 import { originsToRelease, RESIDENT_SITES, RESIDENT_TEMPLATES, siteOriginsToRelease } from "../lib/resident-templates.js";
 import {
+  AI_MODEL_PREFS_KEY,
+  loadAiModelPrefs,
+  resetAiModelPrefs,
+  saveAiModelPrefs,
+} from "../lib/ai-bus.js";
+import {
   fetchExtStatus,
+  fetchRouterModels,
   forgetPairing,
   formatRoleLabel,
   isMemberRole,
@@ -23,6 +30,8 @@ import {
   renameSelfPairing,
   savePairing,
 } from "../lib/router-api.js";
+import { executeInheritPairing, probeLocalDesktopPairing } from "../lib/local-pairing.js";
+import { formatReadableError, formatReadableText } from "../lib/readable-text.js";
 import {
   disableWebRTCProtection,
   enableWebRTCProtection,
@@ -51,8 +60,9 @@ let currentPairing = null;
 function setPairingStatus(msg) {
   const el = $("pairingStatus");
   if (!el) return;
-  el.textContent = msg || "";
-  el.hidden = !msg;
+  const text = msg ? formatReadableText(msg, { fallback: "" }) : "";
+  el.textContent = text;
+  el.hidden = !text;
 }
 
 function closeRenameSelfBox() {
@@ -97,11 +107,83 @@ async function refreshPairingRoleFromRouter() {
   }
 }
 
+let optInheritCandidate = null;
+
+async function probeOptionsInheritPairing() {
+  const box = $("optInheritPairBox");
+  if (!box) return;
+  optInheritCandidate = null;
+  box.hidden = true;
+  try {
+    const res = await probeLocalDesktopPairing();
+    if (res && res.available && res.paired && res.routerOrigin && res.supportsInheritPairing !== false) {
+      optInheritCandidate = res;
+      if ($("optInheritPairDesc")) {
+        const hostLabel = res.routerOrigin.replace(/^https?:\/\//, "");
+        $("optInheritPairDesc").textContent = `检测到本机电脑助手已连接 ${hostLabel}，点一下即可在托盘确认并免输码继承配对。`;
+      }
+      box.hidden = false;
+    }
+  } catch {
+    box.hidden = true;
+  }
+}
+
+if ($("optInheritPairBtn")) {
+  $("optInheritPairBtn").addEventListener("click", () => {
+    const btn = $("optInheritPairBtn");
+    const statusEl = $("pairingStatus");
+    const origin = (optInheritCandidate && optInheritCandidate.routerOrigin) || "";
+    if (!origin) return;
+    btn.disabled = true;
+    if (statusEl) {
+      statusEl.textContent = "正在请求访问局域网路由器权限…";
+      statusEl.hidden = false;
+    }
+    const permPromise =
+      typeof chrome !== "undefined" && chrome.permissions && typeof chrome.permissions.request === "function"
+        ? chrome.permissions.request({ origins: [origin + "/*"] })
+        : Promise.resolve(true);
+    permPromise
+      .then(async (granted) => {
+        if (!granted) {
+          if (statusEl) {
+            statusEl.textContent = "需要允许访问该路由器地址才能完成继承配对，请再点一次并选择允许";
+            statusEl.hidden = false;
+          }
+          return;
+        }
+        if (statusEl) {
+          statusEl.textContent = "已向本机电脑助手发起请求，请在电脑托盘点「确认」…";
+          statusEl.hidden = false;
+        }
+        const res = await executeInheritPairing({ routerOrigin: origin });
+        if (res && res.ok) {
+          if (statusEl) {
+            statusEl.textContent = "一键免输码继承配对成功！";
+            statusEl.hidden = false;
+          }
+          await renderPairingSection();
+        }
+      })
+      .catch((err) => {
+        if (statusEl) {
+          statusEl.textContent = (err && err.message) || "一键继承配对失败，请改用工具栏弹窗配对";
+          statusEl.hidden = false;
+        }
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+}
+
 async function renderPairingSection() {
   currentPairing = await loadPairing();
   const badge = $("pairingBadge");
   const pairedView = $("pairingPairedView");
   const unpairedHint = $("pairingUnpairedHint");
+  const inheritBox = $("optInheritPairBox");
   if (!currentPairing || !currentPairing.routerOrigin) {
     badge.textContent = "尚未配对";
     badge.className = "badge";
@@ -109,8 +191,10 @@ async function renderPairingSection() {
     pairedView.hidden = true;
     unpairedHint.hidden = false;
     closeRenameSelfBox();
+    probeOptionsInheritPairing();
     return;
   }
+  if (inheritBox) inheritBox.hidden = true;
   const host = currentPairing.routerOrigin.replace(/^https?:\/\//, "");
   badge.textContent = `已连接 ${host}`;
   badge.className = "badge ok";
@@ -188,6 +272,216 @@ $("forgetBtn").addEventListener("click", async () => {
   await renderPairingSection();
   setPairingStatus("已解除本机配对。若要让路由器上的配对记录也失效，请在管理页“终端配对与授权”中吊销。");
 });
+
+// ---------- AI model tier & cost-saving preferences (v4.2.3) ----------
+
+const FALLBACK_FAST_MODELS = [
+  { id: "gpt-4o-mini", label: "gpt-4o-mini（建议极速）" },
+  { id: "gemini-2.5-flash", label: "gemini-2.5-flash（建议极速）" },
+  { id: "qwen-turbo", label: "qwen-turbo（建议极速）" },
+  { id: "deepseek-chat", label: "deepseek-chat（建议极速）" },
+];
+
+const FALLBACK_STRONG_MODELS = [
+  { id: "claude-sonnet-4", label: "claude-sonnet-4（建议强力）" },
+  { id: "gpt-4.1", label: "gpt-4.1（建议强力）" },
+  { id: "gemini-2.5-pro", label: "gemini-2.5-pro（建议强力）" },
+  { id: "deepseek-reasoner", label: "deepseek-reasoner（建议强力）" },
+];
+
+let routerModelList = [];
+
+function setAiModelsFetchStatus(msg) {
+  const el = $("aiModelsFetchStatus");
+  if (!el) return;
+  const text = msg ? formatReadableText(msg, { fallback: "" }) : "";
+  el.textContent = text;
+  el.hidden = !text;
+}
+
+function setAiModelPrefsStatus(msg) {
+  const el = $("aiModelPrefsStatus");
+  if (!el) return;
+  const text = msg ? formatReadableText(msg, { fallback: "" }) : "";
+  el.textContent = text;
+  el.hidden = !text;
+}
+
+function populateModelSelect(selectEl, defaultLabel, fallbackList, currentValue) {
+  if (!selectEl) return;
+  const val = String(currentValue || "").trim();
+  const options = [{ value: "", label: defaultLabel }];
+  const seen = new Set([""]);
+
+  const sourceList = routerModelList.length > 0 ? routerModelList : fallbackList;
+  for (const item of sourceList) {
+    const id = String((item && item.id) || "").trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const label = item.label || (item.ownedBy ? `${id} (${item.ownedBy})` : id);
+    options.push({ value: id, label });
+  }
+  options.push({ value: "__custom__", label: "手动填写其他模型 ID…" });
+
+  selectEl.replaceChildren();
+  for (const opt of options) {
+    const el = document.createElement("option");
+    el.value = opt.value;
+    el.textContent = opt.label;
+    selectEl.appendChild(el);
+  }
+  if (!val) {
+    selectEl.value = "";
+  } else if (seen.has(val)) {
+    selectEl.value = val;
+  } else {
+    selectEl.value = "__custom__";
+  }
+}
+
+function syncModelSelectFromInput(selectEl, inputEl) {
+  if (!selectEl || !inputEl) return;
+  const val = inputEl.value.trim();
+  if (!val) {
+    selectEl.value = "";
+    return;
+  }
+  const hasOpt = Array.from(selectEl.options).some((o) => o.value === val);
+  selectEl.value = hasOpt ? val : "__custom__";
+}
+
+function renderAiModelPrefsControls(prefs) {
+  const fastInput = $("fastModelInput");
+  const strongInput = $("strongModelInput");
+  const fastSelect = $("fastModelSelect");
+  const strongSelect = $("strongModelSelect");
+  const thinkingToggle = $("fastDisableThinkingToggle");
+  if (!fastInput || !strongInput || !fastSelect || !strongSelect || !thinkingToggle) return;
+
+  const fastVal = String((prefs && prefs.fastModel) || "").trim();
+  const strongVal = String((prefs && prefs.strongModel) || "").trim();
+  fastInput.value = fastVal;
+  strongInput.value = strongVal;
+  thinkingToggle.checked = prefs ? prefs.fastDisableThinking !== false : true;
+
+  populateModelSelect(fastSelect, "cairn-fast（自动极速档）", FALLBACK_FAST_MODELS, fastVal);
+  populateModelSelect(strongSelect, "cairn-strong（自动强力档）", FALLBACK_STRONG_MODELS, strongVal);
+}
+
+async function syncAiModelPrefsUI() {
+  const prefs = await loadAiModelPrefs();
+  renderAiModelPrefsControls(prefs);
+}
+
+async function refreshRouterModelsList({ manual = false } = {}) {
+  const btn = $("aiModelsRefreshBtn");
+  if (btn) btn.disabled = true;
+  if (manual) {
+    setAiModelsFetchStatus("正在从路由器拉取可用模型列表…");
+  }
+  try {
+    const res = await fetchRouterModels();
+    if (res && res.ok && Array.isArray(res.models) && res.models.length > 0) {
+      routerModelList = res.models;
+      setAiModelsFetchStatus(`已从路由器拉取 ${res.models.length} 个可用模型，可直接下拉选择或手动填写。`);
+    } else {
+      routerModelList = [];
+      if (manual) {
+        setAiModelsFetchStatus("未拉取到路由器模型列表，已切换为常用建议项，也可保留默认档位或手动填写模型 ID。");
+      } else {
+        setAiModelsFetchStatus("");
+      }
+    }
+    const prefs = await loadAiModelPrefs();
+    renderAiModelPrefsControls(prefs);
+  } catch {
+    routerModelList = [];
+    if (manual) {
+      setAiModelsFetchStatus("拉取路由器模型列表失败，已降级为常用建议项与手动输入。");
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+if ($("fastModelSelect") && $("fastModelInput")) {
+  $("fastModelSelect").addEventListener("change", () => {
+    const val = $("fastModelSelect").value;
+    if (val === "__custom__") {
+      $("fastModelInput").focus();
+    } else {
+      $("fastModelInput").value = val;
+    }
+  });
+  $("fastModelInput").addEventListener("input", () => {
+    syncModelSelectFromInput($("fastModelSelect"), $("fastModelInput"));
+  });
+}
+
+if ($("strongModelSelect") && $("strongModelInput")) {
+  $("strongModelSelect").addEventListener("change", () => {
+    const val = $("strongModelSelect").value;
+    if (val === "__custom__") {
+      $("strongModelInput").focus();
+    } else {
+      $("strongModelInput").value = val;
+    }
+  });
+  $("strongModelInput").addEventListener("input", () => {
+    syncModelSelectFromInput($("strongModelSelect"), $("strongModelInput"));
+  });
+}
+
+if ($("aiModelsRefreshBtn")) {
+  $("aiModelsRefreshBtn").addEventListener("click", () => {
+    refreshRouterModelsList({ manual: true });
+  });
+}
+
+if ($("aiModelPrefsSaveBtn")) {
+  $("aiModelPrefsSaveBtn").addEventListener("click", async () => {
+    showError("", "aiModelPrefsError");
+    setAiModelPrefsStatus("");
+    const rawFast = ($("fastModelInput") ? $("fastModelInput").value : "").trim();
+    const rawStrong = ($("strongModelInput") ? $("strongModelInput").value : "").trim();
+    const validRe = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}$/;
+    if (rawFast && !validRe.test(rawFast)) {
+      showError("极速省钱档模型 ID 格式无效，仅支持字母、数字及 . _ : / @ -", "aiModelPrefsError");
+      return;
+    }
+    if (rawStrong && !validRe.test(rawStrong)) {
+      showError("强力推理档模型 ID 格式无效，仅支持字母、数字及 . _ : / @ -", "aiModelPrefsError");
+      return;
+    }
+    const btn = $("aiModelPrefsSaveBtn");
+    btn.disabled = true;
+    try {
+      const saved = await saveAiModelPrefs({
+        fastModel: rawFast,
+        strongModel: rawStrong,
+        fastDisableThinking: $("fastDisableThinkingToggle") ? Boolean($("fastDisableThinkingToggle").checked) : true,
+      });
+      renderAiModelPrefsControls(saved);
+      const fastLabel = saved.fastModel || "cairn-fast（自动）";
+      const strongLabel = saved.strongModel || "cairn-strong（自动）";
+      const thinkLabel = saved.fastDisableThinking ? "免思考已开启" : "允许思考";
+      setAiModelPrefsStatus(`已保存：极速档 ${fastLabel} · 强力档 ${strongLabel} · ${thinkLabel}。`);
+    } catch (err) {
+      showError((err && err.message) || "保存模型偏好失败，请重试", "aiModelPrefsError");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+if ($("aiModelPrefsResetBtn")) {
+  $("aiModelPrefsResetBtn").addEventListener("click", async () => {
+    showError("", "aiModelPrefsError");
+    const saved = await resetAiModelPrefs();
+    renderAiModelPrefsControls(saved);
+    setAiModelPrefsStatus("已恢复默认配置（cairn-fast / cairn-strong，极速档免思考已开启）。");
+  });
+}
 
 // ---------- Theme preference (auto / light / dark) ----------
 
@@ -327,8 +621,10 @@ $("webrtcGuardToggle").addEventListener("change", (ev) => {
 
 function showError(msg, id = "tplError") {
   const el = $(id);
-  el.textContent = msg || "";
-  el.hidden = !msg;
+  if (!el) return;
+  const text = msg ? formatReadableError(msg, "") : "";
+  el.textContent = text;
+  el.hidden = !text;
 }
 
 async function refreshGranted() {
@@ -510,9 +806,13 @@ $("residentToggle").addEventListener("change", async (ev) => {
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && (changes[RESIDENT_SETTINGS_KEY] || changes[RESIDENT_LAST_KEY])) renderAll();
-  if (area === "local" && changes.pairing) renderPairingSection();
+  if (area === "local" && changes.pairing) {
+    renderPairingSection();
+    refreshRouterModelsList({ manual: false });
+  }
   if (area === "local" && changes[WEBRTC_GUARD_PREF_KEY]) syncWebRTCGuardUI();
   if (area === "local" && changes[THEME_PREF_KEY]) syncThemePrefUI();
+  if (area === "local" && changes[AI_MODEL_PREFS_KEY]) syncAiModelPrefsUI();
 });
 
 chrome.permissions.onRemoved.addListener(() => {
@@ -528,6 +828,8 @@ chrome.permissions.onAdded.addListener(() => {
 
 renderAll();
 renderPairingSection();
+syncAiModelPrefsUI();
+refreshRouterModelsList({ manual: false });
 syncThemePrefUI();
 syncCapsulePrefUI();
 syncWebRTCGuardUI();

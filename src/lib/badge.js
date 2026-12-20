@@ -71,7 +71,7 @@ export function badgeFor(res) {
   const tripped = slot && String(slot.pin_tripped || "").trim() !== "";
   const domain = res.normalized_domain || res.domain || "";
   const rule = (res.matched_rule && res.matched_rule.rule_tag) || "";
-  const title = (summary) => `成蹊 AI 助手 · ${domain}\n${summary}${rule ? `\n命中规则：${rule}` : ""}`;
+  const title = (summary) => `AI浏览器助手 · ${domain}\n${summary}${rule ? `\n命中规则：${rule}` : ""}`;
   if (res.decision === "blocked") {
     return { text: "停", color: BADGE_COLORS.stop, title: title("已拦截") };
   }

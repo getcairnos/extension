@@ -83,11 +83,11 @@ test("loadDefaultConfig falls back to no prefill when the file is missing or bro
   assert.deepEqual(await loadDefaultConfig(badJson, "default-config.json"), { routerUrl: "" });
 });
 
-test("popup shows AI usage inside collapsed More Tools without admin detail link and never stores default-config tokens", () => {
+test("popup shows AI usage inside More Tools without admin detail link and never stores default-config tokens", () => {
   const html = readFileSync(new URL("../src/popup/popup.html", import.meta.url), "utf8");
   const js = readFileSync(new URL("../src/popup/popup.js", import.meta.url), "utf8");
   const api = readFileSync(new URL("../src/lib/router-api.js", import.meta.url), "utf8");
-  for (const id of ["moreToolsDetails", "moreToolsUsageHint", "aiUsageSection", "aiUsageCost", "aiUsageRequests", "aiUsageHitRate", "aiUsageSaved", "aiUsageReason", "aiUsageMeta"]) {
+  for (const id of ["moreToolsDetails", "statsUsageHint", "aiUsageSection", "aiUsageCost", "aiUsageRequests", "aiUsageHitRate", "aiUsageSaved", "aiUsageReason", "aiUsageMeta"]) {
     assert.match(html, new RegExp(`id="${id}"`), `popup.html missing #${id}`);
   }
   assert.match(html, /今日 AI 用量/);

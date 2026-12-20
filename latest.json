@@ -1,9 +1,9 @@
 {
-  "version": "3.6.26",
-  "download_url": "https://github.com/getcairnos/extension/releases/download/v3.6.26/cairn-browser-assistant-v3.6.26.zip",
-  "sha256": "f354590f4973184daf59de925d46aced938d33dab071bfacf5fb1398ab18de2b",
-  "size_bytes": 271858,
-  "updated_at": "2026-12-20T06:39:57.368Z",
-  "release_url": "https://github.com/getcairnos/extension/releases/tag/v3.6.26",
-  "notes": "Add capability handshake, AI DLP sensitive data protection (warn/mask/block with streaming restore), and resident monitor recipe runner while preserving MV3 DNR guard and router route whitelist."
+  "version": "4.3.0",
+  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.3.0/cairn-browser-assistant-v4.3.0.zip",
+  "sha256": "91f5c7f22d22ed0fa2134f8004b7aab0151242e415ca663563473b6341ef1930",
+  "size_bytes": 295249,
+  "updated_at": "2026-12-20T09:57:16.411Z",
+  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.3.0",
+  "notes": "v4.3.0 slimmed pure-white core (network exit guard, AI DLP, one-click diagnostics, 3-end sync & web monitor); distiller/selection/filter extracted to standalone lab extension."
 }

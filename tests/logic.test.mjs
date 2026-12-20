@@ -24,7 +24,6 @@ import {
   summarizeSlowResources,
 } from "../src/lib/host.js";
 import { effectiveMuteState, makeNotifPref, shouldShowNotifBadge } from "../src/lib/notif-prefs.js";
-import { buildCleanerCss, normalizeCssSelector, normalizeHostRules } from "../src/lib/page-cleaner.js";
 import {
   clearPendingPair,
   isPendingPairActive,
@@ -75,16 +74,7 @@ test("manifest keeps the fixed extension ID and minimal permissions", () => {
     (verParts[0] - 3 || verParts[1] - 2 || verParts[2] - 1) >= 0,
     `expected manifest version >= 3.2.1, got ${m.version}`,
   );
-  assert.deepEqual(m.permissions.sort(), [
-    "activeTab",
-    "alarms",
-    "contextMenus",
-    "declarativeNetRequest",
-    "scripting",
-    "sidePanel",
-    "storage",
-    "tabs",
-  ]);
+  assert.deepEqual(m.permissions.sort(), ["activeTab", "alarms", "contextMenus", "scripting", "sidePanel", "storage", "tabs"]);
   assert.deepEqual(m.side_panel, { default_path: "src/sidepanel/sidepanel.html" });
   assert.equal(m.host_permissions, undefined, "router access is granted at pairing time only");
   assert.equal(m.content_scripts, undefined);
@@ -242,19 +232,6 @@ test("summarizeSlowResources aggregates slow third-party hosts", () => {
   assert.equal(slow[1].count, 2);
 });
 
-test("page-cleaner validates CSS selectors strictly and ships zero built-in rules", () => {
-  assert.equal(normalizeCssSelector("  .promo-banner  "), ".promo-banner");
-  assert.equal(normalizeCssSelector("#modal, .overlay"), "#modal, .overlay");
-  assert.equal(normalizeCssSelector(".a { color: red }"), "");
-  assert.equal(normalizeCssSelector("@import url(x)"), "");
-  assert.equal(normalizeCssSelector("<script>"), "");
-
-  const norm = normalizeHostRules({ enabled: true, selectors: [".a", ".a", ".b", "{bad}"] });
-  assert.deepEqual(norm, { enabled: true, selectors: [".a", ".b"] });
-  assert.match(buildCleanerCss(norm.selectors), /\.a,\n\.b \{\n  display: none !important;\n\}/);
-  assert.equal(buildCleanerCss([]), "");
-});
-
 test("notif-prefs enforces normal, badge_only, and 1-hour mute expiration", () => {
   const now = 1_700_000_000_000;
   const payload = { activeCount: 2, dispatchHint: "notify" };
@@ -296,12 +273,13 @@ test("slim popup dashboard, sidepanel anomaly chips, options low-freq controls, 
     "guardUnlockBtn",
     "diagActionBtn",
     "openSidePanelBtn",
+    "siteSummaryBar",
+    "siteDetailToggleBtn",
+    "monitorCard",
+    "monitorEnableToggle",
     "moreToolsDetails",
-    "moreToolsUsageHint",
+    "statsUsageHint",
     "switchForm",
-    "cleanerSection",
-    "cleanerSelectorInput",
-    "cleanerToggleBtn",
     "notifDrawer",
     "muteModeSelect",
   ]) {
@@ -352,10 +330,10 @@ test("slim popup dashboard, sidepanel anomaly chips, options low-freq controls, 
     "browser_get_active_tab",
     "browser_inspect_page_issues",
     "browser_reload_tab",
-    "browser_toggle_page_clean",
   ]) {
     assert.match(bg, new RegExp(tool), `background.js missing Tool Bus tool ${tool}`);
   }
+  assert.doesNotMatch(bg, /browser_toggle_page_clean/, "browser_toggle_page_clean removed in v4.3.0");
 });
 
 test("exit history detects first_seen, consistent, changed, pin_tripped, direct, and enforces LRU cap", () => {

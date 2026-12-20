@@ -964,54 +964,6 @@ button.mini {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- Page element cleaner inside More Tools ---------- */
-
-.cleaner-input-row input {
-  flex: 1 1 0;
-  min-width: 0;
-  height: var(--h-btn-sm);
-}
-.cleaner-list {
-  width: 100%;
-  min-width: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.cleaner-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  min-width: 0;
-  height: var(--h-pill);
-  padding: 0 8px;
-  border-radius: var(--radius-pill);
-  background: var(--card-alt);
-  border: 1px solid var(--border);
-  font-size: var(--text-badge);
-}
-.cleaner-tag code {
-  font-family: var(--font-mono);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 220px;
-}
-.cleaner-tag button {
-  border: 0;
-  background: none;
-  height: auto;
-  padding: 0 2px;
-  font-size: 13px;
-  line-height: 1;
-  color: var(--muted);
-}
-.cleaner-tag button:hover {
-  background: none;
-  color: var(--red-text);
-}
-
 /* ---------- Unified Web Monitor Dashboard & AI Wizard ---------- */
 
 .monitor-auth-banner {
@@ -1539,3 +1491,202 @@ button.mini {
   color: var(--green-text);
   word-break: break-word;
 }
+
+/* ---------- v4.3.0 Web Monitor Toggle, Monitor Base & Hero Summary ---------- */
+
+.monitor-switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  min-width: 0;
+}
+.feature-hub-toggle {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--primary);
+}
+
+.monitor-base-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  padding: 7px 8px;
+  border-radius: var(--radius-md);
+  background: var(--amber-bg);
+  border: 1px solid var(--amber-border);
+}
+.monitor-base-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.monitor-base-text {
+  font-size: var(--text-badge);
+  color: var(--amber-text);
+  font-weight: 500;
+  min-width: 0;
+  word-break: break-word;
+}
+.filter-ready-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--green-bg);
+  border: 1px solid var(--green-border);
+  color: var(--green-text);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.site-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+}
+.site-summary-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+.site-summary-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--muted);
+}
+.site-summary-dot.ok { background: var(--green); }
+.site-summary-dot.warn { background: var(--amber); }
+.site-summary-dot.error { background: var(--red); }
+.site-summary-dot.muted { background: var(--muted); }
+.site-summary-text {
+  font-size: var(--text-body);
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.site-detail-toggle {
+  flex: none;
+  border: 0;
+  background: transparent;
+  height: 22px;
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-badge);
+  font-weight: 500;
+  color: var(--primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.site-detail-toggle:hover {
+  background: var(--primary-soft);
+}
+
+button.action-btn.warn-cta {
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
+  color: var(--amber-text);
+}
+
+.more-tools-fold {
+  padding: 0;
+  overflow: hidden;
+}
+
+/* ---------- v4.2.0 First-Visual-Weight Network & DLP Guard Hero Bar ---------- */
+
+.site-summary-bar.hero-guard-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 10px 12px;
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-card);
+}
+.site-summary-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.site-guard-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.guard-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-badge);
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.guard-pill.ok {
+  background: var(--green-bg);
+  border-color: var(--green-border);
+  color: var(--green-text);
+}
+.guard-pill.warn {
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
+  color: var(--amber-text);
+}
+.guard-pill.bad {
+  background: var(--red-bg);
+  border-color: var(--red-border);
+  color: var(--red-text);
+}
+.guard-pill.muted {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--muted);
+}
+
+/* ---------- v4.2.0 Same-Machine Inherit Pairing Card ---------- */
+
+.inherit-pair-card {
+  border-color: var(--green-border);
+  background: var(--card);
+}
+.inherit-pair-card[hidden] {
+  display: none;
+}
+
