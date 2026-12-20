@@ -97,14 +97,8 @@ test("shipped files only reference documentation, private-network, the 4 L3 web 
 
 test("removed features leave no code behind", () => {
   const banned = [
-    new RegExp("AI 路由" + "助手"),
-    new RegExp("成蹊" + "网关"),
-    new RegExp("cheng" + "xi", "i"),
-    new RegExp("大" + "管家"),
-    new RegExp("ai-" + "butler", "i"),
-    /\/api\/assistant\//,
-    /plugin-builder|plugin-packer|content-web-ai|selectors\.json/,
-    /chrome\.(webRequest|declarativeNetRequest)\b/,
+    /AI 路由助手/, /成蹊网关/, new RegExp("cheng" + "xi", "i"), /大管家/, /ai-butler/i, /\/api\/assistant\//,
+    /plugin-builder|plugin-packer|content-web-ai|selectors\.json/, /chrome\.(webRequest|declarativeNetRequest)\b/,
   ];
   for (const { rel, text } of shippedFiles()) {
     for (const re of banned) assert.doesNotMatch(text, re, `${rel} matches ${re}`);

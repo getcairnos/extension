@@ -116,8 +116,8 @@ $("lockAndOpenBtn").addEventListener("click", async () => {
   const pf = state.preflight || {};
   if (!pf.suggested_residential) {
     const url = jumpURL(state.pairing && state.pairing.routerOrigin, {
-      target_tab: "proxies",
-      target_selector: "#proxiesCard",
+      target_tab: "slots",
+      target_selector: "#slotTableView",
     });
     if (url) chrome.tabs.create({ url });
     return;

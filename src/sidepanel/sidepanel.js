@@ -1320,7 +1320,7 @@ $("l3CopyOnlyBtn").addEventListener("click", async () => {
 
 $("openRouterAiSettingsBtn").addEventListener("click", () => {
   if (!sp.pairing) return;
-  openRouterLoc({ target_tab: "settings", target_sub_tab: "ai" });
+  openRouterLoc({ target_tab: "aiservice" });
 });
 
 $("refreshAllBtn").addEventListener("click", () => refreshAll());
@@ -1421,7 +1421,7 @@ $("spQuickPairBtn").addEventListener("click", () => {
 
 $("spOpenApproveBtn").addEventListener("click", () => {
   if (sp.pairPendingOrigin) {
-    chrome.tabs.create({ url: `${sp.pairPendingOrigin}/#overview` });
+    chrome.tabs.create({ url: `${sp.pairPendingOrigin}/#remote/pairing` });
   }
 });
 
