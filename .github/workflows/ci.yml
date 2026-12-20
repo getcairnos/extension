@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Unit Tests, Version & Pure-White Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Run version consistency & pure-white compliance check
+        run: node scripts/ci-check.mjs
+
+      - name: Dry-run pure-white release packager
+        run: node scripts/pack-release.mjs --out "${RUNNER_TEMP}/ext-pack-check"

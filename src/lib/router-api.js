@@ -299,7 +299,7 @@ export const AI_CHAT_TIMEOUT_MS = 125000;
 export const AI_CHAT_STREAM_TIMEOUT_MS = 300000;
 export const AI_CHAT_TIMEOUT_MESSAGE = "AI 诊断响应超时，请稍后重试";
 
-export function sendAiChat({ message, pageContext = null, history = [] }) {
+export function sendAiChat({ message, pageContext = null, history = [], attachments = [] }) {
   return call("/api/ext/ai-chat", {
     method: "POST",
     timeoutMs: AI_CHAT_TIMEOUT_MS,
@@ -308,6 +308,7 @@ export function sendAiChat({ message, pageContext = null, history = [] }) {
       message,
       page_context: pageContext || undefined,
       history: Array.isArray(history) ? history.slice(-12) : [],
+      attachments: Array.isArray(attachments) && attachments.length > 0 ? attachments : undefined,
     },
   });
 }
@@ -318,6 +319,7 @@ export async function streamAiChat({
   message,
   pageContext = null,
   history = [],
+  attachments = [],
   signal = null,
   onStatus = null,
   onDelta = null,
@@ -360,6 +362,7 @@ export async function streamAiChat({
         message,
         page_context: pageContext || undefined,
         history: Array.isArray(history) ? history.slice(-12) : [],
+        attachments: Array.isArray(attachments) && attachments.length > 0 ? attachments : undefined,
         stream: true,
       }),
       credentials: "omit",

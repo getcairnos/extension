@@ -23,6 +23,19 @@ import {
 } from "../lib/router-api.js";
 import { renderMarkdown } from "../lib/markdown.js";
 import {
+  buildAttachmentsPayload,
+  compressDataUrlImage,
+  compressImageBlob,
+  countAttachmentFrames,
+  extractVideoKeyframes,
+  formatVideoBadge,
+  MAX_ATTACHMENTS,
+  MAX_TOTAL_FRAMES,
+  resolveChatPromptWithAttachments,
+  summarizeAttachmentsForHistory,
+  validateAttachmentList,
+} from "../lib/media-attachments.js";
+import {
   buildContextualRepairProposal,
   filterSafeSuggestedActions,
   normalizePendingPlanModel,
@@ -46,6 +59,8 @@ const sp = {
   l7Summary: "",
   slowSubHosts: [],
   history: [],
+  attachments: [],
+  busyMedia: false,
   busyChat: false,
   chatAbortCtrl: null,
   autoScroll: true,
@@ -599,7 +614,7 @@ function attachSuggestedActions(container, rawActions) {
   return bar;
 }
 
-function appendMessage(role, text, { receipt = null } = {}) {
+function appendMessage(role, text, { receipt = null, attachments = [] } = {}) {
   const box = $("chatMessages");
   const div = document.createElement("div");
   div.className = `msg ${role}`;
@@ -609,7 +624,33 @@ function appendMessage(role, text, { receipt = null } = {}) {
     body.innerHTML = renderMarkdown(text);
     div.appendChild(body);
   } else {
-    div.textContent = text;
+    if (Array.isArray(attachments) && attachments.length > 0) {
+      const grid = document.createElement("div");
+      grid.className = "msg-attachments";
+      for (const att of attachments) {
+        const tile = document.createElement("div");
+        tile.className = "msg-att-tile";
+        tile.title = att.name || "";
+        const img = document.createElement("img");
+        img.src = att.thumbUrl || att.data_url || (att.frames && att.frames[0] && att.frames[0].data_url) || "";
+        img.alt = att.name || "附件预览";
+        tile.appendChild(img);
+        if (att.kind === "video_frames") {
+          const badge = document.createElement("span");
+          badge.className = "att-badge";
+          badge.textContent = formatVideoBadge(att);
+          tile.appendChild(badge);
+        }
+        grid.appendChild(tile);
+      }
+      div.appendChild(grid);
+    }
+    if (text) {
+      const textEl = document.createElement("div");
+      textEl.className = "msg-user-text";
+      textEl.textContent = text;
+      div.appendChild(textEl);
+    }
   }
   attachReceiptBox(div, receipt);
   box.appendChild(div);
@@ -716,26 +757,184 @@ function createStreamingAssistantBubble(initialStatus = "正在连接路由器�
 
 function setStreamingUIState(active) {
   sp.busyChat = active;
-  $("sendBtn").disabled = active;
+  $("sendBtn").disabled = active || sp.busyMedia;
   $("sendBtn").hidden = active;
+  const uploadBtn = $("uploadMediaBtn");
+  const captureBtn = $("captureTabBtn");
+  if (uploadBtn) uploadBtn.disabled = active || sp.busyMedia;
+  if (captureBtn) captureBtn.disabled = active || sp.busyMedia;
   const stopBtn = $("stopBtn");
   if (stopBtn) stopBtn.hidden = !active;
 }
 
+function setAttachmentProgress(msg) {
+  const el = $("attachmentProgress");
+  if (!el) return;
+  el.textContent = msg || "";
+  el.hidden = !msg;
+}
+
+function renderAttachmentStrip() {
+  const strip = $("attachmentStrip");
+  if (!strip) return;
+  strip.replaceChildren();
+  if (!sp.attachments.length) {
+    strip.hidden = true;
+    return;
+  }
+  strip.hidden = false;
+  for (const att of sp.attachments) {
+    const tile = document.createElement("div");
+    tile.className = "att-tile";
+    tile.title = att.name || "";
+
+    const img = document.createElement("img");
+    img.className = "att-thumb";
+    img.src = att.thumbUrl || att.data_url || (att.frames && att.frames[0] && att.frames[0].data_url) || "";
+    img.alt = att.name || "附件预览";
+    tile.appendChild(img);
+
+    if (att.kind === "video_frames") {
+      const badge = document.createElement("span");
+      badge.className = "att-badge";
+      badge.textContent = formatVideoBadge(att);
+      tile.appendChild(badge);
+    }
+
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "att-remove";
+    rm.textContent = "×";
+    rm.title = `移除 ${att.name || "附件"}`;
+    rm.setAttribute("aria-label", `移除 ${att.name || "附件"}`);
+    rm.addEventListener("click", () => {
+      sp.attachments = sp.attachments.filter((item) => item.id !== att.id);
+      renderAttachmentStrip();
+      setChatError("");
+    });
+    tile.appendChild(rm);
+    strip.appendChild(tile);
+  }
+}
+
+async function addMediaFiles(rawFiles) {
+  const files = Array.from(rawFiles || []).filter(Boolean);
+  if (!files.length || sp.busyChat) return;
+  setChatError("");
+  sp.busyMedia = true;
+  setStreamingUIState(sp.busyChat);
+
+  try {
+    for (const file of files) {
+      if (sp.attachments.length >= MAX_ATTACHMENTS) {
+        setChatError(`单条消息最多添加 ${MAX_ATTACHMENTS} 个附件`);
+        break;
+      }
+      const remainingFrames = MAX_TOTAL_FRAMES - countAttachmentFrames(sp.attachments);
+      if (remainingFrames <= 0) {
+        setChatError(`单次最多发送 ${MAX_TOTAL_FRAMES} 帧画面（含视频关键帧）`);
+        break;
+      }
+
+      const mime = String(file.type || "").toLowerCase();
+      const name = String(file.name || "");
+      const isVideo = mime.startsWith("video/") || /\.(mp4|webm|mov|m4v|ogv)$/i.test(name);
+      const isImage = mime.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp)$/i.test(name);
+
+      if (isImage) {
+        setAttachmentProgress(`正在压缩图片“${name || "截图"}”…`);
+        const item = await compressImageBlob(file);
+        sp.attachments.push(item);
+        renderAttachmentStrip();
+      } else if (isVideo) {
+        setAttachmentProgress("正在提取视频关键帧…");
+        const desiredFrames = remainingFrames >= 5 ? 5 : remainingFrames;
+        const item = await extractVideoKeyframes(file, {
+          desiredFrames,
+          frameBudget: remainingFrames,
+          onProgress: ({ current, total }) => {
+            setAttachmentProgress(`正在提取视频关键帧 (${current}/${total})…`);
+          },
+        });
+        sp.attachments.push(item);
+        renderAttachmentStrip();
+      } else {
+        setChatError(`不支持的文件“${name || "未知文件"}”，请上传图片或 MP4/WebM/MOV 视频`);
+      }
+    }
+  } catch (err) {
+    setChatError((err && err.message) || "处理媒体文件失败，请检查文件是否完整");
+  } finally {
+    sp.busyMedia = false;
+    setAttachmentProgress("");
+    setStreamingUIState(sp.busyChat);
+  }
+}
+
+async function captureCurrentTabScreenshot() {
+  if (sp.busyChat || sp.busyMedia) return;
+  if (sp.attachments.length >= MAX_ATTACHMENTS) {
+    setChatError(`单条消息最多添加 ${MAX_ATTACHMENTS} 个附件`);
+    return;
+  }
+  if (countAttachmentFrames(sp.attachments) >= MAX_TOTAL_FRAMES) {
+    setChatError(`单次最多发送 ${MAX_TOTAL_FRAMES} 帧画面（含视频关键帧）`);
+    return;
+  }
+  setChatError("");
+  sp.busyMedia = true;
+  setStreamingUIState(sp.busyChat);
+  setAttachmentProgress("正在截取当前页面…");
+  try {
+    const winId = sp.tab && typeof sp.tab.windowId === "number" ? sp.tab.windowId : null;
+    const rawDataUrl = await chrome.tabs.captureVisibleTab(winId, { format: "jpeg", quality: 85 });
+    if (!rawDataUrl) {
+      throw new Error("未能获取到当前页面画面");
+    }
+    const labelHost = sp.host ? sp.host.replace(/[^a-zA-Z0-9.-]/g, "_") : "page";
+    const item = await compressDataUrlImage(rawDataUrl, { name: `${labelHost}-screen.jpg` });
+    sp.attachments.push(item);
+    renderAttachmentStrip();
+  } catch {
+    setChatError("无法截取当前页面（浏览器内部页或未授权），可直接 Ctrl+V 粘贴截图或点击上传图片");
+  } finally {
+    sp.busyMedia = false;
+    setAttachmentProgress("");
+    setStreamingUIState(sp.busyChat);
+  }
+}
+
 async function submitChatMessage(rawText) {
-  const message = String(rawText || "").trim();
-  if (!message || sp.busyChat) return;
+  if (sp.busyChat || sp.busyMedia) return;
+  const pendingAttachments = sp.attachments.slice();
+  const message = resolveChatPromptWithAttachments(rawText, pendingAttachments);
+  if (!message) return;
   if (!sp.pairing) {
     setChatError("请先与路由器配对后再发起对话");
     return;
   }
 
+  const check = validateAttachmentList(pendingAttachments);
+  if (!check.ok) {
+    setChatError(check.error);
+    return;
+  }
+
+  const wireAttachments = buildAttachmentsPayload(pendingAttachments);
+  const historyUserText = [String(rawText || "").trim(), summarizeAttachmentsForHistory(pendingAttachments)]
+    .filter(Boolean)
+    .join(" ");
+
   sp.autoScroll = true;
   setChatError("");
   $("chatInput").value = "";
+  sp.attachments = [];
+  renderAttachmentStrip();
   setStreamingUIState(true);
 
-  appendMessage("user", message);
+  appendMessage("user", String(rawText || "").trim() || (pendingAttachments.length ? message : ""), {
+    attachments: pendingAttachments,
+  });
   const streamBubble = createStreamingAssistantBubble("正在连接路由器…");
   const abortCtrl = new AbortController();
   sp.chatAbortCtrl = abortCtrl;
@@ -748,6 +947,7 @@ async function submitChatMessage(rawText) {
       message,
       pageContext: buildPageContextPayload(),
       history: sp.history,
+      attachments: wireAttachments,
       signal: abortCtrl.signal,
       onStatus: ({ stage, text } = {}) => {
         streamBubble.setStatus(formatFriendlyPhaseText(stage, text));
@@ -782,7 +982,7 @@ async function submitChatMessage(rawText) {
       contextualProposal,
     });
 
-    sp.history.push({ role: "user", content: message });
+    sp.history.push({ role: "user", content: historyUserText || message });
     sp.history.push({ role: "assistant", content: replyText });
     if (sp.history.length > 16) sp.history = sp.history.slice(-16);
 
@@ -791,7 +991,7 @@ async function submitChatMessage(rawText) {
     if (err && err.name === "AbortError") {
       streamBubble.markStopped(streamedText);
       if (streamedText.trim()) {
-        sp.history.push({ role: "user", content: message });
+        sp.history.push({ role: "user", content: historyUserText || message });
         sp.history.push({ role: "assistant", content: streamedText.trim() });
         if (sp.history.length > 16) sp.history = sp.history.slice(-16);
       }
@@ -826,6 +1026,68 @@ $("chatInput").addEventListener("keydown", (ev) => {
     submitChatMessage($("chatInput").value);
   }
 });
+
+// Multimodal upload, Ctrl+V clipboard image paste, drag-and-drop & tab screenshot
+$("uploadMediaBtn").addEventListener("click", () => {
+  if (sp.busyChat || sp.busyMedia) return;
+  const input = $("mediaFileInput");
+  if (input) {
+    input.value = "";
+    input.click();
+  }
+});
+
+$("mediaFileInput").addEventListener("change", (ev) => {
+  const files = ev.target && ev.target.files;
+  if (files && files.length) addMediaFiles(files);
+});
+
+$("captureTabBtn").addEventListener("click", () => {
+  captureCurrentTabScreenshot();
+});
+
+$("chatInput").addEventListener("paste", (ev) => {
+  const items = ev.clipboardData && ev.clipboardData.items;
+  if (!items || !items.length) return;
+  const imageFiles = [];
+  for (const item of items) {
+    if (item.kind === "file" && String(item.type || "").startsWith("image/")) {
+      const f = item.getAsFile();
+      if (f) imageFiles.push(f);
+    }
+  }
+  if (imageFiles.length > 0) {
+    ev.preventDefault();
+    addMediaFiles(imageFiles);
+  }
+});
+
+for (const dropEl of [$("chatForm"), $("chatMessages")]) {
+  if (!dropEl) continue;
+  let dragDepth = 0;
+  dropEl.addEventListener("dragenter", (ev) => {
+    if (!ev.dataTransfer || !Array.from(ev.dataTransfer.types || []).includes("Files")) return;
+    ev.preventDefault();
+    dragDepth += 1;
+    dropEl.classList.add("drop-active");
+  });
+  dropEl.addEventListener("dragover", (ev) => {
+    if (!ev.dataTransfer || !Array.from(ev.dataTransfer.types || []).includes("Files")) return;
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = "copy";
+  });
+  dropEl.addEventListener("dragleave", () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) dropEl.classList.remove("drop-active");
+  });
+  dropEl.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    dragDepth = 0;
+    dropEl.classList.remove("drop-active");
+    const files = ev.dataTransfer && ev.dataTransfer.files;
+    if (files && files.length) addMediaFiles(files);
+  });
+}
 
 $("clearChatBtn").addEventListener("click", () => {
   sp.history = [];

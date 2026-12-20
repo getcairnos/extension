@@ -108,14 +108,32 @@
     <div id="chatMessages" class="chat-messages" role="log" aria-live="polite"></div>
 
     <form id="chatForm" class="chat-form" novalidate>
-      <textarea id="chatInput" rows="2" maxlength="2000" placeholder="向 AI 助手提问（Enter 发送，Shift+Enter 换行）…"></textarea>
+      <div id="attachmentStrip" class="attachment-strip" hidden aria-label="待发送附件预览"></div>
+      <div id="attachmentProgress" class="attachment-progress" hidden aria-live="polite"></div>
+      <input id="mediaFileInput" type="file" accept="image/*,video/*" multiple hidden>
+      <textarea id="chatInput" rows="2" maxlength="2000" placeholder="向 AI 助手提问，或粘贴/拖拽图片与视频（Enter 发送）…"></textarea>
       <div class="chat-form-foot">
-        <span id="chatError" class="error" role="alert" hidden></span>
+        <div class="composer-tools" aria-label="多模态附件工具">
+          <button id="uploadMediaBtn" type="button" class="mini tool-btn" title="上传图片或视频（支持拖拽与 Ctrl+V 粘贴）">
+            <svg class="tool-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M13.5 7.4l-5.7 5.7a3.2 3.2 0 0 1-4.5-4.5l6.1-6.1a2.1 2.1 0 0 1 3 3l-6 6a1.1 1.1 0 0 1-1.5-1.5l5.4-5.4"/>
+            </svg>
+            <span>上传图片/视频</span>
+          </button>
+          <button id="captureTabBtn" type="button" class="mini tool-btn" title="截取当前网页画面">
+            <svg class="tool-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 5.2A1.2 1.2 0 0 1 3.2 4h1.7l1-1.4h4.2l1 1.4h1.7A1.2 1.2 0 0 1 14 5.2v6.6a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V5.2z"/>
+              <circle cx="8" cy="8.4" r="2.2"/>
+            </svg>
+            <span>截当前页</span>
+          </button>
+        </div>
         <div class="chat-form-actions">
           <button id="stopBtn" type="button" class="stop-btn" hidden>停止</button>
           <button id="sendBtn" type="submit" class="primary">发送</button>
         </div>
       </div>
+      <span id="chatError" class="error" role="alert" hidden></span>
     </form>
 
     <!-- Collapsible L3 web AI fallback when L1/L2 is ready -->
