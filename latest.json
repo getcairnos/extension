@@ -1,9 +1,9 @@
 {
-  "version": "4.3.0",
-  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.3.0/cairn-browser-assistant-v4.3.0.zip",
-  "sha256": "91f5c7f22d22ed0fa2134f8004b7aab0151242e415ca663563473b6341ef1930",
-  "size_bytes": 295249,
-  "updated_at": "2026-12-20T09:57:16.411Z",
-  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.3.0",
-  "notes": "v4.3.0 slimmed pure-white core (network exit guard, AI DLP, one-click diagnostics, 3-end sync & web monitor); distiller/selection/filter extracted to standalone lab extension."
+  "version": "4.3.1",
+  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.3.1/cairn-browser-assistant-v4.3.1.zip",
+  "sha256": "b0da1b9027c55129df41b120dcb96ce03529d52d1ac2978436ed0e283345321e",
+  "size_bytes": 302147,
+  "updated_at": "2026-12-20T10:15:14.671Z",
+  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.3.1",
+  "notes": "Adaptive Light/Dark theme (auto-follow OS + manual override) & pure-white release packaging."
 }

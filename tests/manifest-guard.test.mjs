@@ -85,11 +85,20 @@ test("shipped files only reference documentation, private-network, the 4 L3 web 
     "aistudio.google.com",
     "accounts.google.com",
   ]);
+  // Built-in pure-white web monitor templates (v4.3.1): strictly isolated inside src/lib/monitor-builtin-templates.js.
+  const builtinMonitorHosts = new Set([
+    "openai.com",
+    "www.anthropic.com",
+    "blog.google",
+    "github.com",
+    "status.openai.com",
+  ]);
   for (const { rel, text } of shippedFiles()) {
     if (rel === "manifest.json") continue; // its only URLs are the wildcard optional patterns checked above
     for (const m of text.matchAll(/\b(?:https?|wss?):\/\/([^/\s"'`:)]+)/g)) {
       if (rel === "src/lib/web-ai-assist.js" && allowedWebAiHosts.has(m[1])) continue;
       if (rel === "src/lib/resident-templates.js" && residentHosts.has(m[1])) continue;
+      if (rel === "src/lib/monitor-builtin-templates.js" && builtinMonitorHosts.has(m[1])) continue;
       assert.match(m[1], allowed, `${rel} references host ${m[1]}`);
     }
   }

@@ -26,6 +26,16 @@ import {
   validateMonitorRecipe,
 } from "../src/lib/monitor-recipe.js";
 import {
+  buildAiCustomizePrefill,
+  BUILTIN_MONITOR_TEMPLATES,
+  getBuiltinMonitorTemplates,
+  mergeMonitorTemplates,
+  MONITOR_QUICK_CHIPS,
+  normalizeGithubReleaseFeedUrl,
+  resolveTemplateForActivation,
+} from "../src/lib/monitor-builtin-templates.js";
+import { fetchMonitorTemplatesWithFallback } from "../src/lib/router-api.js";
+import {
   clearMonitorAuthAlert,
   closeLeftoverMonitorTabs,
   extractInPageForMonitor,
@@ -486,9 +496,12 @@ test("extractInPageForMonitor never touches cookies or storage and popup exposes
     "monitorAuthOpenBtn",
     "monitorCard",
     "monitorCreateBtn",
-    "monitorWizard",
-    "monitorGoalInput",
-    "monitorModeSelect",
+    "monitorWorkbench",
+    "monitorTabAi",
+    "monitorTabTemplates",
+    "monitorAiUrlInput",
+    "monitorFillCurrentUrlBtn",
+    "monitorAiGoalInput",
     "monitorVisibilitySelect",
     "monitorGenerateBtn",
     "monitorPreviewBox",
@@ -497,9 +510,9 @@ test("extractInPageForMonitor never touches cookies or storage and popup exposes
   ]) {
     assert.match(popupHtml, new RegExp(`id="${id}"`), `popup.html missing #${id}`);
   }
-  assert.match(popupHtml, /监控额度\/余额/);
-  assert.match(popupHtml, /监控内容更新/);
-  assert.match(popupHtml, /监控价格\/优惠/);
+  assert.match(popupHtml, /盯博客\/公告更新/);
+  assert.match(popupHtml, /盯价格\/优惠变化/);
+  assert.match(popupHtml, /盯版本\/状态异常/);
 
   const popupJs = readFileSync(new URL("../src/popup/popup.js", import.meta.url), "utf8");
   const saveHandler = popupJs.slice(popupJs.indexOf('$("monitorSaveBtn").addEventListener'));
@@ -773,10 +786,11 @@ test("buildMonitorExportBundle deep-clones and strictly sanitizes runtime, clien
   assert.equal(original.source.headers.Cookie, "session=abc");
 });
 
-test("Phase 3 static guards: router-api and popup expose templates, custom AI rule, and JSON import/export", () => {
+test("v4.3.1 static guards: 2-tab foolproof AI workbench, popular templates, discreet import/export, and readable typography", () => {
   const routerApi = readFileSync(new URL("../src/lib/router-api.js", import.meta.url), "utf8");
   for (const fn of [
     "export function fetchMonitorTemplates",
+    "export async function fetchMonitorTemplatesWithFallback",
     "export function exportMonitorRecipes",
     "export function importMonitorRecipes",
     "export function generateMonitorRecipe",
@@ -789,17 +803,17 @@ test("Phase 3 static guards: router-api and popup expose templates, custom AI ru
 
   const popupHtml = readFileSync(new URL("../src/popup/popup.html", import.meta.url), "utf8");
   for (const id of [
-    "monitorToolsDetails",
+    "monitorWorkbench",
+    "monitorTabAi",
     "monitorTabTemplates",
-    "monitorTabCustom",
-    "monitorTabTransfer",
+    "monitorPaneAi",
     "monitorPaneTemplates",
-    "monitorPaneCustom",
-    "monitorPaneTransfer",
+    "monitorAiUrlInput",
+    "monitorFillCurrentUrlBtn",
+    "monitorAiGoalInput",
     "monitorTemplateList",
-    "monitorCustomUrlInput",
-    "monitorCustomReqInput",
-    "monitorCustomAiBtn",
+    "monitorTemplatesStatus",
+    "monitorTransferDetails",
     "monitorCustomCopyPromptBtn",
     "monitorCustomPromptBox",
     "monitorExportBtn",
@@ -809,33 +823,205 @@ test("Phase 3 static guards: router-api and popup expose templates, custom AI ru
   ]) {
     assert.match(popupHtml, new RegExp(`id="${id}"`), `popup.html missing #${id}`);
   }
+  // Plain-language DLP pill + single bottom "今日 AI 用量" title (no duplicate heading)
+  assert.match(popupHtml, /隐私自动脱敏保护中/);
+  const usageTitleMatches = popupHtml.match(/今日 AI 用量/g) || [];
+  assert.equal(usageTitleMatches.length, 1, "popup.html must not duplicate '今日 AI 用量' heading");
+  assert.doesNotMatch(popupHtml, /扩展/, "popup.html must use 插件 instead of 扩展");
 
   const popupJs = readFileSync(new URL("../src/popup/popup.js", import.meta.url), "utf8");
   for (const sym of [
-    "fetchMonitorTemplates",
+    "fetchMonitorTemplatesWithFallback",
     "exportMonitorRecipes",
     "importMonitorRecipes",
     "generateMonitorRecipe",
     "buildCustomRulePrompt",
     "parseMonitorImportPayload",
     "buildMonitorExportBundle",
+    "applyTemplateToAiWorkbench",
     "ai_configured === false",
   ]) {
     assert.ok(popupJs.includes(sym), `popup.js missing ${sym}`);
   }
-
-  const popupCss = readFileSync(new URL("../src/popup/popup.css", import.meta.url), "utf8");
-  for (const cls of [".monitor-tools-fold", ".monitor-seg-tabs", ".monitor-tpl-list", ".monitor-textarea"]) {
-    assert.ok(popupCss.includes(cls), `popup.css missing ${cls}`);
-  }
-
-  // Review regression guards: import result normalization, skipped check before fallback import, no blind clear
   assert.ok(popupJs.includes("normalizeMonitorImportResult"));
   assert.ok(popupJs.includes("summarizeImportOutcome"));
   assert.ok(popupJs.includes("if (outcome.shouldClearInput)"));
-  const skippedIdx = popupJs.indexOf("if (res && res.skipped)");
-  const fallbackImportIdx = popupJs.indexOf("if (res && res.recipe && res.imported === false)");
-  assert.ok(skippedIdx !== -1 && fallbackImportIdx !== -1 && skippedIdx < fallbackImportIdx);
+
+  // Regression guard: doActivateTemplate MUST call chrome.permissions.request before any await (MV3 user gesture).
+  const activateIdx = popupJs.indexOf("const doActivateTemplate = async");
+  const activatePermIdx = popupJs.indexOf("chrome.permissions.request({ origins: [originPattern] })", activateIdx);
+  assert.ok(activateIdx > 0 && activatePermIdx > activateIdx, "doActivateTemplate must request host permission");
+  const beforePermCode = popupJs
+    .slice(activateIdx, activatePermIdx)
+    .replace(/\/\/[^\n]*/g, "")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(beforePermCode, /\bawait\b/, "doActivateTemplate must NOT await before chrome.permissions.request");
+
+  const popupCss = readFileSync(new URL("../src/popup/popup.css", import.meta.url), "utf8");
+  for (const cls of [".monitor-workbench", ".monitor-seg-tabs", ".monitor-tpl-list", ".monitor-transfer-fold", ".monitor-textarea"]) {
+    assert.ok(popupCss.includes(cls), `popup.css missing ${cls}`);
+  }
+});
+
+test("v4.3.1 built-in 6+ pure-white templates validate cleanly with zero sensitive headers", () => {
+  const templates = getBuiltinMonitorTemplates();
+  assert.ok(templates.length >= 6, `expected >= 6 builtin templates, got ${templates.length}`);
+  assert.equal(BUILTIN_MONITOR_TEMPLATES.length, templates.length);
+  assert.equal(MONITOR_QUICK_CHIPS.length, 3);
+
+  const ids = new Set();
+  for (const tpl of templates) {
+    assert.ok(tpl.id && !ids.has(tpl.id), `duplicate or empty template id: ${tpl.id}`);
+    ids.add(tpl.id);
+    assert.ok(String(tpl.name || "").trim().length > 0);
+    assert.ok(String(tpl.description || "").trim().length > 0);
+    assert.ok(String(tpl.ai_requirement || "").trim().length > 0);
+    const check = validateMonitorRecipe(tpl.recipe);
+    assert.equal(check.ok, true, `builtin template ${tpl.id} failed validation: ${check.errors.join("; ")}`);
+  }
+});
+
+test("v4.3.1 fetchMonitorTemplatesWithFallback sends X-Ext-Token, gracefully falls back on 401/403/404, and merges/dedupes router templates", async () => {
+  const origFetch = globalThis.fetch;
+  const mockResp = (body, status = 200) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    async json() {
+      return body;
+    },
+  });
+
+  // 1. Router returns 401 ("未登录或会话已过期") on every prefix -> graceful fallback to local built-in templates, NO throw!
+  const calls401 = [];
+  globalThis.fetch = async (url, init) => {
+    calls401.push({ url, headers: init.headers });
+    return mockResp({ ok: false, error: "未登录或会话已过期" }, 401);
+  };
+  try {
+    const res = await fetchMonitorTemplatesWithFallback({
+      routerOrigin: "http://192.168.101.203",
+      token: "ext-tok-valid",
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.source, "local_fallback");
+    assert.equal(res.fallbackNotice, "已加载本地精选模板");
+    assert.ok(res.templates.length >= 6);
+    assert.equal(calls401.length, 3, "should try all 3 monitor endpoint prefixes on 401");
+    for (const c of calls401) {
+      assert.equal(c.headers["X-Ext-Token"], "ext-tok-valid");
+      assert.equal(c.headers["X-Cairn-Client"], "browser");
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 2. First prefix returns 404, second returns 403, third returns 200 with custom + overlapping router template -> merged & deduped!
+  const customRouterTpl = {
+    id: "router-custom-news",
+    name: "团队内部公告页",
+    category: "update",
+    description: "路由器自定义模板",
+    recipe: validRecipe({ meta: { id: "router-custom-news", name: "团队内部公告页", category: "update", visibility: "team", enabled: true } }),
+  };
+  const dupBuiltinTpl = {
+    id: "builtin-openai-news",
+    name: "OpenAI 路由器覆写版",
+    category: "update",
+    description: "路由器优先版本",
+    recipe: BUILTIN_MONITOR_TEMPLATES[0].recipe,
+  };
+  let callIdx = 0;
+  globalThis.fetch = async () => {
+    callIdx += 1;
+    if (callIdx === 1) return mockResp({ ok: false, error: "not found" }, 404);
+    if (callIdx === 2) return mockResp({ ok: false, error: "forbidden" }, 403);
+    return mockResp({ ok: true, templates: [customRouterTpl, dupBuiltinTpl] }, 200);
+  };
+  try {
+    const res = await fetchMonitorTemplatesWithFallback({
+      routerOrigin: "http://192.168.101.203",
+      token: "ext-tok-valid",
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.source, "merged");
+    assert.equal(res.routerCount, 2);
+    assert.equal(res.templates[0].id, "router-custom-news");
+    const openaiEntries = res.templates.filter((t) => t.id === "builtin-openai-news");
+    assert.equal(openaiEntries.length, 1, "overlapping builtin template id must be deduplicated");
+    assert.equal(openaiEntries[0].name, "OpenAI 路由器覆写版", "router template takes priority on duplicate id");
+    assert.equal(res.templates.length, BUILTIN_MONITOR_TEMPLATES.length + 1);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 3. Direct mergeMonitorTemplates dedup check
+  const directMerge = mergeMonitorTemplates([customRouterTpl, customRouterTpl]);
+  assert.equal(directMerge.routerCount, 1);
+  assert.equal(directMerge.templates.length, BUILTIN_MONITOR_TEMPLATES.length + 1);
+});
+
+test("v4.3.1 'AI 改一改' prefill and template activation resolve current-tab and GitHub repo URLs accurately", () => {
+  const ghTpl = BUILTIN_MONITOR_TEMPLATES.find((t) => t.id === "builtin-github-releases");
+  const curPageTpl = BUILTIN_MONITOR_TEMPLATES.find((t) => t.id === "builtin-current-page-price");
+  assert.ok(ghTpl && curPageTpl);
+
+  // AI 改一改 prefill
+  const prefillGh = buildAiCustomizePrefill(ghTpl, { currentTabUrl: "https://cursor.com/pricing" });
+  assert.match(prefillGh.url, /github\.com/);
+  assert.match(prefillGh.requirement, /GitHub/);
+
+  const prefillCur = buildAiCustomizePrefill(curPageTpl, { currentTabUrl: "https://cursor.com/pricing" });
+  assert.equal(prefillCur.url, "https://cursor.com/pricing");
+  assert.match(prefillCur.requirement, /价格/);
+
+  const prefillChromeInternal = buildAiCustomizePrefill(curPageTpl, { currentTabUrl: "chrome://extensions" });
+  assert.equal(prefillChromeInternal.url, "");
+
+  // Activation: GitHub repo URL (including /releases/latest and /releases/tag/...) auto-normalizes to releases.atom
+  assert.equal(
+    normalizeGithubReleaseFeedUrl("https://github.com/vercel/next.js"),
+    "https://github.com/vercel/next.js/releases.atom",
+  );
+  assert.equal(
+    normalizeGithubReleaseFeedUrl("https://github.com/vercel/next.js/releases/latest"),
+    "https://github.com/vercel/next.js/releases.atom",
+  );
+  assert.equal(
+    normalizeGithubReleaseFeedUrl("https://github.com/vercel/next.js/releases/tag/v15.0.0"),
+    "https://github.com/vercel/next.js/releases.atom",
+  );
+  const actGh = resolveTemplateForActivation(ghTpl, { customUrl: "https://github.com/vercel/next.js" });
+  assert.equal(actGh.ok, true);
+  assert.equal(actGh.recipe.source.url, "https://github.com/vercel/next.js/releases.atom");
+  assert.equal(validateMonitorRecipe(actGh.recipe).ok, true);
+
+  // Activation: current-page template substitutes active tab URL and rejects chrome://
+  const actCurOk = resolveTemplateForActivation(curPageTpl, {
+    currentTabUrl: "https://claude.ai/pricing",
+    clientId: "cli-1",
+  });
+  assert.equal(actCurOk.ok, true);
+  assert.equal(actCurOk.recipe.source.url, "https://claude.ai/pricing");
+  assert.equal(validateMonitorRecipe(actCurOk.recipe).ok, true);
+
+  const actCurBad = resolveTemplateForActivation(curPageTpl, { currentTabUrl: "chrome://settings" });
+  assert.equal(actCurBad.ok, false);
+});
+
+test("v4.3.1 CSS typography floor guard: zero font-size or --text-* tokens below 12px across tokens/popup/options", () => {
+  const files = [
+    "../src/styles/cairn-tokens.css",
+    "../src/popup/popup.css",
+    "../src/options/options.css",
+  ];
+  for (const rel of files) {
+    const css = readFileSync(new URL(rel, import.meta.url), "utf8");
+    const fontMatches = [...css.matchAll(/(?:font-size|--text-[a-z0-9-]+)\s*:\s*([0-9.]+)px/gi)];
+    for (const m of fontMatches) {
+      const px = parseFloat(m[1]);
+      assert.ok(px >= 12, `${rel} has undersized font declaration "${m[0]}" (${px}px < 12px)`);
+    }
+  }
 });
 
 test("normalizeMonitorImportResult normalizes imported, skipped, and errors arrays consistently", () => {

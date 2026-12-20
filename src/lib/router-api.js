@@ -3,6 +3,7 @@
 
 import { buildLegacyFallbackHandshake, normalizeHandshakePayload } from "./client-handshake.js";
 import { sanitizeDlpAlertPayload } from "./ai-dlp.js";
+import { mergeMonitorTemplates } from "./monitor-builtin-templates.js";
 import { formatReadableError, formatReadableText } from "./readable-text.js";
 
 const CONFIG_KEY = "pairing";
@@ -683,21 +684,38 @@ export function guardDiagnose({ url = "", domain, failedRequests = [], errorSign
 
 // ---------- Unified Web Monitor Plugin API (cairn.monitor.recipe/v1) ----------
 
+const MONITOR_API_PREFIXES = Object.freeze([
+  "/api/ext/monitor",
+  "/api/plugins/monitor",
+  "/api/plugins/native-web-monitor/ui/api",
+]);
+
 async function callMonitorApi(subPath, opts = {}, cfg = null) {
+  const mergedOpts = {
+    ...opts,
+    headers: { "X-Cairn-Client": "browser", ...(opts && opts.headers ? opts.headers : {}) },
+  };
   const exec = (path) => {
     if (cfg && cfg.routerOrigin && cfg.token) {
-      return request(cfg.routerOrigin, path, { ...opts, token: cfg.token });
+      return request(cfg.routerOrigin, path, { ...mergedOpts, token: cfg.token });
     }
-    return call(path, opts);
+    return call(path, mergedOpts);
   };
-  try {
-    return await exec(`/api/plugins/native-web-monitor/ui/api${subPath}`);
-  } catch (err) {
-    if (err instanceof RouterError && err.status === 404) {
-      return exec(`/api/plugins/monitor${subPath}`);
+  let lastErr = null;
+  for (let i = 0; i < MONITOR_API_PREFIXES.length; i += 1) {
+    const prefix = MONITOR_API_PREFIXES[i];
+    try {
+      return await exec(`${prefix}${subPath}`);
+    } catch (err) {
+      lastErr = err;
+      const isFallbackStatus =
+        err instanceof RouterError && (err.status === 401 || err.status === 403 || err.status === 404);
+      if (!isFallbackStatus || i === MONITOR_API_PREFIXES.length - 1) {
+        throw err;
+      }
     }
-    throw err;
   }
+  throw lastErr || new RouterError("网页监控接口暂不可用", 404);
 }
 
 function splitMonitorCfgAndOpts(cfgOrOpts, maybeOpts) {
@@ -746,6 +764,40 @@ export function reportMonitorResult(payload) {
 
 export function fetchMonitorTemplates(cfg = null) {
   return callMonitorApi("/templates", { method: "GET", timeoutMs: 8000 }, cfg);
+}
+
+// fetchMonitorTemplatesWithFallback always returns a non-empty pure-white template list:
+// router templates (if reachable with X-Ext-Token) merged with local built-in templates,
+// gracefully falling back to local built-in templates on 401/403/404 or offline errors.
+export async function fetchMonitorTemplatesWithFallback(cfg = null) {
+  try {
+    const res = await fetchMonitorTemplates(cfg);
+    const routerList = Array.isArray(res && res.templates)
+      ? res.templates
+      : Array.isArray(res)
+        ? res
+        : [];
+    const merged = mergeMonitorTemplates(routerList);
+    return {
+      ok: true,
+      templates: merged.templates,
+      source: merged.source,
+      routerCount: merged.routerCount,
+      localCount: merged.localCount,
+      fallbackNotice: merged.routerCount > 0 ? "" : "已加载本地精选模板",
+    };
+  } catch (err) {
+    const merged = mergeMonitorTemplates([]);
+    return {
+      ok: true,
+      templates: merged.templates,
+      source: "local_fallback",
+      routerCount: 0,
+      localCount: merged.localCount,
+      fallbackStatus: err instanceof RouterError ? err.status : 0,
+      fallbackNotice: "已加载本地精选模板",
+    };
+  }
 }
 
 export function exportMonitorRecipes(cfgOrOpts = null, maybeOpts = undefined) {

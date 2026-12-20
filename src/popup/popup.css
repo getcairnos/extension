@@ -10,7 +10,7 @@ html, body {
 
 body {
   font-size: var(--text-body);
-  line-height: 1.45;
+  line-height: 1.5;
   background: var(--bg);
   color: var(--text);
 }
@@ -116,7 +116,7 @@ main {
   padding: 12px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: 10px;
 }
 
 section {
@@ -125,7 +125,7 @@ section {
   min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: 10px;
 }
 
 .card {
@@ -134,7 +134,7 @@ section {
   min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: 10px;
   padding: 12px 14px;
   background: var(--card);
   border: 1px solid var(--border);
@@ -582,7 +582,8 @@ button.sec-pill:hover:not(:disabled) {
   transition: transform 0.16s ease;
   color: var(--muted);
 }
-.more-tools[open] .chevron-ico {
+.more-tools[open] .chevron-ico,
+.more-tools-fold[open] .chevron-ico {
   transform: rotate(90deg);
 }
 
@@ -592,6 +593,13 @@ button.sec-pill:hover:not(:disabled) {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 190px;
+}
+
+.usage-foot-row {
+  margin-top: 2px;
 }
 
 .more-tools-body {
@@ -1001,8 +1009,8 @@ button.mini {
 }
 
 .monitor-card {
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 10px;
+  padding: 12px 14px;
 }
 .monitor-head {
   min-width: 0;
@@ -1014,7 +1022,7 @@ button.mini {
   min-width: 0;
 }
 .monitor-title {
-  font-size: var(--text-action);
+  font-size: var(--text-card-title);
   font-weight: 600;
   color: var(--text);
   white-space: nowrap;
@@ -1285,55 +1293,21 @@ button.mini {
   white-space: nowrap;
 }
 
-/* ---------- Phase 3: Monitor Templates / Custom AI / Import-Export ---------- */
+/* ---------- v4.3.1 Foolproof 2-Tab Monitor Workbench & Popular Site Templates ---------- */
 
-.monitor-tools-fold {
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  border-top: 1px solid var(--border);
-  padding-top: 6px;
-}
-.monitor-tools-summary {
-  list-style: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  cursor: pointer;
-  font-size: var(--text-badge);
-  font-weight: 500;
-  color: var(--muted);
-  user-select: none;
-  padding: 2px 0;
-}
-.monitor-tools-summary::-webkit-details-marker {
-  display: none;
-}
-.monitor-tools-summary:hover {
-  color: var(--text);
-}
-.monitor-tools-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-}
-.monitor-tools-fold[open] .monitor-tools-summary .chevron-ico {
-  transform: rotate(90deg);
-}
-.monitor-tools-body {
+.monitor-workbench {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  margin-top: 6px;
+  gap: 10px;
   min-width: 0;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
 }
 .monitor-seg-tabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
-  padding: 2px;
+  padding: 3px;
   border-radius: var(--radius-md);
   background: var(--card-alt);
   border: 1px solid var(--border);
@@ -1341,8 +1315,8 @@ button.mini {
   min-width: 0;
 }
 .monitor-seg-btn {
-  height: 24px;
-  padding: 0 6px;
+  height: 30px;
+  padding: 0 8px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -1367,25 +1341,80 @@ button.mini {
 .monitor-subpane {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 .monitor-subpane[hidden] {
   display: none;
 }
+.monitor-url-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.monitor-url-row input {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 32px;
+  font-size: var(--text-body);
+}
+.monitor-goal-textarea {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--input-bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: 1.5;
+  resize: vertical;
+  min-height: 56px;
+  transition: border-color 0.14s ease;
+}
+.monitor-goal-textarea:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+.monitor-ai-action-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.monitor-gen-btn {
+  flex: 1 1 0;
+  height: 34px;
+  font-size: var(--text-action);
+  font-weight: 600;
+}
+.monitor-vis-select {
+  width: auto !important;
+  flex: none;
+  height: 34px !important;
+  padding: 0 8px !important;
+  font-size: var(--text-badge) !important;
+}
+.monitor-tpl-head {
+  min-width: 0;
+}
 .monitor-tpl-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 5px;
-  max-height: 170px;
+  gap: 8px;
+  max-height: 240px;
   overflow-y: auto;
   min-width: 0;
 }
 .monitor-tpl-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 5px;
-  padding: 6px 8px;
+  gap: 6px;
+  padding: 9px 10px;
   border-radius: var(--radius-md);
   background: var(--card-alt);
   border: 1px solid var(--border);
@@ -1401,7 +1430,7 @@ button.mini {
 .monitor-tpl-info {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
@@ -1410,13 +1439,13 @@ button.mini {
   flex: none;
   display: inline-flex;
   align-items: center;
-  height: 18px;
-  padding: 0 5px;
+  height: 20px;
+  padding: 0 6px;
   border-radius: var(--radius-pill);
   background: var(--card);
   border: 1px solid var(--border);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-badge);
   white-space: nowrap;
 }
 .monitor-tpl-name {
@@ -1425,14 +1454,29 @@ button.mini {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-badge);
-  font-weight: 500;
+  font-size: var(--text-body);
+  font-weight: 600;
   color: var(--text);
+}
+.monitor-tpl-desc {
+  margin: 0;
+  font-size: var(--text-badge);
+  line-height: 1.45;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.monitor-tpl-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 .monitor-tpl-url-row {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
 }
 .monitor-tpl-url-row input {
@@ -1440,6 +1484,38 @@ button.mini {
   min-width: 0;
   height: var(--h-btn-sm);
   font-size: var(--text-badge);
+}
+.monitor-transfer-fold {
+  width: 100%;
+  min-width: 0;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+.monitor-transfer-link {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  font-size: var(--text-badge);
+  font-weight: 500;
+  color: var(--muted);
+  user-select: none;
+}
+.monitor-transfer-link::-webkit-details-marker {
+  display: none;
+}
+.monitor-transfer-link:hover {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.monitor-transfer-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+  min-width: 0;
 }
 .monitor-textarea {
   width: 100%;
@@ -1452,8 +1528,8 @@ button.mini {
   background: var(--input-bg);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.4;
+  font-size: var(--text-badge);
+  line-height: 1.45;
   resize: vertical;
   word-break: break-all;
 }
@@ -1464,6 +1540,7 @@ button.mini {
 .monitor-prompt-wrap {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
   min-width: 0;
 }
 .monitor-import-foot {
@@ -1481,13 +1558,13 @@ button.mini {
 }
 .monitor-check-label input[type="checkbox"] {
   margin: 0;
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
 }
 .monitor-tools-msg {
   margin: 0;
   font-size: var(--text-badge);
-  line-height: 1.4;
+  line-height: 1.45;
   color: var(--green-text);
   word-break: break-word;
 }
@@ -1537,13 +1614,13 @@ button.mini {
 .filter-ready-pill {
   display: inline-flex;
   align-items: center;
-  height: 18px;
-  padding: 0 6px;
+  height: 20px;
+  padding: 0 7px;
   border-radius: var(--radius-pill);
   background: var(--green-bg);
   border: 1px solid var(--green-border);
   color: var(--green-text);
-  font-size: 11px;
+  font-size: var(--text-badge);
   font-weight: 500;
   white-space: nowrap;
 }
