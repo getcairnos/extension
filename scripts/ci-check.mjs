@@ -145,20 +145,61 @@ function checkVersionConsistency(errors, requireLatest) {
       errors.push(`Version mismatch: manifest.json (${mVer}) !== latest.json (${lVer})`);
     }
 
-    // Validate latest.json release metadata
-    const dlUrl = String(latest.download_url || "").trim();
-    if (!dlUrl.startsWith("https://")) {
-      errors.push(`latest.json: download_url must be HTTPS (got "${dlUrl}")`);
-    } else if (mVer && !dlUrl.includes(`v${mVer}`)) {
-      errors.push(`latest.json: download_url "${dlUrl}" does not reference v${mVer}`);
-    }
+    // Validate latest.json release metadata (strict router feed contract)
+    const validateOfficialGitHubUrl = (rawVal, fieldName, expectedPrefix, expectedSuffix = "") => {
+      const rawStr = String(rawVal || "");
+      if (!rawStr || rawStr.trim() !== rawStr) {
+        errors.push(`latest.json: ${fieldName} must be non-empty without surrounding whitespace`);
+        return;
+      }
+      if (rawStr.includes("..") || rawStr.includes("\\") || rawStr.includes("?") || rawStr.includes("#")) {
+        errors.push(`latest.json: ${fieldName} must not contain path traversal, backslash, query, or fragment ("${rawStr}")`);
+        return;
+      }
+      let parsed;
+      try {
+        parsed = new URL(rawStr);
+      } catch {
+        errors.push(`latest.json: ${fieldName} is not a valid URL ("${rawStr}")`);
+        return;
+      }
+      if (parsed.protocol !== "https:" || parsed.hostname !== "github.com" || parsed.port !== "") {
+        errors.push(`latest.json: ${fieldName} must use https://github.com ("${rawStr}")`);
+        return;
+      }
+      if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+        errors.push(`latest.json: ${fieldName} must not contain userinfo, query, or fragment ("${rawStr}")`);
+        return;
+      }
+      if (parsed.pathname.includes("//")) {
+        errors.push(`latest.json: ${fieldName} path must be normalized ("${rawStr}")`);
+        return;
+      }
+      if (!parsed.pathname.startsWith(expectedPrefix)) {
+        errors.push(`latest.json: ${fieldName} path must start with "${expectedPrefix}" (got "${parsed.pathname}")`);
+        return;
+      }
+      if (expectedSuffix) {
+        const leaf = parsed.pathname.slice(expectedPrefix.length);
+        if (!leaf || leaf.includes("/") || !/^[A-Za-z0-9._-]+$/.test(leaf) || !leaf.endsWith(expectedSuffix)) {
+          errors.push(`latest.json: ${fieldName} asset filename must be a safe ${expectedSuffix} file (got "${leaf}")`);
+        }
+      } else if (parsed.pathname !== expectedPrefix) {
+        errors.push(`latest.json: ${fieldName} path must equal "${expectedPrefix}" (got "${parsed.pathname}")`);
+      }
+    };
 
-    const relUrl = String(latest.release_url || "").trim();
-    if (!relUrl.startsWith("https://")) {
-      errors.push(`latest.json: release_url must be HTTPS (got "${relUrl}")`);
-    } else if (mVer && !relUrl.includes(`v${mVer}`)) {
-      errors.push(`latest.json: release_url "${relUrl}" does not reference v${mVer}`);
-    }
+    validateOfficialGitHubUrl(
+      latest.download_url,
+      "download_url",
+      `/getcairnos/extension/releases/download/v${mVer}/`,
+      ".zip",
+    );
+    validateOfficialGitHubUrl(
+      latest.release_url,
+      "release_url",
+      `/getcairnos/extension/releases/tag/v${mVer}`,
+    );
 
     const sha = String(latest.sha256 || "").trim();
     if (!/^[0-9a-f]{64}$/.test(sha)) {
