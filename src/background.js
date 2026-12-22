@@ -2,6 +2,23 @@
 // sends lightweight notification heartbeats (for cross-channel dedup), and passively
 // notes slow-loading tabs without requesting extra browser permissions.
 
+import {
+  addSessionAllowDomain,
+  AI_VAULT_EXIT_PROFILE_CACHE_KEY,
+  AI_VAULT_EXT_SCAN_CACHE_KEY,
+  AI_VAULT_SESSION_ALLOW_KEY,
+  AI_VAULT_SETTINGS_KEY,
+  disableThirdPartyExtension,
+  evaluateVaultHealth,
+  loadSessionAllowDomains,
+  loadVaultSettings,
+  normalizeExitProfile,
+  scanThirdPartyExtensions,
+  shouldBlockPageInjection,
+  shouldShowDailyReverseGuide,
+  syncVaultDnrRules,
+  vaultBadgeFor,
+} from "./lib/ai-vault.js";
 import { HANDSHAKE_CACHE_KEY } from "./lib/client-handshake.js";
 import { badgeFor, exitSummary } from "./lib/badge.js";
 import { detectPasswordFieldInPage, mountCairnCapsule } from "./lib/capsule-overlay.js";
@@ -49,6 +66,7 @@ import {
   EXTENSION_VERSION,
   extBusHeartbeat,
   fetchClientHandshake,
+  fetchExitProfile,
   fetchGuardProtectedList,
   fetchMonitorPendingTasks,
   fetchMonitorRecipes,
@@ -394,17 +412,27 @@ function clearDeferredCapsuleRetry(tabId) {
   }
 }
 
+// Zero-Injection Shield gate (ADR-061): EVERY scripting injection in background.js
+// must pass through guardedExecuteScript so Vault Mode stays 100% invisible on AI pages.
+async function guardedExecuteScript(injection, urlOrHost = "") {
+  if (!chrome.scripting || !chrome.scripting.executeScript) return null;
+  const vault = await loadVaultSettings(chrome.storage.local).catch(() => ({ enabled: false }));
+  const gate = shouldBlockPageInjection({ vaultEnabled: vault.enabled, urlOrHost });
+  if (gate.blocked) return null;
+  return chrome.scripting.executeScript(injection);
+}
+
 async function mountCapsuleIfTriggered(tabId, host, result, consistency, trigger) {
   if (!trigger || !trigger.trigger) return false;
   const payload = buildCapsulePayload(host, result, consistency, trigger);
   payload.theme = await loadThemePref();
   try {
-    await chrome.scripting.executeScript({
+    const res = await guardedExecuteScript({
       target: { tabId },
       func: mountCairnCapsule,
       args: [payload],
-    });
-    return true;
+    }, host);
+    return Boolean(res);
   } catch {
     /* tab may have navigated or restricted scripting */
     return false;
@@ -414,6 +442,8 @@ async function mountCapsuleIfTriggered(tabId, host, result, consistency, trigger
 async function maybeShowCapsuleForTab(tab, host, result, consistency, { allowDeferredRetry = true } = {}) {
   if (!tab || typeof tab.id !== "number" || tab.id < 0 || !host || !result || result.ok !== true) return;
   clearDeferredCapsuleRetry(tab.id);
+  const vault = await loadVaultSettings(chrome.storage.local).catch(() => ({ enabled: false }));
+  if (shouldBlockPageInjection({ vaultEnabled: vault.enabled, urlOrHost: tab.url || host }).blocked) return;
   const pref = await loadAutoCapsulePref();
   if (!pref.enabled) return;
   const tabUrl = String(tab.url || "");
@@ -423,10 +453,10 @@ async function maybeShowCapsuleForTab(tab, host, result, consistency, { allowDef
   let trigger = shouldTriggerCapsule({ url: tabUrl, inspectResult: result, consistency, hasPasswordField: false });
   if (!trigger.trigger) {
     try {
-      const probe = await chrome.scripting.executeScript({
+      const probe = await guardedExecuteScript({
         target: { tabId: tab.id },
         func: detectPasswordFieldInPage,
-      });
+      }, tabUrl);
       const hasPwd = Boolean(probe && probe[0] && probe[0].result === true);
       if (hasPwd) {
         trigger = shouldTriggerCapsule({ url: tabUrl, inspectResult: result, consistency, hasPasswordField: true });
@@ -447,19 +477,21 @@ async function maybeShowCapsuleForTab(tab, host, result, consistency, { allowDef
     const timer = setTimeout(async () => {
       deferredCapsuleTimers.delete(tabId);
       try {
-        const [latestTab, latestPref, latestPairing] = await Promise.all([
+        const [latestTab, latestPref, latestPairing, latestVault] = await Promise.all([
           chrome.tabs.get(tabId).catch(() => null),
           loadAutoCapsulePref(),
           loadPairing(),
+          loadVaultSettings(chrome.storage.local).catch(() => ({ enabled: false })),
         ]);
         if (!latestTab || !latestPref.enabled || !latestPairing) return;
+        if (shouldBlockPageInjection({ vaultEnabled: latestVault.enabled, urlOrHost: latestTab.url }).blocked) return;
         const latestHost = inspectableHost(latestTab.url, latestPairing.routerOrigin);
         if (latestHost !== host) return;
         if (!(await hasSiteInjectPermission(latestTab.url))) return;
-        const probe = await chrome.scripting.executeScript({
+        const probe = await guardedExecuteScript({
           target: { tabId },
           func: detectPasswordFieldInPage,
-        });
+        }, latestTab.url);
         if (!(probe && probe[0] && probe[0].result === true)) return;
         const retryTrigger = shouldTriggerCapsule({
           url: String(latestTab.url || ""),
@@ -478,21 +510,46 @@ async function maybeShowCapsuleForTab(tab, host, result, consistency, { allowDef
 
 async function refreshTab(tab, force = false, { evaluateCapsule = false } = {}) {
   if (!tab || tab.id === undefined || tab.id < 0) return;
-  const pairing = await loadPairing();
+  const [pairing, vaultSettings] = await Promise.all([
+    loadPairing(),
+    loadVaultSettings(chrome.storage.local).catch(() => ({ enabled: false })),
+  ]);
+  if (vaultSettings.enabled) {
+    await applyVaultBadgeToTab(tab.id, { pairing, forceProfile: force });
+    return;
+  }
   const host = pairing ? inspectableHost(tab.url, pairing.routerOrigin) : "";
-  if (!host) return clearBadge(tab.id, pairing ? "AI浏览器助手" : "AI浏览器助手 · 尚未配对");
+  const reverseGuide = shouldShowDailyReverseGuide({ settings: vaultSettings, urlOrHost: tab.url || host });
+  if (!host) {
+    if (reverseGuide.show && reverseGuide.badge) {
+      await flashBadge(tab.id, reverseGuide.badge.text, reverseGuide.badge.color, reverseGuide.badge.title);
+      return;
+    }
+    return clearBadge(tab.id, pairing ? "AI浏览器助手" : "AI浏览器助手 · 尚未配对");
+  }
   try {
     const result = await cachedInspect(host, force);
     // The tab may have navigated elsewhere while the request was running.
     const now = await chrome.tabs.get(tab.id).catch(() => null);
     if (!now || inspectableHost(now.url, pairing.routerOrigin) !== host) return;
-    await applyBadge(tab.id, result);
+    const isCriticalAlert =
+      result &&
+      (result.decision === "blocked" || (result.slot && String(result.slot.pin_tripped || "").trim() !== ""));
+    if (reverseGuide.show && reverseGuide.badge && !isCriticalAlert) {
+      await flashBadge(tab.id, reverseGuide.badge.text, reverseGuide.badge.color, reverseGuide.badge.title);
+    } else {
+      await applyBadge(tab.id, result);
+    }
     const consistency = await recordAndEvaluateExit(host, result);
     await chrome.storage.session.set({ [CONSISTENCY_PREFIX + host]: { ts: Date.now(), consistency } }).catch(() => {});
     if (evaluateCapsule) {
       await maybeShowCapsuleForTab(now, host, result, consistency);
     }
   } catch (err) {
+    if (reverseGuide.show && reverseGuide.badge) {
+      await flashBadge(tab.id, reverseGuide.badge.text, reverseGuide.badge.color, reverseGuide.badge.title);
+      return;
+    }
     const msg = err instanceof RouterError && err.status === 401 ? "配对已失效，请重新配对" : (err && err.message) || "查询失败";
     await clearBadge(tab.id, `AI浏览器助手 · ${msg}`);
   }
@@ -721,6 +778,12 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   }
   if (area === "local" && changes[MONITOR_AUTH_ALERTS_KEY]) {
     await refreshActive(false);
+  }
+  if (area === "local" && changes[AI_VAULT_SETTINGS_KEY]) {
+    await syncVaultShieldState({ forceProfile: true });
+  }
+  if (area === "session" && changes[AI_VAULT_SESSION_ALLOW_KEY]) {
+    await syncVaultShieldState({ forceProfile: false });
   }
 });
 
@@ -1038,7 +1101,7 @@ async function openAndPrefillWebAiAssist(targetId, promptText) {
   }
 
   try {
-    const injected = await chrome.scripting.executeScript({
+    const injected = await guardedExecuteScript({
       target: { tabId: tab.id },
       func: async (selectors, text) => {
         const isVisible = (el) => {
@@ -1164,12 +1227,12 @@ async function notifyTabToast(tabId, payload) {
     safePayload.detail = formatReadableError(safePayload.detail, "", { maxLen: 400 });
   }
   try {
-    await chrome.scripting.executeScript({
+    const res = await guardedExecuteScript({
       target: { tabId },
       func: showCairnToastInPage,
       args: [{ ...safePayload, theme }],
     });
-    return true;
+    return Boolean(res);
   } catch {
     return false;
   }
@@ -1246,11 +1309,11 @@ async function runContextRouteDetailsCard(tab, host, pairing) {
   let shown = false;
   if (chrome.scripting && chrome.scripting.executeScript) {
     try {
-      const injected = await chrome.scripting.executeScript({
+      const injected = await guardedExecuteScript({
         target: { tabId: tab.id },
         func: showCairnRouteCardInPage,
         args: [cardData],
-      });
+      }, tab.url || host);
       shown = Boolean(injected && injected[0] && injected[0].result && injected[0].result.shown);
     } catch {
       shown = false;
@@ -1391,11 +1454,11 @@ async function runContextCopySanitizedDiag(tab, host, pairing) {
   let copied = false;
   if (tab && typeof tab.id === "number" && chrome.scripting && chrome.scripting.executeScript) {
     try {
-      const injected = await chrome.scripting.executeScript({
+      const injected = await guardedExecuteScript({
         target: { tabId: tab.id },
         func: copyTextAndToastInPage,
         args: [text, { title: "已复制脱敏排障信息" }],
-      });
+      }, tab.url || host);
       copied = Boolean(injected && injected[0] && injected[0].result && injected[0].result.copied);
     } catch {
       copied = false;
@@ -1593,7 +1656,7 @@ async function executeOpenApiTool(args) {
     removeTab: (id) => chrome.tabs.remove(id),
     hasPermission: (origins) => chrome.permissions.contains({ origins }),
     inject: async (tabId, func, fnArgs) => {
-      const injected = await chrome.scripting.executeScript({ target: { tabId }, func, args: fnArgs });
+      const injected = await guardedExecuteScript({ target: { tabId }, func, args: fnArgs });
       return (injected && injected[0] && injected[0].result) || null;
     },
     capture: (windowId, quality) => chrome.tabs.captureVisibleTab(windowId, { format: "jpeg", quality }),
@@ -1646,8 +1709,9 @@ async function residentSiteAuthorized(site) {
 // runs one call of it.
 const RESIDENT_PAGE_FILE = "src/lib/resident-page.js";
 async function callResidentPage(tabId, fn, args) {
-  await chrome.scripting.executeScript({ target: { tabId }, files: [RESIDENT_PAGE_FILE] });
-  const injected = await chrome.scripting.executeScript({ target: { tabId }, func: fn, args });
+  const loaded = await guardedExecuteScript({ target: { tabId }, files: [RESIDENT_PAGE_FILE] });
+  if (!loaded) return null;
+  const injected = await guardedExecuteScript({ target: { tabId }, func: fn, args });
   return (injected && injected[0] && injected[0].result) || null;
 }
 function residentPageAct(action, cfg) {
@@ -1670,7 +1734,7 @@ const residentDeps = {
   getTab: (id) => chrome.tabs.get(id).catch(() => null),
   removeTab: (id) => chrome.tabs.remove(id),
   readPage: async (id) => {
-    const injected = await chrome.scripting.executeScript({
+    const injected = await guardedExecuteScript({
       target: { tabId: id },
       func: readVisibleText,
       args: [RESIDENT_READ_CHARS],
@@ -1679,7 +1743,7 @@ const residentDeps = {
   },
   // View-only clicks named by the template; the deny list is checked again inside the page.
   clickControl: async (id, step, denySource) => {
-    const injected = await chrome.scripting.executeScript({
+    const injected = await guardedExecuteScript({
       target: { tabId: id },
       func: clickResidentControl,
       args: [step, denySource],
@@ -1807,7 +1871,7 @@ async function executeExtBusTool(toolName, args = {}) {
       };
     }
     try {
-      const injected = await chrome.scripting.executeScript({
+      const injected = await guardedExecuteScript({
         target: { tabId: tab.id },
         func: () => {
           const list = performance.getEntriesByType("resource") || [];
@@ -2005,7 +2069,7 @@ async function collectSanitizedTabTelemetry(tabId) {
   // Strict zero-privacy-leakage: only collect resource hostnames with zero transfer / error timing
   // and matched generic error keywords from visible text. Never read cookies, headers, or form values.
   try {
-    const [{ result } = {}] = await chrome.scripting.executeScript({
+    const injected = await guardedExecuteScript({
       target: { tabId },
       func: () => {
         const failed = [];
@@ -2039,6 +2103,7 @@ async function collectSanitizedTabTelemetry(tabId) {
         return { failed, textSample };
       },
     });
+    const result = (injected && injected[0] && injected[0].result) || null;
     const failedRequests = (result && Array.isArray(result.failed)) ? result.failed : [];
     const errorSignals = extractSanitizedPageErrorSignals(result && result.textSample);
     return { failedRequests, errorSignals };
@@ -2101,7 +2166,7 @@ const monitorRunnerDeps = {
   getTab: (id) => chrome.tabs.get(id).catch(() => null),
   removeTab: (id) => chrome.tabs.remove(id),
   execInTab: async (tabId, func, args) => {
-    const injected = await chrome.scripting.executeScript({ target: { tabId }, func, args });
+    const injected = await guardedExecuteScript({ target: { tabId }, func, args });
     return (injected && injected[0] && injected[0].result) || null;
   },
   trackTab: (id) => {
@@ -2202,12 +2267,192 @@ async function syncRouterHandshake(force = false) {
   return handshakeSyncInflight;
 }
 
+// ---------- Zero-Injection AI Vault Shield Runtime (ADR-061) ----------
+
+const VAULT_EXIT_PROFILE_TTL_MS = 30 * 1000;
+let vaultExitProfileInflight = null;
+let vaultManagementListenersBound = false;
+
+async function syncVaultExitProfile(force = false) {
+  const pairing = await loadPairing();
+  if (!pairing) {
+    await chrome.storage.session.remove(AI_VAULT_EXIT_PROFILE_CACHE_KEY).catch(() => {});
+    return null;
+  }
+  if (!force) {
+    const got = await chrome.storage.session.get(AI_VAULT_EXIT_PROFILE_CACHE_KEY).catch(() => ({}));
+    const cached = got && got[AI_VAULT_EXIT_PROFILE_CACHE_KEY];
+    if (
+      cached &&
+      cached.routerOrigin === pairing.routerOrigin &&
+      Date.now() - Number(cached.ts || 0) < VAULT_EXIT_PROFILE_TTL_MS
+    ) {
+      return cached.profile || null;
+    }
+  }
+  if (vaultExitProfileInflight) return vaultExitProfileInflight;
+  vaultExitProfileInflight = (async () => {
+    try {
+      const raw = await fetchExitProfile();
+      const profile = normalizeExitProfile(raw);
+      await chrome.storage.session
+        .set({
+          [AI_VAULT_EXIT_PROFILE_CACHE_KEY]: {
+            ts: Date.now(),
+            routerOrigin: pairing.routerOrigin,
+            profile,
+          },
+        })
+        .catch(() => {});
+      return profile;
+    } catch {
+      return null;
+    } finally {
+      vaultExitProfileInflight = null;
+    }
+  })();
+  return vaultExitProfileInflight;
+}
+
+async function refreshVaultExtensionScan() {
+  try {
+    const scan = await scanThirdPartyExtensions(chrome.management, chrome.runtime.id);
+    await chrome.storage.session
+      .set({ [AI_VAULT_EXT_SCAN_CACHE_KEY]: { ts: Date.now(), ...scan } })
+      .catch(() => {});
+    return scan;
+  } catch {
+    return { granted: false, extensions: [], enabledCount: 0, highRiskEnabledCount: 0 };
+  }
+}
+
+async function applyVaultBadgeToTab(tabId, { pairing = null, forceProfile = false } = {}) {
+  const [activePairing, exitProfile, extScan] = await Promise.all([
+    pairing !== null ? Promise.resolve(pairing) : loadPairing(),
+    syncVaultExitProfile(forceProfile),
+    refreshVaultExtensionScan(),
+  ]);
+  const health = evaluateVaultHealth({
+    pairing: activePairing,
+    exitProfile,
+    browserTimeZone: getLocalBrowserTimeZone(),
+    riskyExtensions: extScan.granted ? extScan.extensions : [],
+  });
+  const badge = vaultBadgeFor(health);
+  if (badge) {
+    await flashBadge(tabId, badge.text, badge.color, badge.title);
+  }
+  return { health, exitProfile, extScan };
+}
+
+function bindVaultManagementListeners() {
+  if (vaultManagementListenersBound) return;
+  if (!chrome.management || !chrome.management.onInstalled) return;
+  vaultManagementListenersBound = true;
+  const onExtEvent = () => {
+    loadVaultSettings(chrome.storage.local)
+      .then((settings) => {
+        if (!settings.enabled) return;
+        return syncVaultShieldState({ forceProfile: false });
+      })
+      .catch(() => {});
+  };
+  chrome.management.onInstalled.addListener(onExtEvent);
+  chrome.management.onEnabled.addListener(onExtEvent);
+  chrome.management.onDisabled.addListener(onExtEvent);
+  chrome.management.onUninstalled.addListener(onExtEvent);
+}
+
+async function syncVaultShieldState({ forceProfile = false } = {}) {
+  bindVaultManagementListeners();
+  const [settings, sessionAllow, pairing] = await Promise.all([
+    loadVaultSettings(chrome.storage.local),
+    loadSessionAllowDomains(chrome.storage.session),
+    loadPairing(),
+  ]);
+  const dnr = await syncVaultDnrRules({
+    settings,
+    sessionAllowDomains: sessionAllow,
+    routerOrigin: pairing ? pairing.routerOrigin : "",
+  }).catch(() => ({ ok: false, ruleCount: 0, redirectEnabled: false }));
+
+  const [exitProfile, extScan] = await Promise.all([
+    syncVaultExitProfile(forceProfile),
+    refreshVaultExtensionScan(),
+  ]);
+  const health = evaluateVaultHealth({
+    pairing,
+    exitProfile,
+    browserTimeZone: getLocalBrowserTimeZone(),
+    riskyExtensions: extScan.granted ? extScan.extensions : [],
+  });
+  await refreshAllTabs(false).catch(() => {});
+  return { ok: true, settings, dnr, exitProfile, extScan, health };
+}
+
+if (chrome.permissions && chrome.permissions.onAdded) {
+  chrome.permissions.onAdded.addListener(() => {
+    bindVaultManagementListeners();
+    syncVaultShieldState({ forceProfile: false }).catch(() => {});
+  });
+}
+if (chrome.permissions && chrome.permissions.onRemoved) {
+  chrome.permissions.onRemoved.addListener((removed) => {
+    const perms = (removed && Array.isArray(removed.permissions)) ? removed.permissions : [];
+    if (perms.includes("management")) {
+      vaultManagementListenersBound = false;
+    }
+    syncVaultShieldState({ forceProfile: false }).catch(() => {});
+  });
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || !sender || sender.id !== chrome.runtime.id) return false;
+  if (msg.type === "vault-sync") {
+    syncVaultShieldState({ forceProfile: Boolean(msg.forceProfile) })
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: (err && err.message) || "同步安全舱状态失败" }));
+    return true;
+  }
+  if (msg.type === "vault-allow-session-domain") {
+    (async () => {
+      try {
+        await addSessionAllowDomain(msg.domain, chrome.storage.session);
+        const res = await syncVaultShieldState({ forceProfile: false });
+        sendResponse({ ok: true, dnr: res.dnr });
+      } catch (err) {
+        sendResponse({ ok: false, error: (err && err.message) || "加入本次放行白名单失败" });
+      }
+    })();
+    return true;
+  }
+  if (msg.type === "vault-disable-extension") {
+    (async () => {
+      try {
+        const res = await disableThirdPartyExtension(msg.extId, chrome.management);
+        if (!res.ok) {
+          sendResponse(res);
+          return;
+        }
+        const synced = await syncVaultShieldState({ forceProfile: false });
+        sendResponse({ ok: true, extScan: synced.extScan, health: synced.health });
+      } catch (err) {
+        sendResponse({ ok: false, error: (err && err.message) || "禁用插件失败" });
+      }
+    })();
+    return true;
+  }
+  return undefined;
+});
+
 ensureMonitorTickAlarm();
 
 // Start ext-bus loop when service worker wakes up (no-op if unpaired).
 startExtBusLoop();
 syncGuardProtectedList(false).catch(() => {});
 syncRouterHandshake(false).catch(() => {});
+bindVaultManagementListeners();
+syncVaultShieldState({ forceProfile: false }).catch(() => {});
 
 // Resume any pending code-free pairing request persisted across SW sleep or popup close.
 ensurePendingPairPolling()

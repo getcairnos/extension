@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <script src="../lib/theme-init.js"></script>
+  <title>AI 安全舱 · 防误触拦截</title>
+  <link rel="stylesheet" href="../styles/cairn-tokens.css">
+  <link rel="stylesheet" href="guard.css">
+  <script type="module" src="vault-blocked.js"></script>
+</head>
+<body>
+  <main class="guard-shell">
+    <section class="guard-card">
+      <header class="guard-head">
+        <div class="brand-row">
+          <span class="brand-logo-pic">
+            <img class="brand-logo brand-logo-light" src="../../icons/cairn-icon-light.svg" alt="" width="30" height="30">
+            <img class="brand-logo brand-logo-dark" src="../../icons/cairn-icon-dark.svg" alt="" width="30" height="30">
+          </span>
+          <div>
+            <div class="brand-name">AI 安全舱 · 防误触保护</div>
+            <div class="sub-badge">零页面注入护盾 · 发包前底层拦截</div>
+          </div>
+        </div>
+        <span id="blockedPill" class="pill info">已发包前拦截</span>
+      </header>
+
+      <h1 id="blockedTitle" class="guard-title">已为您拦截国内站点访问</h1>
+      <p id="blockedMessage" class="guard-msg">
+        当前浏览器窗口处于高价值 AI 安全舱模式。为防止国内站点的追踪脚本、Cookie 或跨站关联污染海外 AI 账号环境，本次导航已在发包前底层拦截，未向目标站点发出任何网络请求。
+      </p>
+
+      <dl class="guard-kv">
+        <dt>拦截规则</dt>
+        <dd id="blockedReasonText">国内高频误触站点拦截</dd>
+        <dt>目标域名</dt>
+        <dd><code id="blockedDomain">-</code></dd>
+        <dt>被拦截网址</dt>
+        <dd><code id="blockedUrlCode" class="blocked-url-code">-</code></dd>
+      </dl>
+
+      <div class="actions">
+        <button id="copyUrlBtn" type="button" class="btn primary">一键复制链接去日常浏览器打开</button>
+        <button id="allowSessionBtn" type="button" class="btn">加入本次放行白名单</button>
+        <button id="goBackBtn" type="button" class="btn ghost">返回上一页</button>
+      </div>
+
+      <div id="blockedStatusBox" class="receipt-box" hidden aria-live="polite">
+        <div id="blockedStatusTitle" class="receipt-title"></div>
+        <p id="blockedStatusText" class="receipt-text"></p>
+      </div>
+
+      <p id="blockedError" class="error-box" role="alert" hidden></p>
+    </section>
+  </main>
+</body>
+</html>

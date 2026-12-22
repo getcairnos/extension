@@ -149,6 +149,24 @@
       <p id="webrtcGuardError" class="error" role="alert" hidden></p>
     </section>
 
+    <!-- AI Vault Shield: custom allowlist & daily browser reverse guide (ADR-061) -->
+    <section id="vaultPrefsSection" class="card" aria-labelledby="vaultPrefsTitle">
+      <div class="row-between">
+        <h2 id="vaultPrefsTitle">AI 安全舱 · 放行白名单与日常提醒</h2>
+        <label class="switch">
+          <input id="vaultReverseGuideToggle" type="checkbox" checked>
+          <span id="vaultReverseGuideText">已开启</span>
+        </label>
+      </div>
+      <p class="hint">安全舱主开关位于工具栏弹窗。此处可管理长期放行的自定义域名（安全舱拦截时放行），以及在日常浏览器误开海外 AI 主站时的非注入式角标与弹窗提醒（绝不向网页注入 DOM）。</p>
+      <form id="vaultAllowAddForm" class="add-row">
+        <input id="vaultAllowDomainInput" type="text" placeholder="例如 docs.example.com" aria-label="自定义放行域名" autocomplete="off" spellcheck="false">
+        <button type="submit" class="primary">添加放行域名</button>
+      </form>
+      <div id="vaultAllowList" class="tpl-list"></div>
+      <p id="vaultAllowError" class="error" role="alert" hidden></p>
+    </section>
+
     <section class="card" aria-labelledby="residentTitle">
       <div class="row-between">
         <h2 id="residentTitle">常驻模式</h2>

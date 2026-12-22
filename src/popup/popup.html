@@ -210,6 +210,59 @@
         <p id="guardLockError" class="error" role="alert" hidden></p>
       </div>
 
+      <!-- 1.5. Zero-Injection AI Vault Shield Compact Card (ADR-061) -->
+      <div id="vaultCard" class="card vault-card">
+        <div class="row-between vault-head">
+          <div class="vault-title-group">
+            <span id="vaultLightDot" class="vault-light-dot muted" aria-hidden="true"></span>
+            <strong class="vault-title">AI 安全舱</strong>
+            <span id="vaultStatusPill" class="vault-pill muted">未开启</span>
+          </div>
+          <label class="vault-switch-label" title="开启后启用零页面注入护盾、发包前拦截国内站与第三方插件检测">
+            <input id="vaultEnableToggle" type="checkbox" class="feature-hub-toggle" aria-label="开启 AI 安全舱模式">
+            <span id="vaultEnableLabel" class="vault-switch-text">关闭</span>
+          </label>
+        </div>
+
+        <div id="vaultProfileLine" class="vault-profile-line single-line" title="路由器固定住宅出口画像">
+          正在获取出口画像…
+        </div>
+
+        <div id="vaultActiveControls" class="vault-active-controls" hidden>
+          <div class="row-between vault-mode-row">
+            <label class="vault-check-label" title="开启后仅放行主流海外 AI、鉴权/支付与自定义白名单域名">
+              <input id="vaultStrictToggle" type="checkbox">
+              <span>严格仅放行白名单</span>
+            </label>
+            <button id="vaultRefreshBtn" type="button" class="mini">复检</button>
+          </div>
+
+          <div id="vaultPermHint" class="vault-alert-strip warn" hidden>
+            <span id="vaultPermHintText" class="vault-alert-text"></span>
+            <button id="vaultGrantPermBtn" type="button" class="mini primary">授权</button>
+          </div>
+
+          <div id="vaultExtAlertBox" class="vault-ext-box" hidden>
+            <div class="row-between vault-ext-head">
+              <span id="vaultExtAlertTitle" class="vault-ext-title"></span>
+              <span class="vault-pill error">需处理</span>
+            </div>
+            <div id="vaultExtList" class="vault-ext-list"></div>
+          </div>
+        </div>
+
+        <div id="vaultReverseGuideBar" class="vault-alert-strip warn" hidden>
+          <div class="vault-reverse-main">
+            <span id="vaultReverseGuideText" class="vault-alert-text"></span>
+            <div class="vault-reverse-actions">
+              <button id="vaultReverseMuteBtn" type="button" class="mini">静音 24h</button>
+              <button id="vaultReverseOffBtn" type="button" class="mini">关闭提醒</button>
+            </div>
+          </div>
+        </div>
+        <p id="vaultError" class="error" role="alert" hidden></p>
+      </div>
+
       <!-- 2. Primary actions: Unified AI Entry + Page Diagnose -->
       <div class="primary-actions">
         <button id="openSidePanelBtn" type="button" class="primary action-btn">✨ 有事只管开口</button>

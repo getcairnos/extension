@@ -48,17 +48,20 @@ test("install requests no site access and only the minimal API permissions", () 
   const minParts = [3, 2, 1];
   const cmp = verParts[0] - minParts[0] || verParts[1] - minParts[1] || verParts[2] - minParts[2];
   assert.ok(cmp >= 0, `manifest version ${manifest.version} must be >= 3.2.1`);
-  assert.deepEqual([...manifest.permissions].sort(), ["activeTab", "alarms", "contextMenus", "scripting", "sidePanel", "storage", "tabs"]);
+  assert.deepEqual([...manifest.permissions].sort(), ["activeTab", "alarms", "contextMenus", "declarativeNetRequest", "scripting", "sidePanel", "storage", "tabs"]);
   assert.equal(manifest.host_permissions, undefined, "router access is granted at pairing time only");
   for (const p of manifest.optional_host_permissions || []) {
     assert.match(p, /^https?:\/\/\*\/\*$/, `unexpected optional host permission ${p}`);
   }
   assert.deepEqual(manifest.side_panel, { default_path: "src/sidepanel/sidepanel.html" });
-  // Only on-demand "privacy" is allowed in optional_permissions (for user-clicked WebRTC IP leak protection).
-  assert.deepEqual([...(manifest.optional_permissions || [])].sort(), ["privacy"]);
+  // Only on-demand "privacy" (WebRTC) and "management" (AI Vault third-party extension guard) are allowed.
+  assert.deepEqual([...(manifest.optional_permissions || [])].sort(), ["management", "privacy"]);
+  // Only vault-blocked.html may be declared in web_accessible_resources (for DNR main_frame redirect).
+  assert.deepEqual(manifest.web_accessible_resources, [
+    { resources: ["src/guard/vault-blocked.html"], matches: ["http://*/*", "https://*/*"] },
+  ]);
   // Anything below would inject into or expose the extension to web pages at install time.
-  for (const field of ["content_scripts", "web_accessible_resources", "externally_connectable",
-    "declarative_net_request"]) {
+  for (const field of ["content_scripts", "externally_connectable", "declarative_net_request"]) {
     assert.equal(manifest[field], undefined, `manifest must not declare ${field}`);
   }
 });
@@ -107,7 +110,7 @@ test("shipped files only reference documentation, private-network, the 4 L3 web 
 test("removed features leave no code behind", () => {
   const banned = [
     /AI 路由助手/, /成蹊网关/, new RegExp("cheng" + "xi", "i"), /大管家/, /ai-butler/i, /\/api\/assistant\//,
-    /plugin-builder|plugin-packer|content-web-ai|selectors\.json/, /chrome\.(webRequest|declarativeNetRequest)\b/,
+    /plugin-builder|plugin-packer|content-web-ai|selectors\.json/, /chrome\.webRequest\b/,
     /plugin-distiller|content-filter|capability-engine|page-cleaner|efficiency-ledger|team-recipes/,
     /selection_ai|补刀笔|蒸馏|划词|页面净化/,
   ];

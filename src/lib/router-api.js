@@ -241,6 +241,23 @@ export function fetchExtStatus() {
   return call("/api/ext/status", { method: "GET", timeoutMs: 5000 });
 }
 
+// fetchExitProfile reads the router's authoritative exit profile (country, IANA timezone,
+// fixed residential slot health) from GET /api/ext/exit-profile, with fallback to /api/ext/status.
+export async function fetchExitProfile() {
+  try {
+    return await call("/api/ext/exit-profile", { method: "GET", timeoutMs: 5000 });
+  } catch (err) {
+    if (err instanceof RouterError && (err.status === 404 || err.status === 405)) {
+      const st = await fetchExtStatus();
+      if (st && typeof st === "object" && st.exit_profile) {
+        return { ok: true, exit_profile: st.exit_profile, source: "ext_status_fallback" };
+      }
+      return { ok: false, exit_profile: null, source: "ext_status_fallback" };
+    }
+    throw err;
+  }
+}
+
 // fetchDeviceEnv reads the router state hub's latest DeviceEnvSnapshot for this device (zero duplicate probing).
 export function fetchDeviceEnv() {
   return call("/api/ext/device-env", { method: "GET", timeoutMs: 5000 });

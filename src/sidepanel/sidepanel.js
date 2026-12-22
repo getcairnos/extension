@@ -1,4 +1,5 @@
 import { loadDefaultConfig } from "../lib/ai-usage.js";
+import { loadVaultSettings, shouldBlockPageInjection } from "../lib/ai-vault.js";
 import { badgeFor, exitSummary, tierLabel } from "../lib/badge.js";
 import { candidateRouterOrigins, inspectableHost, jumpURL, normalizeRouterOrigin, summarizeSlowResources } from "../lib/host.js";
 import {
@@ -1268,6 +1269,11 @@ $("spSubDiagBtn").addEventListener("click", async () => {
   const btn = $("spSubDiagBtn");
   btn.disabled = true;
   try {
+    const vault = await loadVaultSettings(chrome.storage.local).catch(() => ({ enabled: false }));
+    if (shouldBlockPageInjection({ vaultEnabled: vault.enabled, urlOrHost: (sp.tab && sp.tab.url) || sp.host }).blocked) {
+      setSpDiagError("当前处于「AI 安全舱」零页面注入模式，已禁止向页面注入诊断脚本。");
+      return;
+    }
     const injected = await chrome.scripting.executeScript({
       target: { tabId: sp.tab.id },
       func: () => {

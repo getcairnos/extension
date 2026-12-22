@@ -453,7 +453,7 @@ test("injected page readers are self-contained, report their address and never r
 test("background ties the open API to resident mode and runs it without blocking the bus", () => {
   const bg = readFileSync(new URL("../src/background.js", import.meta.url), "utf8");
   const tools = bg.slice(bg.indexOf("async function currentExtBusTools"), bg.indexOf("// ---------- browser open API"));
-  assert.ok(/if \(settings\.enabled\) \{[^}]*tools\.push\(openApiToolDef\(openApi\)\);\n  \}/.test(tools), "registered only inside the resident switch");
+  assert.ok(/if \(settings\.enabled\) \{[^}]*tools\.push\(openApiToolDef\(openApi\)\);\r?\n  \}/.test(tools), "registered only inside the resident switch");
   assert.ok(bg.includes("enabled: async () => (await loadResidentSettings(chrome.storage.local)).enabled"));
   assert.ok(bg.includes("if (toolName === OPEN_API_TOOL_NAME) return executeOpenApiTool(args);"));
   assert.ok(bg.includes("inv.tool === OPEN_API_TOOL_NAME"));

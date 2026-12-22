@@ -1,5 +1,13 @@
 // Settings page: resident mode switch and per-template allow / revoke (Issue #403 PR-R2).
 
+import {
+  addCustomAllowDomain,
+  AI_VAULT_SETTINGS_KEY,
+  extractHostname,
+  loadVaultSettings,
+  removeCustomAllowDomain,
+  saveVaultSettings,
+} from "../lib/ai-vault.js";
 import { loadAutoCapsulePref, saveAutoCapsulePref } from "../lib/exit-history.js";
 import { loadThemePref, normalizeThemePref, saveThemePref, THEME_PREF_KEY } from "../lib/theme-pref.js";
 import { loadOpenApiSettings, sitePermissionOrigins } from "../lib/open-api.js";
@@ -813,6 +821,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes[WEBRTC_GUARD_PREF_KEY]) syncWebRTCGuardUI();
   if (area === "local" && changes[THEME_PREF_KEY]) syncThemePrefUI();
   if (area === "local" && changes[AI_MODEL_PREFS_KEY]) syncAiModelPrefsUI();
+  if (area === "local" && changes[AI_VAULT_SETTINGS_KEY]) syncVaultPrefsUI();
 });
 
 chrome.permissions.onRemoved.addListener(() => {
@@ -826,6 +835,74 @@ chrome.permissions.onAdded.addListener(() => {
   syncWebRTCGuardUI();
 });
 
+async function syncVaultPrefsUI() {
+  const toggle = $("vaultReverseGuideToggle");
+  const textEl = $("vaultReverseGuideText");
+  const listEl = $("vaultAllowList");
+  if (!toggle || !listEl) return;
+  const settings = await loadVaultSettings(chrome.storage.local);
+  toggle.checked = Boolean(settings.dailyReverseGuide);
+  if (textEl) textEl.textContent = settings.dailyReverseGuide ? "已开启" : "已关闭";
+  listEl.replaceChildren();
+  if (!settings.customAllowDomains.length) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = "暂无自定义放行域名。";
+    listEl.appendChild(empty);
+    return;
+  }
+  for (const domain of settings.customAllowDomains) {
+    const row = document.createElement("div");
+    row.className = "tpl";
+    const main = document.createElement("div");
+    main.className = "tpl-main";
+    const nameEl = document.createElement("span");
+    nameEl.className = "tpl-name";
+    nameEl.textContent = domain;
+    main.appendChild(nameEl);
+    row.appendChild(main);
+
+    const acts = document.createElement("div");
+    acts.className = "tpl-actions";
+    const rmBtn = document.createElement("button");
+    rmBtn.type = "button";
+    rmBtn.textContent = "移除";
+    rmBtn.addEventListener("click", async () => {
+      await removeCustomAllowDomain(domain, chrome.storage.local);
+      await syncVaultPrefsUI();
+    });
+    acts.appendChild(rmBtn);
+    row.appendChild(acts);
+    listEl.appendChild(row);
+  }
+}
+
+if ($("vaultReverseGuideToggle")) {
+  $("vaultReverseGuideToggle").addEventListener("change", async (ev) => {
+    await saveVaultSettings(
+      { dailyReverseGuide: Boolean(ev.target.checked), dailyReverseGuideMuteUntil: 0 },
+      chrome.storage.local,
+    );
+    await syncVaultPrefsUI();
+  });
+}
+
+if ($("vaultAllowAddForm")) {
+  $("vaultAllowAddForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    showError("", "vaultAllowError");
+    const input = $("vaultAllowDomainInput");
+    const host = extractHostname(input && input.value);
+    if (!host || !host.includes(".")) {
+      showError("请输入有效的域名，例如 docs.example.com", "vaultAllowError");
+      return;
+    }
+    await addCustomAllowDomain(host, chrome.storage.local);
+    if (input) input.value = "";
+    await syncVaultPrefsUI();
+  });
+}
+
 renderAll();
 renderPairingSection();
 syncAiModelPrefsUI();
@@ -833,6 +910,7 @@ refreshRouterModelsList({ manual: false });
 syncThemePrefUI();
 syncCapsulePrefUI();
 syncWebRTCGuardUI();
+syncVaultPrefsUI();
 
 // Browser open API (#202): allow-list summary and latest 200 access records (moved from Popup).
 mountOpenApiLog({

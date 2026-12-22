@@ -154,6 +154,14 @@ body {
   color: var(--text);
 }
 
+.guard-kv code.blocked-url-code {
+  display: inline-block;
+  max-width: 100%;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
 /* Single-line aligned subdomain comparison list in diagnose.html */
 .split-list {
   display: grid;

@@ -75,6 +75,7 @@ test("all extension HTML surfaces load theme-init.js synchronously in <head> bef
     "src/options/options.html",
     "src/guard/guard.html",
     "src/guard/diagnose.html",
+    "src/guard/vault-blocked.html",
   ];
   for (const rel of pages) {
     const html = readFileSync(join(ROOT, rel), "utf8");

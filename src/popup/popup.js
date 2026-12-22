@@ -1,5 +1,17 @@
 import { describeAiUsage, loadDefaultConfig } from "../lib/ai-usage.js";
 import {
+  AI_VAULT_SETTINGS_KEY,
+  areTimezonesEquivalent,
+  evaluateVaultHealth,
+  formatExitProfileSummary,
+  loadVaultSettings,
+  normalizeExitProfile,
+  saveVaultSettings,
+  scanThirdPartyExtensions,
+  shouldBlockPageInjection,
+  shouldShowDailyReverseGuide,
+} from "../lib/ai-vault.js";
+import {
   buildRouteDetailsCardData,
   classifyWebRTCCandidates,
   getLocalBrowserLanguage,
@@ -62,6 +74,7 @@ import {
   exchangePairCode,
   exportMonitorRecipes,
   fetchAiUsage,
+  fetchExitProfile,
   fetchExtStatus,
   fetchMonitorRecipes,
   fetchMonitorTemplatesWithFallback,
@@ -124,6 +137,11 @@ const ui = {
   featureState: { "web-monitor": true },
   monitorBaseStatus: null,
   todayAiRequests: 0,
+  vaultSettings: null,
+  vaultExitProfile: null,
+  vaultExtScan: null,
+  vaultHealth: null,
+  vaultDnr: null,
 };
 
 function show(view) {
@@ -444,6 +462,9 @@ if (chrome.storage && chrome.storage.onChanged) {
     }
     if (area === "local" && changes[MONITOR_AUTH_ALERTS_KEY]) {
       renderMonitorAuthBanner(changes[MONITOR_AUTH_ALERTS_KEY].newValue || []);
+    }
+    if (area === "local" && changes[AI_VAULT_SETTINGS_KEY]) {
+      loadVaultPanel(false).catch(() => {});
     }
     if (area === "session" && changes[PENDING_PAIR_NOTICE_KEY] && !ui.pairing) {
       const notice = changes[PENDING_PAIR_NOTICE_KEY].newValue || null;
@@ -1491,6 +1512,7 @@ async function start() {
     .catch(() => {});
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   ui.tab = tab || null;
+  loadVaultPanel(false).catch(() => {});
   ui.featureState = await loadFeatureState().catch(() => ({
     "web-monitor": true,
   }));
@@ -1840,6 +1862,10 @@ $("monitorGenerateBtn").addEventListener("click", async () => {
     );
 
     if (isCurrentTab) {
+      const vault = await loadVaultSettings(chrome.storage.local).catch(() => ({ enabled: false }));
+      if (shouldBlockPageInjection({ vaultEnabled: vault.enabled, urlOrHost: activeUrl }).blocked) {
+        throw new Error("当前处于「AI 安全舱」零页面注入模式，已禁止向页面注入监控采样脚本。请改用路由器 24×7 模式或在日常浏览器创建。");
+      }
       if (sampleInfoEl) {
         sampleInfoEl.textContent = "1/3 正在安全读取当前网页结构（已自动脱敏）…";
         sampleInfoEl.hidden = false;
@@ -1884,6 +1910,10 @@ $("monitorGenerateBtn").addEventListener("click", async () => {
 
       if (sampleInfoEl) {
         sampleInfoEl.textContent = "3/3 正在当前页试跑预览…";
+      }
+      const vaultDry = await loadVaultSettings(chrome.storage.local).catch(() => ({ enabled: false }));
+      if (shouldBlockPageInjection({ vaultEnabled: vaultDry.enabled, urlOrHost: activeUrl }).blocked) {
+        throw new Error("当前处于「AI 安全舱」零页面注入模式，已禁止向页面注入试跑脚本。");
       }
       const dryRes = await chrome.scripting.executeScript({
         target: { tabId: ui.tab.id },
@@ -2068,6 +2098,10 @@ async function startMonitorRepair(recipe) {
 
   statusEl.textContent = "1/3 正在目标页采样脱敏 DOM 骨架（≤8KB）…";
   try {
+    const vaultRepair = await loadVaultSettings(chrome.storage.local).catch(() => ({ enabled: false }));
+    if (shouldBlockPageInjection({ vaultEnabled: vaultRepair.enabled, urlOrHost: activeUrl }).blocked) {
+      throw new Error("当前处于「AI 安全舱」零页面注入模式，已禁止向页面注入修复脚本。");
+    }
     const injected = await chrome.scripting.executeScript({
       target: { tabId: ui.tab.id },
       func: sampleSanitizedPageSkeleton,
@@ -2092,6 +2126,10 @@ async function startMonitorRepair(recipe) {
     }
 
     statusEl.textContent = "3/3 正在目标页执行 Dry-Run 试跑验证…";
+    const vaultRepairDry = await loadVaultSettings(chrome.storage.local).catch(() => ({ enabled: false }));
+    if (shouldBlockPageInjection({ vaultEnabled: vaultRepairDry.enabled, urlOrHost: activeUrl }).blocked) {
+      throw new Error("当前处于「AI 安全舱」零页面注入模式，已禁止向页面注入试跑脚本。");
+    }
     const dryRes = await chrome.scripting.executeScript({
       target: { tabId: ui.tab.id },
       func: extractInPageForMonitor,
@@ -2640,6 +2678,259 @@ if ($("monitorImportBtn")) {
     } finally {
       busy(btn, false);
     }
+  });
+}
+
+// ---------- Zero-Injection AI Vault Shield Panel (ADR-061) ----------
+
+function renderVaultPanel() {
+  const card = $("vaultCard");
+  if (!card) return;
+  const settings = ui.vaultSettings || { enabled: false, strictWhitelistOnly: false, dailyReverseGuide: true, dailyReverseGuideMuteUntil: 0 };
+  const profile = ui.vaultExitProfile;
+  const extScan = ui.vaultExtScan || { granted: false, extensions: [], enabledCount: 0 };
+  const health = ui.vaultHealth;
+
+  const toggle = $("vaultEnableToggle");
+  const toggleLabel = $("vaultEnableLabel");
+  const strictToggle = $("vaultStrictToggle");
+  const dot = $("vaultLightDot");
+  const pill = $("vaultStatusPill");
+  const profileLine = $("vaultProfileLine");
+  const activeControls = $("vaultActiveControls");
+  const permHint = $("vaultPermHint");
+  const permHintText = $("vaultPermHintText");
+  const extBox = $("vaultExtAlertBox");
+  const extTitle = $("vaultExtAlertTitle");
+  const extList = $("vaultExtList");
+  const reverseBar = $("vaultReverseGuideBar");
+  const reverseText = $("vaultReverseGuideText");
+
+  if (toggle) toggle.checked = Boolean(settings.enabled);
+  if (toggleLabel) toggleLabel.textContent = settings.enabled ? "护航中" : "关闭";
+  if (strictToggle) strictToggle.checked = Boolean(settings.strictWhitelistOnly);
+
+  card.classList.remove("state-green", "state-red");
+  if (settings.enabled && health) {
+    const isGreen = health.status === "green";
+    card.classList.add(isGreen ? "state-green" : "state-red");
+    if (dot) dot.className = `vault-light-dot ${isGreen ? "ok" : "error"}`;
+    if (pill) {
+      pill.className = `vault-pill ${isGreen ? "ok" : "error"}`;
+      pill.textContent = health.headline;
+    }
+  } else {
+    if (dot) dot.className = "vault-light-dot muted";
+    if (pill) {
+      pill.className = "vault-pill muted";
+      pill.textContent = "未开启";
+    }
+  }
+
+  if (profileLine) {
+    const localTz = getLocalBrowserTimeZone();
+    if (profile && profile.bound) {
+      const summary = formatExitProfileSummary(profile);
+      const tzTag = profile.ianaTimezone && localTz && !areTimezonesEquivalent(profile.ianaTimezone, localTz)
+        ? `（本机 ${localTz}）`
+        : "";
+      profileLine.textContent = `${summary}${tzTag}`;
+      profileLine.title = [
+        profile.slotLabel ? `线路：${profile.slotLabel}` : "",
+        profile.countryCode ? `地区：${profile.countryCode}` : "",
+        profile.ianaTimezone ? `出口时区：${profile.ianaTimezone}` : "",
+        localTz ? `本机时区：${localTz}` : "",
+        profile.exitIp ? `落地 IP：${profile.exitIp}` : "",
+      ].filter(Boolean).join(" · ");
+    } else if (!ui.pairing) {
+      profileLine.textContent = "配对路由器后自动同步固定住宅出口画像";
+      profileLine.title = profileLine.textContent;
+    } else {
+      profileLine.textContent = "尚未检测到已绑定的固定住宅出口画像";
+      profileLine.title = profileLine.textContent;
+    }
+  }
+
+  if (activeControls) activeControls.hidden = !settings.enabled;
+
+  if (permHint && permHintText) {
+    const needMgmt = settings.enabled && !extScan.granted;
+    const needRedirect = settings.enabled && ui.vaultDnr && !ui.vaultDnr.redirectEnabled;
+    if (needMgmt || needRedirect) {
+      const missing = [];
+      if (needRedirect) missing.push("拦截引导页");
+      if (needMgmt) missing.push("第三方插件检测");
+      permHintText.textContent = `授权后可启用：${missing.join("、")}`;
+      permHint.hidden = false;
+    } else {
+      permHint.hidden = true;
+    }
+  }
+
+  if (extBox && extList && extTitle) {
+    const enabledThirdParty = settings.enabled && extScan.granted
+      ? (extScan.extensions || []).filter((e) => e && e.enabled)
+      : [];
+    if (enabledThirdParty.length > 0) {
+      extTitle.textContent = `检测到 ${enabledThirdParty.length} 个第三方插件运行中`;
+      extList.replaceChildren();
+      for (const ext of enabledThirdParty.slice(0, 6)) {
+        const row = document.createElement("div");
+        row.className = "vault-ext-item";
+        const nameEl = document.createElement("span");
+        nameEl.className = "vault-ext-name";
+        nameEl.textContent = ext.riskLevel === "high" ? `⚠️ ${ext.name}` : ext.name;
+        nameEl.title = `${ext.name}：${ext.riskReason}`;
+        row.appendChild(nameEl);
+
+        if (ext.mayDisable) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "mini";
+          btn.textContent = "一键禁用";
+          btn.addEventListener("click", async () => {
+            btn.disabled = true;
+            btn.textContent = "禁用中…";
+            setError("vaultError", "");
+            try {
+              const res = await chrome.runtime.sendMessage({
+                type: "vault-disable-extension",
+                extId: ext.id,
+              });
+              if (!res || !res.ok) throw new Error((res && res.error) || "禁用失败");
+              await loadVaultPanel(false);
+            } catch (err) {
+              btn.disabled = false;
+              btn.textContent = "一键禁用";
+              setError("vaultError", (err && err.message) || "禁用第三方插件失败");
+            }
+          });
+          row.appendChild(btn);
+        }
+        extList.appendChild(row);
+      }
+      extBox.hidden = false;
+    } else {
+      extBox.hidden = true;
+      extList.replaceChildren();
+    }
+  }
+
+  if (reverseBar && reverseText) {
+    const tabUrl = (ui.tab && ui.tab.url) || ui.host || "";
+    const guide = shouldShowDailyReverseGuide({ settings, urlOrHost: tabUrl });
+    if (guide.show) {
+      reverseText.textContent = `当前为日常浏览器，建议切换到专用 AI 安全舱访问 ${guide.host}，避免国内站点与第三方插件污染账号环境。`;
+      reverseBar.hidden = false;
+    } else {
+      reverseBar.hidden = true;
+    }
+  }
+}
+
+async function requestVaultOptionalPermissions() {
+  if (!chrome.permissions || typeof chrome.permissions.request !== "function") return false;
+  try {
+    return await chrome.permissions.request({
+      permissions: ["management"],
+      origins: ["http://*/*", "https://*/*"],
+    });
+  } catch {
+    return false;
+  }
+}
+
+async function loadVaultPanel(forceProfile = false) {
+  const settings = await loadVaultSettings(chrome.storage.local);
+  ui.vaultSettings = settings;
+
+  let synced = null;
+  if (typeof chrome !== "undefined" && chrome.runtime && typeof chrome.runtime.sendMessage === "function") {
+    synced = await chrome.runtime
+      .sendMessage({ type: "vault-sync", forceProfile })
+      .catch(() => null);
+  }
+
+  if (synced && synced.ok) {
+    ui.vaultExitProfile = synced.exitProfile || null;
+    ui.vaultExtScan = synced.extScan || { granted: false, extensions: [], enabledCount: 0 };
+    ui.vaultHealth = synced.health || null;
+    ui.vaultDnr = synced.dnr || null;
+  } else {
+    const [rawProfile, extScan] = await Promise.all([
+      ui.pairing ? fetchExitProfile().catch(() => null) : Promise.resolve(null),
+      scanThirdPartyExtensions(chrome.management, chrome.runtime && chrome.runtime.id).catch(() => ({
+        granted: false,
+        extensions: [],
+        enabledCount: 0,
+      })),
+    ]);
+    ui.vaultExitProfile = normalizeExitProfile(rawProfile);
+    ui.vaultExtScan = extScan;
+    ui.vaultHealth = evaluateVaultHealth({
+      pairing: ui.pairing,
+      exitProfile: ui.vaultExitProfile,
+      browserTimeZone: getLocalBrowserTimeZone(),
+      riskyExtensions: extScan.granted ? extScan.extensions : [],
+    });
+  }
+  renderVaultPanel();
+}
+
+if ($("vaultEnableToggle")) {
+  $("vaultEnableToggle").addEventListener("change", async () => {
+    const nextEnabled = Boolean($("vaultEnableToggle").checked);
+    setError("vaultError", "");
+    // Request optional permissions synchronously in the user gesture turn BEFORE any await,
+    // and persist enabled=true immediately so closing the popup on permission prompt never loses state.
+    const permPromise = nextEnabled ? requestVaultOptionalPermissions() : Promise.resolve(false);
+    await saveVaultSettings({ enabled: nextEnabled }, chrome.storage.local);
+    await permPromise;
+    await loadVaultPanel(true);
+  });
+}
+
+if ($("vaultStrictToggle")) {
+  $("vaultStrictToggle").addEventListener("change", async () => {
+    setError("vaultError", "");
+    await saveVaultSettings({ strictWhitelistOnly: Boolean($("vaultStrictToggle").checked) }, chrome.storage.local);
+    await loadVaultPanel(false);
+  });
+}
+
+if ($("vaultRefreshBtn")) {
+  $("vaultRefreshBtn").addEventListener("click", async () => {
+    const btn = $("vaultRefreshBtn");
+    busy(btn, true);
+    setError("vaultError", "");
+    try {
+      await loadVaultPanel(true);
+    } finally {
+      busy(btn, false);
+    }
+  });
+}
+
+if ($("vaultGrantPermBtn")) {
+  $("vaultGrantPermBtn").addEventListener("click", async () => {
+    setError("vaultError", "");
+    await requestVaultOptionalPermissions();
+    await loadVaultPanel(false);
+  });
+}
+
+if ($("vaultReverseMuteBtn")) {
+  $("vaultReverseMuteBtn").addEventListener("click", async () => {
+    const until = Date.now() + 24 * 60 * 60 * 1000;
+    await saveVaultSettings({ dailyReverseGuideMuteUntil: until }, chrome.storage.local);
+    await loadVaultPanel(false);
+  });
+}
+
+if ($("vaultReverseOffBtn")) {
+  $("vaultReverseOffBtn").addEventListener("click", async () => {
+    await saveVaultSettings({ dailyReverseGuide: false }, chrome.storage.local);
+    await loadVaultPanel(false);
   });
 }
 
