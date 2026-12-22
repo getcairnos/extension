@@ -1953,5 +1953,69 @@ button.action-btn.warn-cta {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.vault-checklist {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: var(--radius-md);
+  background: var(--card-alt);
+  border: 1px solid var(--border);
+}
+.vault-check-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  min-height: 20px;
+  font-size: var(--text-badge);
+  line-height: 1.25;
+}
+.vault-check-label-col {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.vault-check-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--muted);
+}
+.vault-check-dot.ok {
+  background: var(--green);
+}
+.vault-check-dot.warn {
+  background: var(--amber);
+}
+.vault-check-dot.error {
+  background: var(--red);
+}
+.vault-check-name {
+  white-space: nowrap;
+}
+.vault-check-val {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-weight: 500;
+  color: var(--muted);
+}
+.vault-check-val.ok {
+  color: var(--green-text);
+}
+.vault-check-val.warn {
+  color: var(--amber-text);
+}
+.vault-check-val.error {
+  color: var(--red-text);
+}
 
 

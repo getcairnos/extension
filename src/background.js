@@ -10,8 +10,11 @@ import {
   AI_VAULT_SETTINGS_KEY,
   disableThirdPartyExtension,
   evaluateVaultHealth,
+  isClearBrowserDataUrl,
+  isIncognitoVaultRisk,
   loadSessionAllowDomains,
   loadVaultSettings,
+  maybeNotifyVaultPitfall,
   normalizeExitProfile,
   scanThirdPartyExtensions,
   shouldBlockPageInjection,
@@ -704,6 +707,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   if (residentTabIds.has(tabId)) return;
   const candidateUrl = changeInfo.url || (tab && tab.url) || "";
   if (changeInfo.url || changeInfo.status === "loading") {
+    checkVaultPitfallForTab(tab, candidateUrl).catch(() => {});
     const blocked = await maybeRunPreflightGuard(tabId, candidateUrl);
     if (blocked) return;
   }
@@ -739,6 +743,16 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
     }
   }
 });
+
+if (chrome.windows && chrome.windows.onCreated) {
+  chrome.windows.onCreated.addListener(async (win) => {
+    if (!win || !win.incognito) return;
+    const vault = await loadVaultSettings(chrome.storage.local).catch(() => ({ enabled: false }));
+    if (isIncognitoVaultRisk({ vaultEnabled: vault.enabled, incognito: win.incognito })) {
+      await maybeNotifyVaultPitfall({ kind: "incognito", vaultEnabled: true }).catch(() => {});
+    }
+  });
+}
 
 chrome.storage.onChanged.addListener(async (changes, area) => {
   // Resident mode off: every tab a program opened is closed at once (#202).
@@ -2363,6 +2377,36 @@ function bindVaultManagementListeners() {
   chrome.management.onUninstalled.addListener(onExtEvent);
 }
 
+async function checkVaultPitfallForTab(tab, candidateUrl = "") {
+  const url = String(candidateUrl || (tab && tab.url) || "");
+  const isClearData = isClearBrowserDataUrl(url);
+  const isIncognito = Boolean(tab && tab.incognito);
+  if (!isClearData && !isIncognito) return;
+
+  const vault = await loadVaultSettings(chrome.storage.local).catch(() => ({ enabled: false }));
+  if (!vault.enabled) return;
+
+  if (isClearData) {
+    await maybeNotifyVaultPitfall({ kind: "clear_browser_data", vaultEnabled: true }).catch(() => {});
+  }
+  if (isIncognitoVaultRisk({ vaultEnabled: vault.enabled, incognito: isIncognito })) {
+    await maybeNotifyVaultPitfall({ kind: "incognito", vaultEnabled: true }).catch(() => {});
+  }
+}
+
+async function checkVaultIncognitoWindows(vaultEnabled) {
+  if (!vaultEnabled || !chrome.windows || typeof chrome.windows.getAll !== "function") return;
+  try {
+    const wins = await chrome.windows.getAll();
+    const hasIncognito = Array.isArray(wins) && wins.some((w) => w && w.incognito === true);
+    if (hasIncognito) {
+      await maybeNotifyVaultPitfall({ kind: "incognito", vaultEnabled: true }).catch(() => {});
+    }
+  } catch {
+    /* ignore window query errors */
+  }
+}
+
 async function syncVaultShieldState({ forceProfile = false } = {}) {
   bindVaultManagementListeners();
   const [settings, sessionAllow, pairing] = await Promise.all([
@@ -2375,6 +2419,10 @@ async function syncVaultShieldState({ forceProfile = false } = {}) {
     sessionAllowDomains: sessionAllow,
     routerOrigin: pairing ? pairing.routerOrigin : "",
   }).catch(() => ({ ok: false, ruleCount: 0, redirectEnabled: false }));
+
+  if (settings.enabled) {
+    await checkVaultIncognitoWindows(true);
+  }
 
   const [exitProfile, extScan] = await Promise.all([
     syncVaultExitProfile(forceProfile),

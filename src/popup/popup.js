@@ -2,6 +2,7 @@ import { describeAiUsage, loadDefaultConfig } from "../lib/ai-usage.js";
 import {
   AI_VAULT_SETTINGS_KEY,
   areTimezonesEquivalent,
+  buildVaultChecklistItems,
   evaluateVaultHealth,
   formatExitProfileSummary,
   loadVaultSettings,
@@ -2752,6 +2753,44 @@ function renderVaultPanel() {
   }
 
   if (activeControls) activeControls.hidden = !settings.enabled;
+
+  const checklistEl = $("vaultChecklist");
+  if (checklistEl) {
+    const items = buildVaultChecklistItems({
+      settings,
+      health,
+      dnr: ui.vaultDnr,
+      extScan,
+      isIncognitoWindow: Boolean(ui.tab && ui.tab.incognito),
+      notificationsAvailable: Boolean(
+        typeof chrome !== "undefined" && chrome.notifications && typeof chrome.notifications.create === "function",
+      ),
+    });
+    checklistEl.replaceChildren();
+    for (const item of items) {
+      const row = document.createElement("div");
+      row.className = "vault-check-row";
+      row.dataset.checkKey = item.key;
+      row.title = item.title || "";
+
+      const left = document.createElement("span");
+      left.className = "vault-check-label-col";
+      const light = document.createElement("span");
+      light.className = `vault-check-dot ${item.tone}`;
+      light.setAttribute("aria-hidden", "true");
+      const labelSpan = document.createElement("span");
+      labelSpan.className = "vault-check-name";
+      labelSpan.textContent = item.label;
+      left.append(light, labelSpan);
+
+      const val = document.createElement("span");
+      val.className = `vault-check-val ${item.tone}`;
+      val.textContent = item.text;
+
+      row.append(left, val);
+      checklistEl.appendChild(row);
+    }
+  }
 
   if (permHint && permHintText) {
     const needMgmt = settings.enabled && !extScan.granted;

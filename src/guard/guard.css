@@ -342,3 +342,93 @@ body {
   border: 1px solid var(--red-border);
   font-size: var(--text-body);
 }
+
+.vault-guard-checklist {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--card-alt);
+  border: 1px solid var(--border);
+}
+
+.vault-guard-checklist-head {
+  font-size: var(--text-badge);
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.vault-guard-checklist-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+}
+
+@media (max-width: 520px) {
+  .vault-guard-checklist-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.vault-guard-check-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: var(--radius-md);
+  background: var(--card);
+  border: 1px solid var(--border);
+  font-size: var(--text-badge);
+  line-height: 1.25;
+}
+
+.vault-guard-check-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.vault-guard-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--muted);
+}
+.vault-guard-dot.ok {
+  background: var(--green);
+}
+.vault-guard-dot.warn {
+  background: var(--amber);
+}
+.vault-guard-dot.error {
+  background: var(--red);
+}
+
+.vault-guard-label {
+  white-space: nowrap;
+}
+
+.vault-guard-val {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-weight: 500;
+  color: var(--muted);
+}
+.vault-guard-val.ok {
+  color: var(--green-text);
+}
+.vault-guard-val.warn {
+  color: var(--amber-text);
+}
+.vault-guard-val.error {
+  color: var(--red-text);
+}

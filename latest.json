@@ -1,9 +1,9 @@
 {
-  "version": "4.4.0",
-  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.4.0/cairn-browser-assistant-v4.4.0.zip",
-  "sha256": "ff38d2b1f418f21f5a9aba2c0d118b43f2991da981f7fecee79391c17e72846c",
-  "size_bytes": 322499,
-  "updated_at": "2026-12-22T03:21:39.029Z",
-  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.4.0",
-  "notes": "Zero-Injection AI Vault Shield (ADR-061): exit profile traffic-light badge, DNR pre-packet domestic/whitelist guard, management extension scanner, and non-injecting daily reverse guide."
+  "version": "4.4.1",
+  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.4.1/cairn-browser-assistant-v4.4.1.zip",
+  "sha256": "8d7c8af3d407a233ef521b1b39b4ca7c5fb3ba1b2c787f455693e4cd06350ee6",
+  "size_bytes": 327355,
+  "updated_at": "2026-12-22T08:16:06.445Z",
+  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.4.1",
+  "notes": "Zero-Injection AI Vault Shield anti-pitfall guardrails (incognito & clear browser data real-time alerts + 4-item traffic-light checklist in Popup and Vault Guard page)."
 }

@@ -8,6 +8,8 @@ export const AI_VAULT_SETTINGS_KEY = "ai_vault_settings_v1";
 export const AI_VAULT_SESSION_ALLOW_KEY = "ai_vault_session_allow_v1";
 export const AI_VAULT_EXIT_PROFILE_CACHE_KEY = "ai_vault_exit_profile_v1";
 export const AI_VAULT_EXT_SCAN_CACHE_KEY = "ai_vault_ext_scan_v1";
+export const AI_VAULT_PITFALL_COOLDOWN_KEY = "ai_vault_pitfall_cooldown_v1";
+export const VAULT_PITFALL_COOLDOWN_MS = 60 * 1000;
 
 export const VAULT_DNR_RULE_ID_MIN = 50001;
 export const VAULT_DNR_RULE_ID_MAX = 50999;
@@ -831,4 +833,242 @@ export function parseVaultBlockedParams(href) {
   const safeUrl = isValidHttpUrl(rawUrl) ? rawUrl : "";
   const host = safeUrl ? extractHostname(safeUrl) : "";
   return { rawUrl, safeUrl, host, reason };
+}
+
+// ---------- 6. Anti-Pitfall Guardrails (Incognito & Clear Browser Data, ADR-061 #3) ----------
+
+const CHROMIUM_INTERNAL_SCHEMES = new Set([
+  "chrome:",
+  "edge:",
+  "brave:",
+  "vivaldi:",
+  "opera:",
+  "chromium:",
+]);
+
+const CLEAR_DATA_SETTINGS_PATH_RE = /^\/(?:clearbrowserdata|clearbrowsingdata|privacy\/clearbrowsingdata|sitedata)(?:\/|$)/i;
+
+export const VAULT_PITFALL_NOTIFICATIONS = Object.freeze({
+  incognito: Object.freeze({
+    idPrefix: "cairn-vault-incognito",
+    title: "AI 安全舱 · 请勿使用无痕模式",
+    message: "安全舱请勿使用无痕模式，请回到正常安全舱窗口操作，以免丢失设备信任分",
+  }),
+  clear_browser_data: Object.freeze({
+    idPrefix: "cairn-vault-clear-data",
+    title: "AI 安全舱 · 请勿清空浏览数据",
+    message: "⚠️ 安全舱请勿清空 Cookie 与站点数据，清空会丢失“老设备”信任分并拉高风控风险",
+  }),
+});
+
+export function isClearBrowserDataUrl(rawUrl) {
+  const raw = String(rawUrl || "").trim();
+  if (!raw) return false;
+  try {
+    const u = new URL(raw);
+    if (!CHROMIUM_INTERNAL_SCHEMES.has(u.protocol.toLowerCase())) return false;
+    if (u.hostname.toLowerCase() !== "settings") return false;
+    return CLEAR_DATA_SETTINGS_PATH_RE.test(u.pathname || "");
+  } catch {
+    return false;
+  }
+}
+
+export function isIncognitoVaultRisk({ vaultEnabled = false, incognito = false } = {}) {
+  return Boolean(vaultEnabled && incognito);
+}
+
+// Per-storage promise serialization queue (holds no persistent state; safely recreated on SW wake)
+// to prevent concurrent TOCTOU races and cross-kind lost updates on chrome.storage.session.
+const pitfallNotifyLocks = new WeakMap();
+let fallbackPitfallLock = Promise.resolve();
+
+function runSerializedPitfallOp(storage, fn) {
+  const useWeakMap = storage && (typeof storage === "object" || typeof storage === "function");
+  const prev = useWeakMap ? pitfallNotifyLocks.get(storage) || Promise.resolve() : fallbackPitfallLock;
+  const run = prev.catch(() => {}).then(fn);
+  const tail = run.catch(() => {});
+  if (useWeakMap) {
+    pitfallNotifyLocks.set(storage, tail);
+  } else {
+    fallbackPitfallLock = tail;
+  }
+  return run;
+}
+
+// Persists per-kind notification throttle timestamps in chrome.storage.session so MV3
+// service worker restarts never lose debounce state.
+export async function maybeNotifyVaultPitfall({
+  kind,
+  vaultEnabled = false,
+  now = Date.now(),
+  cooldownMs = VAULT_PITFALL_COOLDOWN_MS,
+  storage = typeof chrome !== "undefined" && chrome.storage ? chrome.storage.session : null,
+  notificationsApi = typeof chrome !== "undefined" ? chrome.notifications : null,
+  runtimeApi = typeof chrome !== "undefined" ? chrome.runtime : null,
+} = {}) {
+  if (!vaultEnabled) {
+    return { notified: false, reason: "vault_disabled" };
+  }
+  const spec = VAULT_PITFALL_NOTIFICATIONS[kind];
+  if (!spec) {
+    return { notified: false, reason: "unknown_kind" };
+  }
+  if (!notificationsApi || typeof notificationsApi.create !== "function") {
+    return { notified: false, reason: "unsupported" };
+  }
+
+  return runSerializedPitfallOp(storage, async () => {
+    let map = {};
+    if (storage && typeof storage.get === "function") {
+      try {
+        const got = await storage.get(AI_VAULT_PITFALL_COOLDOWN_KEY);
+        if (got && got[AI_VAULT_PITFALL_COOLDOWN_KEY] && typeof got[AI_VAULT_PITFALL_COOLDOWN_KEY] === "object") {
+          map = { ...got[AI_VAULT_PITFALL_COOLDOWN_KEY] };
+        }
+      } catch {
+        map = {};
+      }
+    }
+
+    const lastAt = Number(map[kind] || 0);
+    const effectiveCooldown = Math.max(0, Number(cooldownMs) || 0);
+    if (lastAt > 0 && now >= lastAt && now - lastAt < effectiveCooldown) {
+      return {
+        notified: false,
+        reason: "throttled",
+        retryAfterMs: effectiveCooldown - (now - lastAt),
+      };
+    }
+
+    const iconUrl =
+      runtimeApi && typeof runtimeApi.getURL === "function"
+        ? runtimeApi.getURL("icons/icon128.png")
+        : "icons/icon128.png";
+
+    try {
+      await notificationsApi.create(`${spec.idPrefix}-${now}`, {
+        type: "basic",
+        iconUrl,
+        title: spec.title,
+        message: spec.message,
+        priority: 2,
+      });
+    } catch (err) {
+      // Do NOT write cooldown timestamp when create() throws, so the next trigger can still alert.
+      return { notified: false, reason: "api_error", error: (err && err.message) || "notification_failed" };
+    }
+
+    const nextMap = { ...map, [kind]: now };
+    if (storage && typeof storage.set === "function") {
+      try {
+        await storage.set({ [AI_VAULT_PITFALL_COOLDOWN_KEY]: nextMap });
+      } catch {
+        /* continue best-effort */
+      }
+    }
+    return { notified: true, reason: "ok", kind, title: spec.title, message: spec.message };
+  });
+}
+
+// ---------- 7. Four-Item Vault Anti-Pitfall Checklist (Shared by Popup & Guard Page) ----------
+
+export function buildVaultChecklistItems({
+  settings = null,
+  health = null,
+  dnr = null,
+  extScan = null,
+  isIncognitoWindow = false,
+  notificationsAvailable = true,
+} = {}) {
+  const s = normalizeVaultSettings(settings);
+  const enabled = s.enabled;
+  const checks = (health && health.checks) || {};
+
+  // 1. Exit & environment alignment
+  let exitTone = "muted";
+  let exitText = "未开启";
+  let exitTitle = "开启安全舱后自动核验固定住宅出口与原生时区对齐状态";
+  if (enabled) {
+    if (!health || !health.checks) {
+      exitTone = "muted";
+      exitText = "检测中…";
+      exitTitle = "正在同步固定住宅出口与原生时区对齐状态";
+    } else if (checks.exitOnline && checks.noDrift && checks.tzAligned) {
+      exitTone = "ok";
+      exitText = "出口与时区正常";
+      exitTitle = (health && health.detail) || "固定住宅出口在线且原生时区已对齐";
+    } else {
+      exitTone = "error";
+      exitText = (health && health.headline) || "出口或时区异常";
+      exitTitle = (health && health.detail) || "请核验固定住宅出口与本机时区设置";
+    }
+  }
+
+  // 2. Domestic site isolation (DNR pre-packet interception)
+  let dnrTone = "muted";
+  let dnrText = "待开启";
+  let dnrTitle = "开启后发包前自动拦截国内高频站点，防止跨站关联";
+  if (enabled) {
+    if (dnr && dnr.ok && Number(dnr.ruleCount) > 0) {
+      dnrTone = "ok";
+      dnrText = s.strictWhitelistOnly ? "严格白名单拦截" : "国内站发包前拦截";
+      dnrTitle = s.strictWhitelistOnly
+        ? "已启用严格白名单，仅放行海外 AI、鉴权/支付与自定义域名"
+        : "已启用国内高频站点发包前拦截，防止跨站 Cookie 关联";
+    } else {
+      dnrTone = "warn";
+      dnrText = "拦截规则待同步";
+      dnrTitle = "点击复检以同步发包前拦截规则";
+    }
+  }
+
+  // 3. Third-party extension cleanliness (chrome.management)
+  const scanGranted = Boolean(extScan && extScan.granted);
+  const enabledRiskCount = scanGranted ? Number(extScan.enabledCount || 0) : -1;
+  let extTone = "muted";
+  let extText = "待检测";
+  let extTitle = "授权后自动检测并引导禁用第三方插件，避免页面注入与指纹污染";
+  if (scanGranted) {
+    if (enabledRiskCount === 0) {
+      extTone = "ok";
+      extText = "0 个风险插件";
+      extTitle = "当前窗口未运行任何第三方插件，环境洁净";
+    } else {
+      extTone = "error";
+      extText = `${enabledRiskCount} 个运行中`;
+      extTitle = `检测到 ${enabledRiskCount} 个第三方插件处于启用状态，建议一键禁用`;
+    }
+  } else if (enabled) {
+    extTone = "warn";
+    extText = "待授权检测";
+    extTitle = "点击上方「授权」以启用第三方插件实时洁净度巡检";
+  }
+
+  // 4. Anti-incognito & anti-clear-cookie guardrail
+  let pitfallTone = "muted";
+  let pitfallText = "勿用无痕 / 勿清 Cookie";
+  let pitfallTitle = "长期保留独立 Profile Cookie 养熟设备信任分，严禁使用无痕模式或频繁清空 Cookie";
+  if (isIncognitoWindow) {
+    pitfallTone = "error";
+    pitfallText = "无痕窗口 · 请切回正常舱";
+    pitfallTitle = "安全舱请勿使用无痕模式，请回到正常安全舱窗口操作，以免丢失设备信任分";
+  } else if (enabled) {
+    if (notificationsAvailable) {
+      pitfallTone = "ok";
+      pitfallText = "已开启 · 勿用无痕 / 勿清 Cookie";
+      pitfallTitle = "已实时守护无痕模式与清除浏览数据操作，勿用无痕、勿清 Cookie";
+    } else {
+      pitfallTone = "warn";
+      pitfallText = "护栏就绪 · 勿用无痕 / 勿清 Cookie";
+      pitfallTitle = "请勿使用无痕模式或清空 Cookie，以免丢失“老设备”信任分";
+    }
+  }
+
+  return [
+    { key: "exit_env", label: "出口与环境", tone: exitTone, text: exitText, title: exitTitle },
+    { key: "domestic_isolation", label: "国内站点隔离", tone: dnrTone, text: dnrText, title: dnrTitle },
+    { key: "ext_clean", label: "插件洁净度", tone: extTone, text: extText, title: extTitle },
+    { key: "pitfall_guard", label: "防无痕 / 清数据", tone: pitfallTone, text: pitfallText, title: pitfallTitle },
+  ];
 }

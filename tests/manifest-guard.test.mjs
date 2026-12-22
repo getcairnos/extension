@@ -48,7 +48,7 @@ test("install requests no site access and only the minimal API permissions", () 
   const minParts = [3, 2, 1];
   const cmp = verParts[0] - minParts[0] || verParts[1] - minParts[1] || verParts[2] - minParts[2];
   assert.ok(cmp >= 0, `manifest version ${manifest.version} must be >= 3.2.1`);
-  assert.deepEqual([...manifest.permissions].sort(), ["activeTab", "alarms", "contextMenus", "declarativeNetRequest", "scripting", "sidePanel", "storage", "tabs"]);
+  assert.deepEqual([...manifest.permissions].sort(), ["activeTab", "alarms", "contextMenus", "declarativeNetRequest", "notifications", "scripting", "sidePanel", "storage", "tabs"]);
   assert.equal(manifest.host_permissions, undefined, "router access is granted at pairing time only");
   for (const p of manifest.optional_host_permissions || []) {
     assert.match(p, /^https?:\/\/\*\/\*$/, `unexpected optional host permission ${p}`);

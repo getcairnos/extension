@@ -8,17 +8,22 @@ import { fileURLToPath } from "node:url";
 import {
   addCustomAllowDomain,
   addSessionAllowDomain,
+  AI_VAULT_PITFALL_COOLDOWN_KEY,
   areTimezonesEquivalent,
+  buildVaultChecklistItems,
   buildVaultDnrRules,
   classifyThirdPartyExtension,
   disableThirdPartyExtension,
   evaluateVaultHealth,
   formatExitProfileSummary,
+  isClearBrowserDataUrl,
+  isIncognitoVaultRisk,
   isOverseasAiMainSite,
   isOverseasAiSite,
   isValidHttpUrl,
   loadSessionAllowDomains,
   loadVaultSettings,
+  maybeNotifyVaultPitfall,
   normalizeExitProfile,
   parseVaultBlockedParams,
   removeCustomAllowDomain,
@@ -29,6 +34,7 @@ import {
   syncVaultDnrRules,
   VAULT_DNR_RULE_ID_MAX,
   VAULT_DNR_RULE_ID_MIN,
+  VAULT_PITFALL_COOLDOWN_MS,
   vaultBadgeFor,
 } from "../src/lib/ai-vault.js";
 import { fetchExitProfile } from "../src/lib/router-api.js";
@@ -432,4 +438,264 @@ test("shouldShowDailyReverseGuide triggers non-injecting badge only in daily mod
   assert.deepEqual(await loadSessionAllowDomains(sess), ["www.zhihu.com"]);
   assert.equal(isValidHttpUrl("https://www.baidu.com/"), true);
   assert.equal(isValidHttpUrl("javascript:alert(1)"), false);
+});
+
+// ---------- 6. Anti-Pitfall Guardrails (Incognito & Clear Browser Data, ADR-061 #3) ----------
+
+test("isClearBrowserDataUrl & isIncognitoVaultRisk accurately detect vault pitfalls without false positives", () => {
+  for (const u of [
+    "chrome://settings/clearBrowserData",
+    "chrome://settings/clearBrowserData/",
+    "chrome://settings/clearBrowserData?from=history",
+    "CHROME://SETTINGS/CLEARBROWSERDATA",
+    "chrome://settings/siteData",
+    "edge://settings/clearBrowserData",
+    "edge://settings/privacy/clearBrowsingData",
+    "brave://settings/clearBrowserData",
+  ]) {
+    assert.equal(isClearBrowserDataUrl(u), true, `expected clear-data match for ${u}`);
+  }
+
+  for (const u of [
+    "",
+    "https://claude.ai/settings/clearBrowserData",
+    "http://settings/clearBrowserData",
+    "chrome://settings/appearance",
+    "chrome://extensions/",
+    "chrome://history/",
+    "about:blank",
+  ]) {
+    assert.equal(isClearBrowserDataUrl(u), false, `expected NO match for ${u}`);
+  }
+
+  assert.equal(isIncognitoVaultRisk({ vaultEnabled: true, incognito: true }), true);
+  assert.equal(isIncognitoVaultRisk({ vaultEnabled: false, incognito: true }), false);
+  assert.equal(isIncognitoVaultRisk({ vaultEnabled: true, incognito: false }), false);
+});
+
+test("maybeNotifyVaultPitfall debounces per kind in persistent storage and fires exact Chinese copy", async () => {
+  const sess = makeMemoryStorage();
+  const created = [];
+  const fakeNotif = {
+    async create(id, opts) {
+      created.push({ id, opts });
+    },
+  };
+  const fakeRuntime = { getURL: (p) => `chrome-extension://testid/${p}` };
+
+  // Disabled vault -> never notifies
+  const off = await maybeNotifyVaultPitfall({
+    kind: "incognito",
+    vaultEnabled: false,
+    now: 10_000,
+    storage: sess,
+    notificationsApi: fakeNotif,
+    runtimeApi: fakeRuntime,
+  });
+  assert.equal(off.notified, false);
+  assert.equal(off.reason, "vault_disabled");
+  assert.equal(created.length, 0);
+
+  // First incognito warning -> fires notification and persists cooldown timestamp
+  const inc1 = await maybeNotifyVaultPitfall({
+    kind: "incognito",
+    vaultEnabled: true,
+    now: 10_000,
+    storage: sess,
+    notificationsApi: fakeNotif,
+    runtimeApi: fakeRuntime,
+  });
+  assert.equal(inc1.notified, true);
+  assert.equal(created.length, 1);
+  assert.match(created[0].opts.message, /安全舱请勿使用无痕模式/);
+  assert.equal(created[0].opts.iconUrl, "chrome-extension://testid/icons/icon128.png");
+  assert.equal(sess.data[AI_VAULT_PITFALL_COOLDOWN_KEY].incognito, 10_000);
+
+  // Within cooldown -> throttled
+  const inc2 = await maybeNotifyVaultPitfall({
+    kind: "incognito",
+    vaultEnabled: true,
+    now: 10_000 + 15_000,
+    storage: sess,
+    notificationsApi: fakeNotif,
+    runtimeApi: fakeRuntime,
+  });
+  assert.equal(inc2.notified, false);
+  assert.equal(inc2.reason, "throttled");
+  assert.equal(created.length, 1);
+
+  // Independent kind (clear_browser_data) is NOT blocked by incognito cooldown
+  const clr1 = await maybeNotifyVaultPitfall({
+    kind: "clear_browser_data",
+    vaultEnabled: true,
+    now: 10_000 + 15_000,
+    storage: sess,
+    notificationsApi: fakeNotif,
+    runtimeApi: fakeRuntime,
+  });
+  assert.equal(clr1.notified, true);
+  assert.equal(created.length, 2);
+  assert.match(created[1].opts.message, /请勿清空 Cookie 与站点数据/);
+
+  // After cooldown expires -> fires again
+  const inc3 = await maybeNotifyVaultPitfall({
+    kind: "incognito",
+    vaultEnabled: true,
+    now: 10_000 + VAULT_PITFALL_COOLDOWN_MS + 1,
+    storage: sess,
+    notificationsApi: fakeNotif,
+    runtimeApi: fakeRuntime,
+  });
+  assert.equal(inc3.notified, true);
+  assert.equal(created.length, 3);
+});
+
+test("maybeNotifyVaultPitfall serializes concurrent calls, preserves cross-kind timestamps, and never locks cooldown on API error", async () => {
+  const sess = makeMemoryStorage();
+  const created = [];
+  let failOnce = true;
+  const fakeNotif = {
+    async create(id, opts) {
+      await Promise.resolve();
+      if (failOnce) {
+        failOnce = false;
+        throw new Error("transient_notif_failure");
+      }
+      created.push({ id, opts });
+    },
+  };
+  const fakeRuntime = { getURL: (p) => `chrome-extension://testid/${p}` };
+
+  // 1. API error must NOT lock cooldown -> immediate retry must succeed
+  const errRes = await maybeNotifyVaultPitfall({
+    kind: "incognito",
+    vaultEnabled: true,
+    now: 20_000,
+    storage: sess,
+    notificationsApi: fakeNotif,
+    runtimeApi: fakeRuntime,
+  });
+  assert.equal(errRes.notified, false);
+  assert.equal(errRes.reason, "api_error");
+  assert.equal(sess.data[AI_VAULT_PITFALL_COOLDOWN_KEY], undefined);
+
+  // 2. Concurrent same-kind + cross-kind burst -> serialized cleanly (no duplicate, no lost update)
+  const [r1, r2, r3] = await Promise.all([
+    maybeNotifyVaultPitfall({
+      kind: "incognito",
+      vaultEnabled: true,
+      now: 20_001,
+      storage: sess,
+      notificationsApi: fakeNotif,
+      runtimeApi: fakeRuntime,
+    }),
+    maybeNotifyVaultPitfall({
+      kind: "incognito",
+      vaultEnabled: true,
+      now: 20_002,
+      storage: sess,
+      notificationsApi: fakeNotif,
+      runtimeApi: fakeRuntime,
+    }),
+    maybeNotifyVaultPitfall({
+      kind: "clear_browser_data",
+      vaultEnabled: true,
+      now: 20_003,
+      storage: sess,
+      notificationsApi: fakeNotif,
+      runtimeApi: fakeRuntime,
+    }),
+  ]);
+
+  assert.equal(r1.notified, true);
+  assert.equal(r2.notified, false);
+  assert.equal(r2.reason, "throttled");
+  assert.equal(r3.notified, true);
+  assert.equal(created.length, 2);
+  assert.equal(sess.data[AI_VAULT_PITFALL_COOLDOWN_KEY].incognito, 20_001);
+  assert.equal(sess.data[AI_VAULT_PITFALL_COOLDOWN_KEY].clear_browser_data, 20_003);
+});
+
+test("buildVaultChecklistItems renders neutral loading state when enabled with health=null", () => {
+  const loadingItems = buildVaultChecklistItems({
+    settings: { enabled: true },
+    health: null,
+    dnr: { ok: true, ruleCount: 1 },
+    extScan: { granted: false, enabledCount: 0 },
+  });
+  assert.equal(loadingItems[0].key, "exit_env");
+  assert.equal(loadingItems[0].tone, "muted");
+  assert.equal(loadingItems[0].text, "检测中…");
+});
+
+test("buildVaultChecklistItems produces 4 compact traffic-light items across green/red/incognito states", () => {
+  const greenItems = buildVaultChecklistItems({
+    settings: { enabled: true, strictWhitelistOnly: true },
+    health: {
+      status: "green",
+      headline: "安全舱就绪",
+      detail: "US · America/Los_Angeles · 固定住宅在线",
+      checks: { exitOnline: true, noDrift: true, tzAligned: true, extClean: true },
+    },
+    dnr: { ok: true, ruleCount: 4 },
+    extScan: { granted: true, enabledCount: 0 },
+    isIncognitoWindow: false,
+    notificationsAvailable: true,
+  });
+  assert.equal(greenItems.length, 4);
+  assert.deepEqual(
+    greenItems.map((i) => [i.key, i.tone]),
+    [
+      ["exit_env", "ok"],
+      ["domestic_isolation", "ok"],
+      ["ext_clean", "ok"],
+      ["pitfall_guard", "ok"],
+    ],
+  );
+  assert.match(greenItems[2].text, /0 个/);
+  assert.match(greenItems[3].text, /勿用无痕 \/ 勿清 Cookie/);
+
+  const riskItems = buildVaultChecklistItems({
+    settings: { enabled: true, strictWhitelistOnly: false },
+    health: {
+      status: "red",
+      headline: "时区与出口未对齐",
+      detail: "本机与出口时区不一致",
+      checks: { exitOnline: true, noDrift: true, tzAligned: false, extClean: false },
+    },
+    dnr: { ok: false, ruleCount: 0 },
+    extScan: { granted: true, enabledCount: 2 },
+    isIncognitoWindow: true,
+    notificationsAvailable: true,
+  });
+  assert.deepEqual(
+    riskItems.map((i) => [i.key, i.tone]),
+    [
+      ["exit_env", "error"],
+      ["domestic_isolation", "warn"],
+      ["ext_clean", "error"],
+      ["pitfall_guard", "error"],
+    ],
+  );
+  assert.match(riskItems[2].text, /2 个/);
+  assert.match(riskItems[3].text, /无痕窗口/);
+});
+
+test("Zero-Injection & MV3 static guards for anti-pitfall listeners and UI containers", () => {
+  const manifest = JSON.parse(readFileSync(join(ROOT, "manifest.json"), "utf8"));
+  assert.equal(manifest.content_scripts, undefined, "manifest must have zero content_scripts");
+  assert.equal(manifest.host_permissions, undefined, "manifest must have zero install-time host_permissions");
+  assert.ok(manifest.permissions.includes("notifications"), "manifest must include notifications permission");
+
+  const bg = readFileSync(join(ROOT, "src/background.js"), "utf8");
+  assert.match(bg, /chrome\.windows\.onCreated\.addListener/);
+  assert.doesNotMatch(bg, /chrome\.windows\.query\s*\(/, "chrome.windows.query does not exist in MV3");
+  assert.match(bg, /isClearBrowserDataUrl/);
+  assert.match(bg, /maybeNotifyVaultPitfall/);
+
+  const popupHtml = readFileSync(join(ROOT, "src/popup/popup.html"), "utf8");
+  assert.match(popupHtml, /id="vaultChecklist"/);
+
+  const blockedHtml = readFileSync(join(ROOT, "src/guard/vault-blocked.html"), "utf8");
+  assert.match(blockedHtml, /id="vaultGuardChecklist"/);
 });

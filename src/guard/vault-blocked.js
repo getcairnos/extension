@@ -1,4 +1,4 @@
-import { parseVaultBlockedParams } from "../lib/ai-vault.js";
+import { buildVaultChecklistItems, parseVaultBlockedParams } from "../lib/ai-vault.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -47,8 +47,79 @@ async function copyText(text) {
   }
 }
 
+function renderGuardChecklist(items) {
+  const el = $("vaultGuardChecklist");
+  if (!el) return;
+  el.replaceChildren();
+  for (const item of Array.isArray(items) ? items : []) {
+    const row = document.createElement("div");
+    row.className = "vault-guard-check-item";
+    row.dataset.checkKey = item.key;
+    row.title = item.title || "";
+
+    const left = document.createElement("span");
+    left.className = "vault-guard-check-left";
+    const dot = document.createElement("span");
+    dot.className = `vault-guard-dot ${item.tone}`;
+    dot.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    label.className = "vault-guard-label";
+    label.textContent = item.label;
+    left.append(dot, label);
+
+    const val = document.createElement("span");
+    val.className = `vault-guard-val ${item.tone}`;
+    val.textContent = item.text;
+
+    row.append(left, val);
+    el.appendChild(row);
+  }
+}
+
+async function loadGuardChecklist(reason) {
+  const notificationsAvailable = Boolean(
+    typeof chrome !== "undefined" && chrome.notifications && typeof chrome.notifications.create === "function",
+  );
+  // Render sensible baseline immediately so there is zero layout jump.
+  renderGuardChecklist(
+    buildVaultChecklistItems({
+      settings: { enabled: true, strictWhitelistOnly: reason === "not_whitelisted" },
+      dnr: { ok: true, ruleCount: 1 },
+      extScan: { granted: false, enabledCount: 0 },
+      notificationsAvailable,
+    }),
+  );
+
+  if (typeof chrome === "undefined" || !chrome.runtime || typeof chrome.runtime.sendMessage !== "function") {
+    return;
+  }
+  try {
+    const synced = await chrome.runtime.sendMessage({ type: "vault-sync", forceProfile: false });
+    if (synced && synced.ok) {
+      let isIncognitoWindow = false;
+      if (chrome.tabs && typeof chrome.tabs.getCurrent === "function") {
+        const curTab = await chrome.tabs.getCurrent().catch(() => null);
+        isIncognitoWindow = Boolean(curTab && curTab.incognito);
+      }
+      renderGuardChecklist(
+        buildVaultChecklistItems({
+          settings: synced.settings,
+          health: synced.health,
+          dnr: synced.dnr,
+          extScan: synced.extScan,
+          isIncognitoWindow,
+          notificationsAvailable,
+        }),
+      );
+    }
+  } catch {
+    /* keep baseline render */
+  }
+}
+
 function init() {
   const { safeUrl, host, reason } = parseVaultBlockedParams(window.location.href);
+  loadGuardChecklist(reason).catch(() => {});
 
   if (reason === "not_whitelisted") {
     $("blockedTitle").textContent = "已为您拦截非白名单访问";
