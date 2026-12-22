@@ -1,9 +1,9 @@
 {
-  "version": "4.4.1",
-  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.4.1/cairn-browser-assistant-v4.4.1.zip",
-  "sha256": "8d7c8af3d407a233ef521b1b39b4ca7c5fb3ba1b2c787f455693e4cd06350ee6",
-  "size_bytes": 327355,
-  "updated_at": "2026-12-22T08:16:06.445Z",
-  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.4.1",
-  "notes": "Zero-Injection AI Vault Shield anti-pitfall guardrails (incognito & clear browser data real-time alerts + 4-item traffic-light checklist in Popup and Vault Guard page)."
+  "version": "4.5.0",
+  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.5.0/cairn-browser-assistant-v4.5.0.zip",
+  "sha256": "46e3bb0b736467b776442657585690ed641d418e6e1098d6d5bdfd7eba9ead1c",
+  "size_bytes": 335257,
+  "updated_at": "2026-12-22T14:00:57.860Z",
+  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.5.0",
+  "notes": "Environment Purity 6-Item One-Click Self-Check (exit IP, DNS, IPv6, timezone, locale, WebRTC No Leak) + optional collapsible neutral third-party audit links (BrowserLeaks, Pixelscan)."
 }

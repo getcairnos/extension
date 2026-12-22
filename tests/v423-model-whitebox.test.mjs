@@ -335,17 +335,18 @@ test("fetchRouterModels parses /v1/models and degrades gracefully on error", asy
   }
 });
 
-test("v4.4.1 static security & copy guards: zero innerHTML, zero '扩展' in options model card, valid manifest 4.4.1", () => {
+test("v4.5.0 static security & copy guards: zero innerHTML, zero '扩展' in options model card, valid manifest 4.5.0", () => {
   const manifest = JSON.parse(readFileSync(join(ROOT, "manifest.json"), "utf8"));
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-  assert.equal(manifest.version, "4.4.1");
-  assert.equal(pkg.version, "4.4.1");
+  assert.equal(manifest.version, "4.5.0");
+  assert.equal(pkg.version, "4.5.0");
   assert.ok(manifest.key && manifest.key.length > 100, "manifest key must remain intact");
 
   for (const rel of [
     "src/lib/ai-bus.js",
     "src/lib/router-api.js",
     "src/lib/monitor-builtin-templates.js",
+    "src/lib/env-selfcheck.js",
     "src/options/options.js",
   ]) {
     const code = readFileSync(join(ROOT, rel), "utf8");

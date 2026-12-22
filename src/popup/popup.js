@@ -13,6 +13,11 @@ import {
   shouldShowDailyReverseGuide,
 } from "../lib/ai-vault.js";
 import {
+  evaluateEnvSelfCheck,
+  getLocalBrowserLocale,
+  THIRD_PARTY_AUDIT_LINKS,
+} from "../lib/env-selfcheck.js";
+import {
   buildRouteDetailsCardData,
   classifyWebRTCCandidates,
   getLocalBrowserLanguage,
@@ -143,6 +148,10 @@ const ui = {
   vaultExtScan: null,
   vaultHealth: null,
   vaultDnr: null,
+  envSelfCheck: null,
+  envSelfCheckSeq: 0,
+  lastRawExitProfile: null,
+  extStatus: null,
 };
 
 function show(view) {
@@ -458,8 +467,13 @@ if (chrome.storage && chrome.storage.onChanged) {
     if (area === "local" && changes[PENDING_PAIR_KEY] && !ui.pairing) {
       renderPendingPairState(changes[PENDING_PAIR_KEY].newValue || null);
     }
-    if (area === "local" && changes[WEBRTC_GUARD_PREF_KEY] && ui.inspect && ui.host) {
-      refreshWebRTCStatusAndPills();
+    if (area === "local" && changes[WEBRTC_GUARD_PREF_KEY]) {
+      if (ui.inspect && ui.host) {
+        refreshWebRTCStatusAndPills();
+      }
+      if (ui.pairing) {
+        runEnvSelfCheck({ forceProfile: false }).catch(() => {});
+      }
     }
     if (area === "local" && changes[MONITOR_AUTH_ALERTS_KEY]) {
       renderMonitorAuthBanner(changes[MONITOR_AUTH_ALERTS_KEY].newValue || []);
@@ -1502,6 +1516,7 @@ async function start() {
   renderHeaderStatus(ui.pairing);
   fetchExtStatus()
     .then((st) => {
+      ui.extStatus = st || null;
       if (!st || !st.role || !ui.pairing) return;
       const nextRole = normalizePairingRole(st.role);
       if (normalizePairingRole(ui.pairing.role) !== nextRole) {
@@ -1513,7 +1528,9 @@ async function start() {
     .catch(() => {});
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   ui.tab = tab || null;
+  renderThirdPartyAuditLinks();
   loadVaultPanel(false).catch(() => {});
+  runEnvSelfCheck({ forceProfile: false }).catch(() => {});
   ui.featureState = await loadFeatureState().catch(() => ({
     "web-monitor": true,
   }));
@@ -2943,7 +2960,7 @@ if ($("vaultRefreshBtn")) {
     busy(btn, true);
     setError("vaultError", "");
     try {
-      await loadVaultPanel(true);
+      await Promise.all([loadVaultPanel(true), runEnvSelfCheck({ forceProfile: true })]);
     } finally {
       busy(btn, false);
     }
@@ -2970,6 +2987,231 @@ if ($("vaultReverseOffBtn")) {
   $("vaultReverseOffBtn").addEventListener("click", async () => {
     await saveVaultSettings({ dailyReverseGuide: false }, chrome.storage.local);
     await loadVaultPanel(false);
+  });
+}
+
+// ---------- Environment Purity 6-Item One-Click Self-Check (v4.5.0) ----------
+
+function renderThirdPartyAuditLinks() {
+  const listEl = $("thirdPartyAuditList");
+  if (!listEl) return;
+  listEl.replaceChildren();
+  for (const item of THIRD_PARTY_AUDIT_LINKS) {
+    const link = document.createElement("a");
+    link.className = "third-party-audit-link";
+    link.href = item.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.dataset.auditId = item.id;
+    link.title = `${item.label}：${item.desc}`;
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "third-party-audit-name";
+    nameEl.textContent = `${item.label} ↗`;
+
+    const descEl = document.createElement("span");
+    descEl.className = "third-party-audit-desc";
+    descEl.textContent = item.desc;
+
+    link.append(nameEl, descEl);
+    link.addEventListener("click", (ev) => {
+      if (typeof chrome !== "undefined" && chrome.tabs && typeof chrome.tabs.create === "function") {
+        ev.preventDefault();
+        chrome.tabs.create({ url: item.url });
+      }
+    });
+    listEl.appendChild(link);
+  }
+}
+
+function renderEnvSelfCheck(result) {
+  const card = $("envSelfCheckCard");
+  const dot = $("envSelfCheckDot");
+  const badge = $("envSelfCheckBadge");
+  const listEl = $("envSelfCheckList");
+  if (!card || !listEl) return;
+
+  card.classList.remove("state-ok", "state-warn", "state-error");
+
+  if (!result || !Array.isArray(result.items)) {
+    if (dot) dot.className = "vault-light-dot muted";
+    if (badge) {
+      badge.className = "vault-pill muted";
+      badge.textContent = "体检中…";
+    }
+    return;
+  }
+
+  const { summary, items } = result;
+  card.classList.add(`state-${summary.overallTone}`);
+  if (dot) dot.className = `vault-light-dot ${summary.overallTone}`;
+  if (badge) {
+    badge.className = `vault-pill ${summary.overallTone}`;
+    badge.textContent = summary.headline;
+  }
+
+  listEl.replaceChildren();
+  for (const item of items) {
+    const wrap = document.createElement("div");
+    wrap.className = "selfcheck-item";
+    wrap.dataset.checkKey = item.key;
+
+    const row = document.createElement("div");
+    row.className = "selfcheck-row";
+    row.title = item.detail || item.reason || item.shortValue || "";
+
+    const left = document.createElement("span");
+    left.className = "selfcheck-label-col";
+    const light = document.createElement("span");
+    light.className = `vault-check-dot ${item.status}`;
+    light.setAttribute("aria-hidden", "true");
+    const labelSpan = document.createElement("span");
+    labelSpan.className = "vault-check-name";
+    labelSpan.textContent = item.label;
+    left.append(light, labelSpan);
+
+    const right = document.createElement("span");
+    right.className = "selfcheck-right";
+
+    const val = document.createElement("span");
+    val.className = `selfcheck-val ${item.status}`;
+    val.textContent = item.shortValue;
+    right.appendChild(val);
+
+    if (item.actionable === "fix_webrtc") {
+      const fixBtn = document.createElement("button");
+      fixBtn.type = "button";
+      fixBtn.className = "mini primary selfcheck-fix-btn";
+      fixBtn.textContent = "一键修复";
+      fixBtn.addEventListener("click", async () => {
+        // Request optional privacy permission synchronously inside the user gesture turn.
+        const permPromise = requestWebRTCPrivacyPermission();
+        busy(fixBtn, true);
+        fixBtn.textContent = "修复中…";
+        setError("envSelfCheckError", "");
+        try {
+          const fixRes = await enableWebRTCProtection({ permissionPromise: permPromise });
+          if (!fixRes || !fixRes.ok) {
+            setError("envSelfCheckError", (fixRes && fixRes.error) || "开启 WebRTC 防泄露失败");
+            return;
+          }
+          ui.webrtcStatus = resolveEffectiveWebRTCStatus(null, { protected: true });
+          await runEnvSelfCheck({ forceProfile: false });
+        } catch (err) {
+          setError("envSelfCheckError", (err && err.message) || "开启 WebRTC 防泄露失败");
+        } finally {
+          busy(fixBtn, false);
+          fixBtn.textContent = "一键修复";
+        }
+      });
+      right.appendChild(fixBtn);
+    }
+
+    row.append(left, right);
+    wrap.appendChild(row);
+
+    if (item.status !== "ok" && item.reason) {
+      const reasonEl = document.createElement("p");
+      reasonEl.className = `selfcheck-reason ${item.status}`;
+      reasonEl.textContent = item.reason;
+      wrap.appendChild(reasonEl);
+    }
+
+    listEl.appendChild(wrap);
+  }
+}
+
+function withSoftTimeout(promise, ms, fallbackValue = null) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(fallbackValue);
+      }
+    }, ms);
+    Promise.resolve(promise)
+      .then((val) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(val);
+        }
+      })
+      .catch(() => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(fallbackValue);
+        }
+      });
+  });
+}
+
+async function runEnvSelfCheck({ forceProfile = false } = {}) {
+  const seq = ++ui.envSelfCheckSeq;
+  const btn = $("envSelfCheckBtn");
+  setError("envSelfCheckError", "");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "体检中…";
+  }
+
+  try {
+    const fallbackProfile = ui.lastRawExitProfile || ui.vaultExitProfile || null;
+    const profilePromise = ui.pairing
+      ? withSoftTimeout(fetchExitProfile(), 1600, fallbackProfile)
+      : Promise.resolve(null);
+    const webrtcPolicyPromise = withSoftTimeout(readWebRTCProtectionState(), 500, null);
+
+    const [rawProfile, webrtcPolicyState] = await Promise.all([profilePromise, webrtcPolicyPromise]);
+    if (seq !== ui.envSelfCheckSeq) return null;
+
+    let webrtcProbeResult = null;
+    if (!webrtcPolicyState || !webrtcPolicyState.protected) {
+      webrtcProbeResult = await withSoftTimeout(runLocalWebRTCProbe(), 250, null);
+      if (seq !== ui.envSelfCheckSeq) return null;
+    }
+
+    const effectiveRawProfile = rawProfile || fallbackProfile;
+    if (rawProfile) {
+      ui.lastRawExitProfile = rawProfile;
+    }
+    const result = evaluateEnvSelfCheck({
+      pairing: ui.pairing,
+      rawProfile: effectiveRawProfile,
+      extStatus: ui.extStatus,
+      inspectResult: ui.inspect,
+      browserTimeZone: getLocalBrowserTimeZone(),
+      browserLanguage: getLocalBrowserLanguage(),
+      browserLocale: getLocalBrowserLocale(),
+      webrtcPolicyState,
+      webrtcProbeResult,
+      checkedAt: Date.now(),
+    });
+
+    if (forceProfile && effectiveRawProfile) {
+      ui.vaultExitProfile = normalizeExitProfile(effectiveRawProfile);
+    }
+    ui.envSelfCheck = result;
+    renderEnvSelfCheck(result);
+    return result;
+  } catch (err) {
+    if (seq === ui.envSelfCheckSeq) {
+      setError("envSelfCheckError", (err && err.message) || "环境体检失败，请重试");
+    }
+    return null;
+  } finally {
+    if (seq === ui.envSelfCheckSeq && btn) {
+      btn.disabled = false;
+      btn.textContent = "重新体检";
+    }
+  }
+}
+
+if ($("envSelfCheckBtn")) {
+  $("envSelfCheckBtn").addEventListener("click", () => {
+    runEnvSelfCheck({ forceProfile: true });
   });
 }
 

@@ -1,0 +1,236 @@
+// Unit & static compliance tests for v4.5.0 Environment Purity 6-Item One-Click Self-Check (ADR-061).
+// Run: node --test tests/env-selfcheck.test.mjs
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+
+import {
+  compareLanguageAndLocale,
+  evaluateEnvSelfCheck,
+  normalizeSelfCheckProfile,
+  THIRD_PARTY_AUDIT_LINKS,
+} from "../src/lib/env-selfcheck.js";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const PAIRING = { routerOrigin: "http://192.168.101.203", token: "ext-tok-demo" };
+
+test("evaluateEnvSelfCheck returns 6/6 green when fixed residential exit, DNS/IPv6, timezone, locale, and WebRTC are aligned", () => {
+  const res = evaluateEnvSelfCheck({
+    pairing: PAIRING,
+    rawProfile: {
+      ok: true,
+      exit_profile: {
+        ready: true,
+        fixed_residential: true,
+        online: true,
+        bound: true,
+        exit_ip: "203.0.113.42",
+        country_code: "US",
+        city: "Los Angeles",
+        iana_timezone: "America/Los_Angeles",
+        slot_label: "US-LA-Res-01",
+      },
+    },
+    browserTimeZone: "US/Pacific", // IANA alias for America/Los_Angeles
+    browserLanguage: "en-US",
+    browserLocale: "en-US",
+    webrtcPolicyState: {
+      permissionGranted: true,
+      policyValue: "disable_non_proxied_udp",
+      levelOfControl: "controlled_by_this_extension",
+      protected: true,
+      controllable: true,
+    },
+    webrtcProbeResult: null,
+  });
+
+  assert.equal(res.summary.total, 6);
+  assert.equal(res.summary.passCount, 6);
+  assert.equal(res.summary.warnCount, 0);
+  assert.equal(res.summary.errorCount, 0);
+  assert.equal(res.summary.overallTone, "ok");
+  assert.equal(res.summary.headline, "6/6 绿灯");
+
+  const byKey = Object.fromEntries(res.items.map((it) => [it.key, it]));
+  assert.equal(byKey.exit_ip.status, "ok");
+  assert.match(byKey.exit_ip.shortValue, /203\.0\.113\.42/);
+  assert.match(byKey.exit_ip.shortValue, /US · Los Angeles/);
+  assert.equal(byKey.dns_leak.status, "ok");
+  assert.equal(byKey.ipv6_leak.status, "ok");
+  assert.equal(byKey.timezone.status, "ok");
+  assert.equal(byKey.language_locale.status, "ok");
+  assert.equal(byKey.webrtc.status, "ok");
+  assert.match(byKey.webrtc.shortValue, /No Leak/);
+});
+
+test("timezone mismatch triggers exact plain-language warning and red status", () => {
+  const res = evaluateEnvSelfCheck({
+    pairing: PAIRING,
+    rawProfile: {
+      ready: true,
+      fixed_residential: true,
+      online: true,
+      exit_ip: "198.51.100.8",
+      country_code: "US",
+      iana_timezone: "America/Los_Angeles",
+    },
+    browserTimeZone: "Asia/Shanghai",
+    browserLanguage: "en-US",
+    browserLocale: "en-US",
+    webrtcPolicyState: { protected: true, permissionGranted: true, policyValue: "disable_non_proxied_udp" },
+  });
+
+  const tz = res.items.find((it) => it.key === "timezone");
+  assert.equal(tz.status, "error");
+  assert.match(tz.shortValue, /Asia\/Shanghai ≠ America\/Los_Angeles/);
+  assert.match(tz.reason, /浏览器时区与出口归属地不一致，可能走了另一台路由器或未启用安全舱时区/);
+  assert.equal(res.summary.overallTone, "error");
+});
+
+test("compareLanguageAndLocale catches en-US vs zh-CN conflict, regional diff, and exact matches", () => {
+  const conflict = compareLanguageAndLocale("en-US", "zh-CN");
+  assert.equal(conflict.status, "error");
+  assert.match(conflict.shortValue, /en-US ≠ zh-CN/);
+  assert.match(conflict.reason, /冲突/);
+
+  const regionDiff = compareLanguageAndLocale("en-US", "en-GB");
+  assert.equal(regionDiff.status, "warn");
+  assert.match(regionDiff.reason, /地区后缀略有差异/);
+
+  const aligned = compareLanguageAndLocale("en-US", "en-US");
+  assert.equal(aligned.status, "ok");
+
+  const hansAligned = compareLanguageAndLocale("zh-CN", "zh-Hans-CN");
+  assert.equal(hansAligned.status, "ok");
+
+  // BCP 47 Unicode extension (-u-ca-gregory) must not misparse "ca" as region CA
+  const bcp47Ext = compareLanguageAndLocale("en-US", "en-u-ca-gregory");
+  assert.equal(bcp47Ext.status, "ok");
+});
+
+test("explicit router dns_leak and ipv6_fail_closed fields take precedence over fallback heuristics", () => {
+  const norm = normalizeSelfCheckProfile({
+    ready: true,
+    fixed_residential: true,
+    online: true,
+    dns_leak: true,
+    ipv6_fail_closed: false,
+    iana_timezone: "America/New_York",
+  });
+  assert.equal(norm.dnsLeak, true);
+  assert.equal(norm.ipv6FailClosed, false);
+
+  const res = evaluateEnvSelfCheck({
+    pairing: PAIRING,
+    rawProfile: {
+      ready: true,
+      fixed_residential: true,
+      online: true,
+      dns_leak: true,
+      ipv6_fail_closed: false,
+      iana_timezone: "America/New_York",
+    },
+    browserTimeZone: "America/New_York",
+    browserLanguage: "en-US",
+    browserLocale: "en-US",
+    webrtcPolicyState: { protected: true, permissionGranted: true, policyValue: "disable_non_proxied_udp" },
+  });
+
+  const byKey = Object.fromEntries(res.items.map((it) => [it.key, it]));
+  assert.equal(byKey.dns_leak.status, "error");
+  assert.equal(byKey.ipv6_leak.status, "error");
+  assert.equal(res.summary.errorCount, 2);
+});
+
+test("WebRTC unprotected states expose one-click fix action and distinguish leaked vs unconfigured", () => {
+  const leakedRes = evaluateEnvSelfCheck({
+    pairing: PAIRING,
+    rawProfile: { ready: true, fixed_residential: true, online: true, iana_timezone: "America/New_York" },
+    browserTimeZone: "America/New_York",
+    browserLanguage: "en-US",
+    browserLocale: "en-US",
+    webrtcPolicyState: { permissionGranted: false, protected: false, policyValue: "" },
+    webrtcProbeResult: { status: "leaked", leaked: true },
+  });
+  const w1 = leakedRes.items.find((it) => it.key === "webrtc");
+  assert.equal(w1.status, "error");
+  assert.equal(w1.actionable, "fix_webrtc");
+
+  const ungrantedRes = evaluateEnvSelfCheck({
+    pairing: PAIRING,
+    rawProfile: { ready: true, fixed_residential: true, online: true, iana_timezone: "America/New_York" },
+    browserTimeZone: "America/New_York",
+    browserLanguage: "en-US",
+    browserLocale: "en-US",
+    webrtcPolicyState: { permissionGranted: false, protected: false, policyValue: "" },
+    webrtcProbeResult: { status: "clean", leaked: false },
+  });
+  const w2 = ungrantedRes.items.find((it) => it.key === "webrtc");
+  assert.equal(w2.status, "warn");
+  assert.equal(w2.actionable, "fix_webrtc");
+});
+
+test("exit IP non-residential online line produces warn, while offline/drifted/unpaired produces error", () => {
+  const nonRes = evaluateEnvSelfCheck({
+    pairing: PAIRING,
+    rawProfile: { ready: true, fixed_residential: false, is_residential: false, online: true, bound: true, exit_ip: "192.0.2.9" },
+    browserTimeZone: "UTC",
+    browserLanguage: "en-US",
+    browserLocale: "en-US",
+    webrtcPolicyState: { protected: true, permissionGranted: true, policyValue: "disable_non_proxied_udp" },
+  });
+  assert.equal(nonRes.items[0].status, "warn");
+
+  const notReadyRes = evaluateEnvSelfCheck({
+    pairing: PAIRING,
+    rawProfile: { ready: false, fixed_residential: true, is_residential: true, online: true, bound: true, exit_ip: "192.0.2.10" },
+    browserTimeZone: "UTC",
+    browserLanguage: "en-US",
+    browserLocale: "en-US",
+    webrtcPolicyState: { protected: true, permissionGranted: true, policyValue: "disable_non_proxied_udp" },
+  });
+  assert.equal(notReadyRes.items[0].status, "warn");
+  assert.match(notReadyRes.items[0].reason, /尚未标记完全就绪/);
+
+  const drifted = evaluateEnvSelfCheck({
+    pairing: PAIRING,
+    rawProfile: { ready: false, fixed_residential: true, online: true, drifted: true, exit_ip: "192.0.2.9" },
+    browserTimeZone: "UTC",
+    browserLanguage: "en-US",
+    browserLocale: "en-US",
+    webrtcPolicyState: { protected: true, permissionGranted: true, policyValue: "disable_non_proxied_udp" },
+  });
+  assert.equal(drifted.items[0].status, "error");
+});
+
+test("THIRD_PARTY_AUDIT_LINKS contains strictly BrowserLeaks & Pixelscan and bans ping0.cc / scamalytics.com", () => {
+  assert.equal(THIRD_PARTY_AUDIT_LINKS.length, 2);
+  assert.deepEqual(
+    THIRD_PARTY_AUDIT_LINKS.map((l) => ({ id: l.id, label: l.label, url: l.url })),
+    [
+      { id: "browserleaks", label: "BrowserLeaks", url: "https://browserleaks.com/ip" },
+      { id: "pixelscan", label: "Pixelscan", url: "https://pixelscan.net/" },
+    ],
+  );
+
+  for (const rel of ["src/lib/env-selfcheck.js", "src/popup/popup.html", "src/popup/popup.js"]) {
+    const content = readFileSync(join(ROOT, rel), "utf8");
+    assert.doesNotMatch(content, /ping0\.cc/i, `${rel} must never reference ping0.cc`);
+    assert.doesNotMatch(content, /scamalytics\.com/i, `${rel} must never reference scamalytics.com`);
+  }
+});
+
+test("ADR-061 Zero-Injection & UI structure static guards for v4.5.0 self-check", () => {
+  const modSrc = readFileSync(join(ROOT, "src/lib/env-selfcheck.js"), "utf8");
+  assert.doesNotMatch(modSrc, /executeScript/, "env-selfcheck.js must never inject page scripts");
+  assert.doesNotMatch(modSrc, /\.innerHTML\s*=/, "env-selfcheck.js must never use innerHTML");
+
+  const html = readFileSync(join(ROOT, "src/popup/popup.html"), "utf8");
+  assert.match(html, /id="envSelfCheckCard"/);
+  assert.match(html, /id="envSelfCheckBtn"/);
+  assert.match(html, /id="envSelfCheckList"/);
+  assert.match(html, /<details id="thirdPartyAuditDetails"[^>]*>/);
+  assert.doesNotMatch(html, /<details id="thirdPartyAuditDetails"[^>]*\bopen\b/, "thirdPartyAuditDetails must be collapsed by default");
+});

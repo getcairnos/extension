@@ -265,6 +265,20 @@
         <p id="vaultError" class="error" role="alert" hidden></p>
       </div>
 
+      <!-- 1.6. Environment Purity 6-Item One-Click Self-Check (v4.5.0, ADR-061 Zero-Injection) -->
+      <div id="envSelfCheckCard" class="card selfcheck-card">
+        <div class="row-between selfcheck-head">
+          <div class="selfcheck-title-group">
+            <span id="envSelfCheckDot" class="vault-light-dot muted" aria-hidden="true"></span>
+            <strong class="selfcheck-title">环境纯净度自检</strong>
+            <span id="envSelfCheckBadge" class="vault-pill muted">体检中…</span>
+          </div>
+          <button id="envSelfCheckBtn" type="button" class="mini">重新体检</button>
+        </div>
+        <div id="envSelfCheckList" class="selfcheck-list" aria-live="polite" aria-label="环境纯净度 6 项自检清单"></div>
+        <p id="envSelfCheckError" class="error" role="alert" hidden></p>
+      </div>
+
       <!-- 2. Primary actions: Unified AI Entry + Page Diagnose -->
       <div class="primary-actions">
         <button id="openSidePanelBtn" type="button" class="primary action-btn">✨ 有事只管开口</button>
@@ -464,6 +478,23 @@
             </div>
             <p id="switchError" class="error" role="alert" hidden></p>
           </form>
+        </div>
+      </details>
+
+      <!-- 5. Optional Collapsible Third-Party Neutral Audit Links (v4.5.0) -->
+      <details id="thirdPartyAuditDetails" class="card fold more-tools-fold third-party-audit-fold">
+        <summary class="more-tools-summary">
+          <span class="more-tools-title">
+            <svg class="chevron-ico" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4.5 2.5L8 6L4.5 9.5"></path>
+            </svg>
+            高级第三方自查（可选）
+          </span>
+          <span class="more-tools-hint">2 个中立工具</span>
+        </summary>
+        <div class="more-tools-body third-party-audit-body">
+          <p class="hint third-party-audit-note">仅提供零广告、纯技术中立外链供手动复核，本插件不向任何网页注入脚本。</p>
+          <div id="thirdPartyAuditList" class="third-party-audit-list"></div>
         </div>
       </details>
     </section>

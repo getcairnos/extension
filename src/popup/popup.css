@@ -2018,4 +2018,178 @@ button.action-btn.warn-cta {
   color: var(--red-text);
 }
 
+/* ---------- v4.5.0 Environment Purity 6-Item Self-Check & Third-Party Audit ---------- */
+
+.selfcheck-card {
+  gap: 8px;
+  padding: 10px 12px;
+}
+.selfcheck-card.state-ok {
+  border-color: var(--green-border);
+}
+.selfcheck-card.state-warn {
+  border-color: var(--amber-border);
+}
+.selfcheck-card.state-error {
+  border-color: var(--red-border);
+}
+.selfcheck-head {
+  gap: 8px;
+  min-width: 0;
+}
+.selfcheck-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.selfcheck-title {
+  font-size: var(--text-card-title);
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+.selfcheck-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: var(--radius-md);
+  background: var(--card-alt);
+  border: 1px solid var(--border);
+}
+.selfcheck-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  padding: 2px 0;
+  min-width: 0;
+}
+.selfcheck-item + .selfcheck-item {
+  border-top: 1px solid var(--border);
+  padding-top: 5px;
+}
+.selfcheck-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  min-height: 20px;
+  font-size: var(--text-badge);
+  line-height: 1.25;
+}
+.selfcheck-label-col {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.selfcheck-right {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+.selfcheck-val {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.selfcheck-val.ok {
+  color: var(--green-text);
+}
+.selfcheck-val.warn {
+  color: var(--amber-text);
+}
+.selfcheck-val.error {
+  color: var(--red-text);
+}
+.selfcheck-fix-btn {
+  flex-shrink: 0;
+  height: 20px;
+  padding: 0 7px;
+  font-size: var(--text-badge);
+  border-radius: var(--radius-pill);
+}
+.selfcheck-reason {
+  margin: 0;
+  padding: 4px 7px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-badge);
+  line-height: 1.35;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.selfcheck-reason.warn {
+  background: var(--amber-bg);
+  border: 1px solid var(--amber-border);
+  color: var(--amber-text);
+}
+.selfcheck-reason.error {
+  background: var(--red-bg);
+  border: 1px solid var(--red-border);
+  color: var(--red-text);
+}
+
+.third-party-audit-fold {
+  padding: 0;
+  gap: 0;
+}
+.third-party-audit-body {
+  gap: 8px;
+  padding: 10px 12px;
+}
+.third-party-audit-note {
+  font-size: var(--text-badge);
+}
+.third-party-audit-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.third-party-audit-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--card-alt);
+  color: var(--text);
+  text-decoration: none;
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+.third-party-audit-link:hover {
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+}
+.third-party-audit-name {
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.third-party-audit-desc {
+  font-size: var(--text-badge);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+
 
