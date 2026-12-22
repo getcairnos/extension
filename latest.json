@@ -1,9 +1,9 @@
 {
-  "version": "4.5.0",
-  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.5.0/cairn-browser-assistant-v4.5.0.zip",
-  "sha256": "46e3bb0b736467b776442657585690ed641d418e6e1098d6d5bdfd7eba9ead1c",
-  "size_bytes": 335257,
-  "updated_at": "2026-12-22T14:00:57.860Z",
-  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.5.0",
-  "notes": "Environment Purity 6-Item One-Click Self-Check (exit IP, DNS, IPv6, timezone, locale, WebRTC No Leak) + optional collapsible neutral third-party audit links (BrowserLeaks, Pixelscan)."
+  "version": "4.5.1",
+  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.5.1/cairn-browser-assistant-v4.5.1.zip",
+  "sha256": "8ec16e884bc0f765938f4d882a8d7f2a231395609162f31956b4bf141ee44eb1",
+  "size_bytes": 325774,
+  "updated_at": "2026-12-22T15:47:14.911Z",
+  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.5.1",
+  "notes": "Update extension icons and inline route-card brand mark to Cairn OS A2 black-gold design."
 }

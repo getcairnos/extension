@@ -1915,18 +1915,25 @@ export function showCairnRouteCardInPage(initialPayload) {
     const brandTpl = document.createElement("template");
     brandTpl.innerHTML =
       '<svg class="brand-mark" viewBox="0 0 512 512" fill="none" aria-hidden="true">' +
-      '<rect width="512" height="512" rx="112" fill="#0A0E1C"/>' +
-      '<defs><linearGradient id="cmg" gradientUnits="userSpaceOnUse" x1="70" y1="0" x2="442" y2="0">' +
-      '<stop offset="0" stop-color="#35E3D6"/><stop offset="1" stop-color="#3B82FF"/></linearGradient></defs>' +
-      '<g stroke="url(#cmg)" fill="none" stroke-linejoin="round">' +
-      '<path d="M 230 75 A 52 52 0 0 1 282 75 L 399.8 143 A 52 52 0 0 1 425.7 188 L 425.7 324 A 52 52 0 0 1 399.8 369 L 282 437 A 52 52 0 0 1 230 437 L 112.2 369 A 52 52 0 0 1 86.3 324 L 86.3 188 A 52 52 0 0 1 112.2 143 Z" stroke-width="26"/>' +
-      '<path d="M 170 158 L 229 184 L 229 268 L 170 294 Z" stroke-width="18"/>' +
-      '<path d="M 342 158 L 283 184 L 283 268 L 342 294 Z" stroke-width="18"/>' +
-      '</g><g fill="url(#cmg)">' +
-      '<circle cx="252.8" cy="219" r="8"/><circle cx="263.5" cy="257" r="11"/><circle cx="251.9" cy="276" r="12.5"/>' +
-      '<circle cx="257.1" cy="330" r="10.5"/><circle cx="228.3" cy="319" r="10.5"/><circle cx="283.2" cy="321" r="10.5"/>' +
-      '<circle cx="257.3" cy="374" r="7.5"/><circle cx="190.1" cy="347" r="7.5"/><circle cx="323.3" cy="346.5" r="7.5"/>' +
-      '</g><circle cx="256" cy="302" r="15" fill="#F2F6FF"/></svg>';
+      '<defs>' +
+      '<linearGradient id="cm-a2-bg" x1="88" y1="24" x2="424" y2="488" gradientUnits="userSpaceOnUse">' +
+      '<stop offset="0%" stop-color="#22201E"/><stop offset="100%" stop-color="#0C0B0A"/></linearGradient>' +
+      '<linearGradient id="cm-a2-top" x1="84" y1="84" x2="428" y2="177" gradientUnits="userSpaceOnUse">' +
+      '<stop offset="0%" stop-color="#FEF08A"/><stop offset="50%" stop-color="#FBBF24"/><stop offset="100%" stop-color="#F59E0B"/></linearGradient>' +
+      '<linearGradient id="cm-a2-mid" x1="84" y1="205" x2="428" y2="307" gradientUnits="userSpaceOnUse">' +
+      '<stop offset="0%" stop-color="#E7E5E4"/><stop offset="100%" stop-color="#A8A29E"/></linearGradient>' +
+      '<linearGradient id="cm-a2-bot" x1="84" y1="335" x2="428" y2="428" gradientUnits="userSpaceOnUse">' +
+      '<stop offset="0%" stop-color="#A8A29E"/><stop offset="100%" stop-color="#78716C"/></linearGradient>' +
+      '</defs>' +
+      '<rect width="512" height="512" rx="112" fill="url(#cm-a2-bg)"/>' +
+      '<rect x="2" y="2" width="508" height="508" rx="110" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="4"/>' +
+      '<g transform="translate(256 256) scale(0.88) translate(-256 -256)">' +
+      '<path d="M 140 84 L 372 84 C 377 84 382 86 385 90 L 422 127 C 426 130 428 135 428 140 L 428 168 C 428 173 424 177 419 177 L 93 177 C 88 177 84 173 84 168 L 84 140 C 84 135 86 130 90 127 L 127 90 C 130 86 135 84 140 84 Z" fill="url(#cm-a2-top)"/>' +
+      '<rect x="84" y="205" width="140" height="102" rx="9" fill="url(#cm-a2-mid)"/>' +
+      '<rect x="288" y="205" width="140" height="102" rx="9" fill="url(#cm-a2-mid)"/>' +
+      '<path d="M 93 335 L 215 335 C 220 335 224 339 224 344 L 224 419 C 224 424 220 428 215 428 L 140 428 C 135 428 130 426 127 422 L 90 385 C 86 382 84 377 84 372 L 84 344 C 84 339 88 335 93 335 Z" fill="url(#cm-a2-bot)"/>' +
+      '<path d="M 297 335 L 419 335 C 424 335 428 339 428 344 L 428 372 C 428 377 426 382 422 385 L 385 422 C 382 426 377 428 372 428 L 297 428 C 292 428 288 424 288 419 L 288 344 C 288 339 292 335 297 335 Z" fill="url(#cm-a2-bot)"/>' +
+      '</g></svg>';
     brand.appendChild(brandTpl.content.firstChild);
     const brandTxt = document.createElement("span");
     brandTxt.textContent = "AI浏览器助手 · 分流详情";
