@@ -74,8 +74,9 @@ test("manifest keeps the fixed extension ID and minimal permissions", () => {
     (verParts[0] - 3 || verParts[1] - 2 || verParts[2] - 1) >= 0,
     `expected manifest version >= 3.2.1, got ${m.version}`,
   );
-  assert.deepEqual(m.permissions.sort(), ["activeTab", "alarms", "contextMenus", "declarativeNetRequest", "notifications", "scripting", "sidePanel", "storage", "tabs"]);
-  assert.deepEqual(m.side_panel, { default_path: "src/sidepanel/sidepanel.html" });
+  assert.deepEqual(m.permissions.sort(), ["activeTab", "alarms", "contextMenus", "declarativeNetRequest", "notifications", "privacy", "scripting", "sidePanel", "storage", "tabs"]);
+  assert.deepEqual(m.side_panel, { default_path: "src/popup/popup.html" });
+  assert.equal(m.action.default_popup, undefined, "action click opens full-height side panel directly");
   assert.equal(m.host_permissions, undefined, "router access is granted at pairing time only");
   assert.equal(m.content_scripts, undefined);
   for (const size of ["16", "32", "48", "128"]) {
@@ -301,7 +302,7 @@ test("slim popup dashboard, sidepanel anomaly chips, options low-freq controls, 
   ]) {
     assert.doesNotMatch(html, new RegExp(`id="${removed}"`), `popup.html should not keep deprecated #${removed}`);
   }
-  assert.match(css, /width:\s*360px;\s*max-width:\s*360px;\s*overflow-x:\s*hidden;/);
+  assert.match(css, /width:\s*100%;\s*min-width:\s*320px;\s*max-width:\s*100%;\s*overflow-x:\s*hidden;/);
 
   // Sidepanel now hosts the 4 anomaly quick chips moved from Popup
   for (const id of ["anomalyQuickBar", "spSubDiagBtn", "spSubDiagBox", "spSubHostList"]) {

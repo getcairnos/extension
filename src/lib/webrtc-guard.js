@@ -29,7 +29,7 @@ export function isWebRTCLevelControllable(levelOfControl) {
 
 export async function loadWebRTCGuardPref(storage = defaultStorageApi()) {
   if (!storage || typeof storage.get !== "function") {
-    return { enabled: false, updatedAt: 0 };
+    return { enabled: false, userDisabled: false, updatedAt: 0 };
   }
   try {
     const got = await storage.get(WEBRTC_GUARD_PREF_KEY);
@@ -37,17 +37,22 @@ export async function loadWebRTCGuardPref(storage = defaultStorageApi()) {
     if (raw && typeof raw === "object") {
       return {
         enabled: Boolean(raw.enabled),
+        userDisabled: Boolean(raw.userDisabled),
         updatedAt: Number(raw.updatedAt || 0),
       };
     }
   } catch {
     /* ignore */
   }
-  return { enabled: false, updatedAt: 0 };
+  return { enabled: false, userDisabled: false, updatedAt: 0 };
 }
 
-export async function saveWebRTCGuardPref(enabled, storage = defaultStorageApi()) {
-  const next = { enabled: Boolean(enabled), updatedAt: Date.now() };
+export async function saveWebRTCGuardPref(enabled, storage = defaultStorageApi(), { userDisabled } = {}) {
+  const next = {
+    enabled: Boolean(enabled),
+    userDisabled: typeof userDisabled === "boolean" ? userDisabled : !enabled,
+    updatedAt: Date.now(),
+  };
   if (storage && typeof storage.set === "function") {
     try {
       await storage.set({ [WEBRTC_GUARD_PREF_KEY]: next });
@@ -176,7 +181,7 @@ export async function enableWebRTCProtection({
 
   try {
     await setting.set({ value: WEBRTC_PROTECTED_POLICY });
-    await saveWebRTCGuardPref(true, storage);
+    await saveWebRTCGuardPref(true, storage, { userDisabled: false });
     return {
       ok: true,
       protected: true,
@@ -188,6 +193,44 @@ export async function enableWebRTCProtection({
       protected: false,
       error: (err && err.message) || "开启 WebRTC 防泄露失败，请重试",
     };
+  }
+}
+
+// autoEnableWebRTCProtectionIfPermitted silently enables disable_non_proxied_udp without
+// a permission prompt when the "privacy" permission is already granted and the user has NOT
+// explicitly disabled WebRTC protection. Reversible via disableWebRTCProtection().
+export async function autoEnableWebRTCProtectionIfPermitted({
+  permissionsApi = defaultPermissionsApi(),
+  privacyApi = defaultPrivacyApi(),
+  storage = defaultStorageApi(),
+} = {}) {
+  const state = await readWebRTCProtectionState({ permissionsApi, privacyApi, storage });
+  if (state.protected) {
+    return { ok: true, autoFixed: false, protected: true, state };
+  }
+  const pref = await loadWebRTCGuardPref(storage);
+  if (pref.userDisabled) {
+    return { ok: false, skipped: "user_disabled", autoFixed: false, protected: false, state };
+  }
+  if (!state.permissionGranted || state.controllable === false) {
+    return { ok: false, skipped: "not_permitted", autoFixed: false, protected: false, state };
+  }
+  const setting = privacyApi && privacyApi.network && privacyApi.network.webRTCIPHandlingPolicy;
+  if (!setting || typeof setting.set !== "function") {
+    return { ok: false, skipped: "unsupported", autoFixed: false, protected: false, state };
+  }
+  try {
+    await setting.set({ value: WEBRTC_PROTECTED_POLICY });
+    await saveWebRTCGuardPref(true, storage, { userDisabled: false });
+    const nextState = await readWebRTCProtectionState({ permissionsApi, privacyApi, storage });
+    return {
+      ok: Boolean(nextState.protected),
+      autoFixed: Boolean(nextState.protected),
+      protected: Boolean(nextState.protected),
+      state: nextState,
+    };
+  } catch {
+    return { ok: false, skipped: "set_failed", autoFixed: false, protected: false, state };
   }
 }
 
@@ -208,7 +251,7 @@ export async function disableWebRTCProtection({
       };
     }
   }
-  await saveWebRTCGuardPref(false, storage);
+  await saveWebRTCGuardPref(false, storage, { userDisabled: true });
   return {
     ok: true,
     protected: false,

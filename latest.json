@@ -1,9 +1,9 @@
 {
-  "version": "4.5.1",
-  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.5.1/cairn-browser-assistant-v4.5.1.zip",
-  "sha256": "8ec16e884bc0f765938f4d882a8d7f2a231395609162f31956b4bf141ee44eb1",
-  "size_bytes": 325774,
-  "updated_at": "2026-12-22T15:47:14.911Z",
-  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.5.1",
-  "notes": "Update extension icons and inline route-card brand mark to Cairn OS A2 black-gold design."
+  "version": "4.5.2",
+  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.5.2/cairn-browser-assistant-v4.5.2.zip",
+  "sha256": "b2618c5459088123379d7049dd6b9b1ef199c594fe62c61b7ee5c58355967662",
+  "size_bytes": 327587,
+  "updated_at": "2026-12-23T08:21:00.417Z",
+  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.5.2",
+  "notes": "v4.5.2: Full-height Side Panel on icon click, default-collapsed Web Monitor, auto 6-item self-check + silent WebRTC lock + default AI Vault Shield, zero-touch Desktop Helper pairing inherit, pure-white label refinement."
 }

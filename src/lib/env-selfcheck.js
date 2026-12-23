@@ -180,7 +180,7 @@ function evaluateExitIpItem(pairing, profile) {
     return {
       key: "exit_ip",
       index: 1,
-      label: "出口 IP 与住宅属性",
+      label: "固定出口 IP 与归属地",
       status: "error",
       shortValue: "未配对路由器",
       reason: "尚未连接路由器，请先完成配对后再执行体检。",
@@ -192,7 +192,7 @@ function evaluateExitIpItem(pairing, profile) {
     return {
       key: "exit_ip",
       index: 1,
-      label: "出口 IP 与住宅属性",
+      label: "固定出口 IP 与归属地",
       status: "error",
       shortValue: "画像获取失败",
       reason: "无法从路由器读取 /api/ext/exit-profile，请检查局域网连接。",
@@ -208,7 +208,7 @@ function evaluateExitIpItem(pairing, profile) {
     return {
       key: "exit_ip",
       index: 1,
-      label: "出口 IP 与住宅属性",
+      label: "固定出口 IP 与归属地",
       status: "error",
       shortValue: "出口 IP 漂移",
       reason: "检测到固定住宅出口 IP 发生漂移，请先在路由器后台核验线路状态。",
@@ -220,7 +220,7 @@ function evaluateExitIpItem(pairing, profile) {
     return {
       key: "exit_ip",
       index: 1,
-      label: "出口 IP 与住宅属性",
+      label: "固定出口 IP 与归属地",
       status: "error",
       shortValue: "未绑定出口",
       reason: "当前设备尚未绑定固定住宅出口线路，请在路由器“我的设备”中分配。",
@@ -232,7 +232,7 @@ function evaluateExitIpItem(pairing, profile) {
     return {
       key: "exit_ip",
       index: 1,
-      label: "出口 IP 与住宅属性",
+      label: "固定出口 IP 与归属地",
       status: "error",
       shortValue: "出口离线",
       reason: `固定出口${profile.slotLabel ? `（${profile.slotLabel}）` : ""}当前离线或不可达，请检查路由器线路。`,
@@ -249,7 +249,7 @@ function evaluateExitIpItem(pairing, profile) {
     return {
       key: "exit_ip",
       index: 1,
-      label: "出口 IP 与住宅属性",
+      label: "固定出口 IP 与归属地",
       status: "ok",
       shortValue: shortVal,
       reason: "",
@@ -261,7 +261,7 @@ function evaluateExitIpItem(pairing, profile) {
     return {
       key: "exit_ip",
       index: 1,
-      label: "出口 IP 与住宅属性",
+      label: "固定出口 IP 与归属地",
       status: "warn",
       shortValue: profile.exitIp ? `${profile.exitIp} · 检测中` : "住宅出口未就绪",
       reason: "固定住宅出口已在线但路由器尚未标记完全就绪，建议稍候片刻再点「重新体检」。",
@@ -272,7 +272,7 @@ function evaluateExitIpItem(pairing, profile) {
   return {
     key: "exit_ip",
     index: 1,
-    label: "出口 IP 与住宅属性",
+    label: "固定出口 IP 与归属地",
     status: "warn",
     shortValue: profile.exitIp ? `${profile.exitIp} · 非住宅` : "非固定住宅出口",
     reason: "当前出口在线但未标记为固定住宅属性，高风控 AI 账号建议绑定固定住宅 IP。",

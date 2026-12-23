@@ -187,3 +187,31 @@ export async function executeInheritPairing(
   }
   return { ok: true, pairing };
 }
+
+// tryAutoInheritLocalPairing silently probes the local Desktop Assistant on 127.0.0.1:18618
+// and, if already paired to a Cairn router, immediately mints a scoped browser X-Ext-Token
+// with zero user input and zero router web approval. Never throws.
+export async function tryAutoInheritLocalPairing({
+  timeoutMs = LOCAL_PAIRING_PROBE_TIMEOUT_MS,
+  fetchImpl = fetch,
+  inheritViaRouterFn = inheritExtPairing,
+  savePairingFn = savePairing,
+  getInstanceIdFn = getOrCreateInstanceId,
+} = {}) {
+  try {
+    const probe = await probeLocalDesktopPairing({ timeoutMs, fetchImpl });
+    if (!probe || !probe.available || !probe.paired || !probe.routerOrigin || probe.supportsInheritPairing === false) {
+      return { ok: false, reason: "unavailable" };
+    }
+    const res = await executeInheritPairing(
+      { routerOrigin: probe.routerOrigin, persist: true },
+      { fetchImpl, inheritViaRouterFn, savePairingFn, getInstanceIdFn },
+    );
+    if (res && res.ok && res.pairing) {
+      return { ok: true, pairing: res.pairing, probe };
+    }
+    return { ok: false, reason: "inherit_failed" };
+  } catch {
+    return { ok: false, reason: "error" };
+  }
+}

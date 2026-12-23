@@ -4,6 +4,7 @@ const LOCAL_SUFFIXES = [".local", ".lan", ".home", ".internal", ".localhost", ".
 
 export const COMMON_ROUTER_ORIGINS = [
   "http://192.168.101.1",
+  "http://192.168.123.1",
   "http://192.168.1.1",
   "http://192.168.100.1",
   "http://192.168.31.1",

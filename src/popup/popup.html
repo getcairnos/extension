@@ -308,18 +308,28 @@
         </div>
       </div>
 
-      <div id="monitorCard" class="card monitor-card">
-        <div class="row-between monitor-head">
-          <div class="monitor-title-group">
-            <label class="monitor-switch-label" title="开启或暂停本机网页监控">
-              <input id="monitorEnableToggle" type="checkbox" class="feature-hub-toggle" checked aria-label="开启网页监控">
-              <strong class="monitor-title">网页监控</strong>
-            </label>
+      <details id="monitorCard" class="card fold more-tools-fold monitor-card">
+        <summary class="more-tools-summary">
+          <span class="more-tools-title">
+            <svg class="chevron-ico" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4.5 2.5L8 6L4.5 9.5"></path>
+            </svg>
+            网页监控
             <span id="monitorCountBadge" class="badge" hidden>0</span>
             <span id="monitorBaseReadyPill" class="filter-ready-pill" hidden>24×7 已就绪</span>
+          </span>
+          <span id="monitorSummaryHint" class="more-tools-hint">默认收起 · 点击展开</span>
+        </summary>
+        <div class="more-tools-body">
+          <div class="row-between monitor-head">
+            <div class="monitor-title-group">
+              <label class="monitor-switch-label" title="开启或暂停本机网页监控">
+                <input id="monitorEnableToggle" type="checkbox" class="feature-hub-toggle" checked aria-label="开启网页监控">
+                <strong class="monitor-title">启用监控</strong>
+              </label>
+            </div>
+            <button id="monitorCreateBtn" type="button" class="mini primary">一键 AI 监控当前页</button>
           </div>
-          <button id="monitorCreateBtn" type="button" class="mini primary">一键 AI 监控当前页</button>
-        </div>
 
         <p id="monitorDisabledHint" class="hint monitor-empty" hidden>网页监控已暂停，开启左侧开关后恢复 24×7 巡检与 B 轨采集。</p>
 
@@ -439,7 +449,8 @@
             </details>
           </div>
         </div>
-      </div>
+        </div>
+      </details>
 
       <!-- 4. Today AI Usage (single clean collapsible card, no duplicate title) -->
       <details id="moreToolsDetails" class="card fold more-tools-fold">

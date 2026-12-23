@@ -16,7 +16,9 @@ import {
   loadVaultSettings,
   maybeNotifyVaultPitfall,
   normalizeExitProfile,
+  saveVaultSettings,
   scanThirdPartyExtensions,
+  shouldAutoEnableVaultShield,
   shouldBlockPageInjection,
   shouldShowDailyReverseGuide,
   syncVaultDnrRules,
@@ -115,9 +117,11 @@ import {
   shouldInterceptPreflight,
 } from "./lib/preflight-guard.js";
 import {
+  autoEnableWebRTCProtectionIfPermitted,
   readWebRTCProtectionState,
   resolveEffectiveWebRTCStatus,
 } from "./lib/webrtc-guard.js";
+import { tryAutoInheritLocalPairing } from "./lib/local-pairing.js";
 import { WEB_AI_PLATFORMS } from "./lib/web-ai-assist.js";
 import { clickResidentControl, readVisibleText, runResidentTemplate } from "./lib/resident-runner.js";
 import {
@@ -1500,13 +1504,40 @@ async function runContextCopySanitizedDiag(tab, host, pairing) {
   }
 }
 
+function ensureSidePanelBehavior() {
+  if (chrome.sidePanel && typeof chrome.sidePanel.setPanelBehavior === "function") {
+    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+  }
+}
+
+async function autoBootstrapZeroTouch() {
+  ensureSidePanelBehavior();
+  // Silently lock WebRTC UDP leak if privacy permission is granted and user did not opt out.
+  autoEnableWebRTCProtectionIfPermitted().catch(() => {});
+  // Silently inherit pairing from same-machine Cairn Desktop Helper when unpaired.
+  const pairing = await loadPairing().catch(() => null);
+  if (!pairing) {
+    const res = await tryAutoInheritLocalPairing().catch(() => null);
+    if (res && res.ok && res.pairing) {
+      await syncVaultShieldState({ forceProfile: true }).catch(() => {});
+    }
+  }
+}
+
 if (chrome.runtime && chrome.runtime.onInstalled) {
-  chrome.runtime.onInstalled.addListener(() => registerContextMenus());
+  chrome.runtime.onInstalled.addListener(() => {
+    registerContextMenus();
+    autoBootstrapZeroTouch().catch(() => {});
+  });
 }
 if (chrome.runtime && chrome.runtime.onStartup) {
-  chrome.runtime.onStartup.addListener(() => registerContextMenus());
+  chrome.runtime.onStartup.addListener(() => {
+    registerContextMenus();
+    autoBootstrapZeroTouch().catch(() => {});
+  });
 }
 registerContextMenus();
+ensureSidePanelBehavior();
 
 if (chrome.contextMenus && chrome.contextMenus.onClicked) {
   chrome.contextMenus.onClicked.addListener(async (info, tab) => {
@@ -2409,11 +2440,20 @@ async function checkVaultIncognitoWindows(vaultEnabled) {
 
 async function syncVaultShieldState({ forceProfile = false } = {}) {
   bindVaultManagementListeners();
-  const [settings, sessionAllow, pairing] = await Promise.all([
+  let [settings, sessionAllow, pairing] = await Promise.all([
     loadVaultSettings(chrome.storage.local),
     loadSessionAllowDomains(chrome.storage.session),
     loadPairing(),
   ]);
+  const [exitProfile, extScan] = await Promise.all([
+    syncVaultExitProfile(forceProfile),
+    refreshVaultExtensionScan(),
+  ]);
+  if (pairing && shouldAutoEnableVaultShield({ settings, exitProfile })) {
+    settings = await saveVaultSettings({ enabled: true, userExplicitlyDisabled: false }, chrome.storage.local).catch(
+      () => settings,
+    );
+  }
   const dnr = await syncVaultDnrRules({
     settings,
     sessionAllowDomains: sessionAllow,
@@ -2424,10 +2464,6 @@ async function syncVaultShieldState({ forceProfile = false } = {}) {
     await checkVaultIncognitoWindows(true);
   }
 
-  const [exitProfile, extScan] = await Promise.all([
-    syncVaultExitProfile(forceProfile),
-    refreshVaultExtensionScan(),
-  ]);
   const health = evaluateVaultHealth({
     pairing,
     exitProfile,
@@ -2496,6 +2532,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 ensureMonitorTickAlarm();
 
 // Start ext-bus loop when service worker wakes up (no-op if unpaired).
+autoBootstrapZeroTouch().catch(() => {});
 startExtBusLoop();
 syncGuardProtectedList(false).catch(() => {});
 syncRouterHandshake(false).catch(() => {});

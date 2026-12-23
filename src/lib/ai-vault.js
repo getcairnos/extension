@@ -16,6 +16,7 @@ export const VAULT_DNR_RULE_ID_MAX = 50999;
 
 export const DEFAULT_VAULT_SETTINGS = Object.freeze({
   enabled: false,
+  userExplicitlyDisabled: false,
   strictWhitelistOnly: false,
   customAllowDomains: [],
   dailyReverseGuide: true,
@@ -171,6 +172,7 @@ export function normalizeVaultSettings(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
   return {
     enabled: Boolean(src.enabled),
+    userExplicitlyDisabled: Boolean(src.userExplicitlyDisabled),
     strictWhitelistOnly: Boolean(src.strictWhitelistOnly),
     customAllowDomains: sanitizeDomainList(src.customAllowDomains),
     dailyReverseGuide: src.dailyReverseGuide === undefined ? true : Boolean(src.dailyReverseGuide),
@@ -178,6 +180,16 @@ export function normalizeVaultSettings(raw) {
       ? Math.max(0, Math.floor(Number(src.dailyReverseGuideMuteUntil)))
       : 0,
   };
+}
+
+// shouldAutoEnableVaultShield returns true when connected to a healthy fixed-exit environment
+// and the user has NOT explicitly turned off the AI Vault Shield manually.
+export function shouldAutoEnableVaultShield({ settings = null, exitProfile = null } = {}) {
+  const st = normalizeVaultSettings(settings);
+  if (st.enabled || st.userExplicitlyDisabled) return false;
+  const profile = normalizeExitProfile(exitProfile);
+  if (!profile) return false;
+  return Boolean(profile.bound && profile.online && !profile.drifted);
 }
 
 export async function loadVaultSettings(storage = chrome.storage.local) {

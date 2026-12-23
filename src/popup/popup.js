@@ -104,8 +104,9 @@ import {
 } from "../lib/router-api.js";
 import { sendUntrustedAiBusChat } from "../lib/ai-bus.js";
 import { formatReadableError, formatReadableText } from "../lib/readable-text.js";
-import { executeInheritPairing, probeLocalDesktopPairing } from "../lib/local-pairing.js";
+import { executeInheritPairing, probeLocalDesktopPairing, tryAutoInheritLocalPairing } from "../lib/local-pairing.js";
 import {
+  autoEnableWebRTCProtectionIfPermitted,
   enableWebRTCProtection,
   readWebRTCProtectionState,
   requestWebRTCPrivacyPermission,
@@ -208,6 +209,11 @@ function openSidePanel({ diagnose = false } = {}) {
         },
       })
       .catch(() => {});
+  }
+  // When already running inside Chrome's full-height Side Panel, switch directly to the AI chat view.
+  if (typeof window !== "undefined" && window.location && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getURL) {
+    window.location.href = chrome.runtime.getURL("src/sidepanel/sidepanel.html");
+    return;
   }
   if (!chrome.sidePanel || !chrome.sidePanel.open) return;
   const openWithWindow = (winId) => {
@@ -1488,6 +1494,13 @@ async function start() {
   ui.lastRouterOrigin = await loadLastRouterOrigin();
   ui.pairing = await loadPairing();
   if (!ui.pairing) {
+    // Zero-touch inherit pairing from same-machine Cairn Desktop Helper (127.0.0.1:18618)
+    const autoInherited = await tryAutoInheritLocalPairing().catch(() => null);
+    if (autoInherited && autoInherited.ok && autoInherited.pairing) {
+      ui.pairing = autoInherited.pairing;
+    }
+  }
+  if (!ui.pairing) {
     renderHeaderStatus(null);
     ui.defaultRouterOrigin = (await loadDefaultConfig()).routerUrl;
     const pending = await loadPendingPair(chrome.storage.local).catch(() => null);
@@ -1599,6 +1612,10 @@ function renderMonitorList(recipes) {
   badge.textContent = String(ui.monitorRecipes.length);
   badge.hidden = ui.monitorRecipes.length === 0;
   emptyEl.hidden = ui.monitorRecipes.length > 0;
+  if ($("monitorSummaryHint")) {
+    $("monitorSummaryHint").textContent =
+      ui.monitorRecipes.length > 0 ? `${ui.monitorRecipes.length} 项运行中` : "暂无监控";
+  }
 
   for (const recipe of ui.monitorRecipes) {
     const meta = (recipe && recipe.meta) || {};
@@ -2908,6 +2925,7 @@ async function loadVaultPanel(forceProfile = false) {
   }
 
   if (synced && synced.ok) {
+    if (synced.settings) ui.vaultSettings = synced.settings;
     ui.vaultExitProfile = synced.exitProfile || null;
     ui.vaultExtScan = synced.extScan || { granted: false, extensions: [], enabledCount: 0 };
     ui.vaultHealth = synced.health || null;
@@ -2940,7 +2958,10 @@ if ($("vaultEnableToggle")) {
     // Request optional permissions synchronously in the user gesture turn BEFORE any await,
     // and persist enabled=true immediately so closing the popup on permission prompt never loses state.
     const permPromise = nextEnabled ? requestVaultOptionalPermissions() : Promise.resolve(false);
-    await saveVaultSettings({ enabled: nextEnabled }, chrome.storage.local);
+    await saveVaultSettings(
+      { enabled: nextEnabled, userExplicitlyDisabled: !nextEnabled },
+      chrome.storage.local,
+    );
     await permPromise;
     await loadVaultPanel(true);
   });
@@ -3164,8 +3185,20 @@ async function runEnvSelfCheck({ forceProfile = false } = {}) {
       : Promise.resolve(null);
     const webrtcPolicyPromise = withSoftTimeout(readWebRTCProtectionState(), 500, null);
 
-    const [rawProfile, webrtcPolicyState] = await Promise.all([profilePromise, webrtcPolicyPromise]);
+    let [rawProfile, webrtcPolicyState] = await Promise.all([profilePromise, webrtcPolicyPromise]);
     if (seq !== ui.envSelfCheckSeq) return null;
+
+    // Auto-fix WebRTC leak silently when privacy permission is granted and user did not opt out.
+    if (!webrtcPolicyState || !webrtcPolicyState.protected) {
+      const autoFix = await withSoftTimeout(autoEnableWebRTCProtectionIfPermitted(), 500, null);
+      if (seq !== ui.envSelfCheckSeq) return null;
+      if (autoFix && autoFix.state) {
+        webrtcPolicyState = autoFix.state;
+        if (autoFix.protected) {
+          ui.webrtcStatus = resolveEffectiveWebRTCStatus(null, { protected: true });
+        }
+      }
+    }
 
     let webrtcProbeResult = null;
     if (!webrtcPolicyState || !webrtcPolicyState.protected) {
