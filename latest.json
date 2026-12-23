@@ -1,9 +1,9 @@
 {
   "version": "4.5.2",
   "download_url": "https://github.com/getcairnos/extension/releases/download/v4.5.2/cairn-browser-assistant-v4.5.2.zip",
-  "sha256": "b2618c5459088123379d7049dd6b9b1ef199c594fe62c61b7ee5c58355967662",
-  "size_bytes": 327587,
-  "updated_at": "2026-12-23T08:21:00.417Z",
+  "sha256": "b0043df4e75a0ad94a63701f0e6694723b08f7e60346b8af3c63b6d5610a40c1",
+  "size_bytes": 327891,
+  "updated_at": "2026-12-23T08:39:34.761Z",
   "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.5.2",
-  "notes": "v4.5.2: Full-height Side Panel on icon click, default-collapsed Web Monitor, auto 6-item self-check + silent WebRTC lock + default AI Vault Shield, zero-touch Desktop Helper pairing inherit, pure-white label refinement."
+  "notes": "v4.5.2: Full-height Side Panel on icon click, default-collapsed Web Monitor, Secure by Default (auto 6-item self-check + silent WebRTC lock + default AI Vault Shield & DNR sync + zero redundant grant button) with Informed Opt-Out warnings, zero-touch Desktop Helper pairing inherit, pure-white label refinement."
 }

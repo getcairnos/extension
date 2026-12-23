@@ -9,8 +9,10 @@ import {
   normalizeExitProfile,
   saveVaultSettings,
   scanThirdPartyExtensions,
+  shouldAutoEnableVaultShield,
   shouldBlockPageInjection,
   shouldShowDailyReverseGuide,
+  syncVaultDnrRules,
 } from "../lib/ai-vault.js";
 import {
   evaluateEnvSelfCheck,
@@ -2826,18 +2828,8 @@ function renderVaultPanel() {
     }
   }
 
-  if (permHint && permHintText) {
-    const needMgmt = settings.enabled && !extScan.granted;
-    const needRedirect = settings.enabled && ui.vaultDnr && !ui.vaultDnr.redirectEnabled;
-    if (needMgmt || needRedirect) {
-      const missing = [];
-      if (needRedirect) missing.push("拦截引导页");
-      if (needMgmt) missing.push("第三方插件检测");
-      permHintText.textContent = `授权后可启用：${missing.join("、")}`;
-      permHint.hidden = false;
-    } else {
-      permHint.hidden = true;
-    }
+  if (permHint) {
+    permHint.hidden = true;
   }
 
   if (extBox && extList && extTitle) {
@@ -2940,6 +2932,16 @@ async function loadVaultPanel(forceProfile = false) {
       })),
     ]);
     ui.vaultExitProfile = normalizeExitProfile(rawProfile);
+    if (ui.pairing && shouldAutoEnableVaultShield({ settings: ui.vaultSettings, exitProfile: ui.vaultExitProfile })) {
+      ui.vaultSettings = await saveVaultSettings(
+        { enabled: true, userExplicitlyDisabled: false },
+        chrome.storage.local,
+      ).catch(() => ui.vaultSettings);
+    }
+    ui.vaultDnr = await syncVaultDnrRules({
+      settings: ui.vaultSettings,
+      routerOrigin: ui.pairing ? ui.pairing.routerOrigin : "",
+    }).catch(() => null);
     ui.vaultExtScan = extScan;
     ui.vaultHealth = evaluateVaultHealth({
       pairing: ui.pairing,
@@ -2953,24 +2955,47 @@ async function loadVaultPanel(forceProfile = false) {
 
 if ($("vaultEnableToggle")) {
   $("vaultEnableToggle").addEventListener("change", async () => {
-    const nextEnabled = Boolean($("vaultEnableToggle").checked);
+    const toggle = $("vaultEnableToggle");
+    const nextEnabled = Boolean(toggle.checked);
+    if (!nextEnabled) {
+      const confirmed =
+        typeof window === "undefined" ||
+        typeof window.confirm !== "function" ||
+        window.confirm(
+          "关闭 AI 安全舱护航后，将停止拦截国内站点误访并关闭零注入保护，可能导致海外 AI 账号环境串号。建议保持开启。\n\n确定仍要关闭吗？",
+        );
+      if (!confirmed) {
+        toggle.checked = true;
+        return;
+      }
+    }
     setError("vaultError", "");
-    // Request optional permissions synchronously in the user gesture turn BEFORE any await,
-    // and persist enabled=true immediately so closing the popup on permission prompt never loses state.
-    const permPromise = nextEnabled ? requestVaultOptionalPermissions() : Promise.resolve(false);
     await saveVaultSettings(
       { enabled: nextEnabled, userExplicitlyDisabled: !nextEnabled },
       chrome.storage.local,
     );
-    await permPromise;
     await loadVaultPanel(true);
   });
 }
 
 if ($("vaultStrictToggle")) {
   $("vaultStrictToggle").addEventListener("change", async () => {
+    const toggle = $("vaultStrictToggle");
+    const nextStrict = Boolean(toggle.checked);
+    if (!nextStrict) {
+      const confirmed =
+        typeof window === "undefined" ||
+        typeof window.confirm !== "function" ||
+        window.confirm(
+          "关闭严格仅放行白名单后，除常见国内站外的其他站点将不再被拦截，可能增加跨站环境串号风险。建议保持开启。\n\n确定仍要关闭吗？",
+        );
+      if (!confirmed) {
+        toggle.checked = true;
+        return;
+      }
+    }
     setError("vaultError", "");
-    await saveVaultSettings({ strictWhitelistOnly: Boolean($("vaultStrictToggle").checked) }, chrome.storage.local);
+    await saveVaultSettings({ strictWhitelistOnly: nextStrict }, chrome.storage.local);
     await loadVaultPanel(false);
   });
 }

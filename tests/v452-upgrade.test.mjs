@@ -49,6 +49,13 @@ test("v4.5.2 sidepanel behavior, default collapsed monitor card, pure-white labe
   assert.equal(checkNonRes.items[0].label, "固定出口 IP 与归属地");
   const selfcheckSrc = readFileSync(join(ROOT, "src/lib/env-selfcheck.js"), "utf8");
   assert.doesNotMatch(selfcheckSrc, /出口 IP 与住宅属性/);
+  // Zero redundant grant button + Informed Opt-Out confirmation dialogs
+  assert.doesNotMatch(popupHtml, /id="vaultPermHint"/);
+  const popupJs = readFileSync(join(ROOT, "src/popup/popup.js"), "utf8");
+  assert.match(popupJs, /关闭 AI 安全舱护航后/);
+  assert.match(popupJs, /关闭严格仅放行白名单后/);
+  const optionsJs = readFileSync(join(ROOT, "src/options/options.js"), "utf8");
+  assert.match(optionsJs, /关闭 WebRTC 防泄露后/);
 });
 
 test("autoEnableWebRTCProtectionIfPermitted auto-locks WebRTC and respects user manual disable", async () => {

@@ -610,6 +610,18 @@ $("webrtcGuardToggle").addEventListener("change", (ev) => {
       });
     return;
   }
+  if (!wantEnable) {
+    const confirmed =
+      typeof window === "undefined" ||
+      typeof window.confirm !== "function" ||
+      window.confirm(
+        "关闭 WebRTC 防泄露后，网页可能通过 UDP 探测到本机真实局域网/公网 IP，存在出口暴露风险。建议保持开启。\n\n确定仍要关闭吗？",
+      );
+    if (!confirmed) {
+      toggle.checked = true;
+      return;
+    }
+  }
   toggle.disabled = true;
   disableWebRTCProtection()
     .then(async (res) => {

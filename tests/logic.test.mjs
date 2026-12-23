@@ -74,7 +74,7 @@ test("manifest keeps the fixed extension ID and minimal permissions", () => {
     (verParts[0] - 3 || verParts[1] - 2 || verParts[2] - 1) >= 0,
     `expected manifest version >= 3.2.1, got ${m.version}`,
   );
-  assert.deepEqual(m.permissions.sort(), ["activeTab", "alarms", "contextMenus", "declarativeNetRequest", "notifications", "privacy", "scripting", "sidePanel", "storage", "tabs"]);
+  assert.deepEqual(m.permissions.sort(), ["activeTab", "alarms", "contextMenus", "declarativeNetRequest", "management", "notifications", "privacy", "scripting", "sidePanel", "storage", "tabs"]);
   assert.deepEqual(m.side_panel, { default_path: "src/popup/popup.html" });
   assert.equal(m.action.default_popup, undefined, "action click opens full-height side panel directly");
   assert.equal(m.host_permissions, undefined, "router access is granted at pairing time only");

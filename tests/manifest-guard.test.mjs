@@ -48,15 +48,15 @@ test("install requests no site access and only the minimal API permissions", () 
   const minParts = [3, 2, 1];
   const cmp = verParts[0] - minParts[0] || verParts[1] - minParts[1] || verParts[2] - minParts[2];
   assert.ok(cmp >= 0, `manifest version ${manifest.version} must be >= 3.2.1`);
-  assert.deepEqual([...manifest.permissions].sort(), ["activeTab", "alarms", "contextMenus", "declarativeNetRequest", "notifications", "privacy", "scripting", "sidePanel", "storage", "tabs"]);
+  assert.deepEqual([...manifest.permissions].sort(), ["activeTab", "alarms", "contextMenus", "declarativeNetRequest", "management", "notifications", "privacy", "scripting", "sidePanel", "storage", "tabs"]);
   assert.equal(manifest.host_permissions, undefined, "router access is granted at pairing time only");
   for (const p of manifest.optional_host_permissions || []) {
     assert.match(p, /^https?:\/\/\*\/\*$/, `unexpected optional host permission ${p}`);
   }
   assert.deepEqual(manifest.side_panel, { default_path: "src/popup/popup.html" });
   assert.equal(manifest.action.default_popup, undefined, "clicking icon opens full-height side panel");
-  // Only on-demand "management" (AI Vault third-party extension guard) remains optional.
-  assert.deepEqual([...(manifest.optional_permissions || [])].sort(), ["management"]);
+  // privacy and management are granted at install time for zero-click Secure by Default protection.
+  assert.equal(manifest.optional_permissions, undefined);
   // Only vault-blocked.html may be declared in web_accessible_resources (for DNR main_frame redirect).
   assert.deepEqual(manifest.web_accessible_resources, [
     { resources: ["src/guard/vault-blocked.html"], matches: ["http://*/*", "https://*/*"] },
