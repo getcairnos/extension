@@ -1,5 +1,6 @@
 dist/
 *.zip
 node_modules/
+coscli_output/
 .DS_Store
 Thumbs.db

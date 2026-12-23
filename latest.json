@@ -1,5 +1,6 @@
 {
   "version": "4.5.2",
+  "min_core_version": "1.0.0",
   "download_url": "https://github.com/getcairnos/extension/releases/download/v4.5.2/cairn-browser-assistant-v4.5.2.zip",
   "sha256": "ae8d5c2952bcb1d34e0a0f46920c15aa3a7a1dc4878171f52dd23027b336e5cc",
   "size_bytes": 328355,

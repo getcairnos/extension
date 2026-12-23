@@ -216,6 +216,7 @@ function main() {
 
   const latest = {
     version,
+    min_core_version: "1.0.0",
     download_url: `https://github.com/${REPO_SLUG}/releases/download/v${version}/${zipName}`,
     sha256,
     size_bytes: sizeBytes,

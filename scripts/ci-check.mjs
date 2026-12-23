@@ -144,6 +144,10 @@ function checkVersionConsistency(errors, requireLatest) {
     if (mVer !== lVer) {
       errors.push(`Version mismatch: manifest.json (${mVer}) !== latest.json (${lVer})`);
     }
+    const minCore = String(latest.min_core_version || "").trim();
+    if (!semverRe.test(minCore)) {
+      errors.push(`latest.json: invalid min_core_version "${minCore}" (expected X.Y.Z)`);
+    }
 
     // Validate latest.json release metadata (strict router feed contract)
     const validateOfficialGitHubUrl = (rawVal, fieldName, expectedPrefix, expectedSuffix = "") => {
