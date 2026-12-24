@@ -1,10 +1,10 @@
 {
-  "version": "4.5.3",
+  "version": "4.5.4",
   "min_core_version": "1.0.0",
-  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.5.3/cairn-browser-assistant-v4.5.3.zip",
-  "sha256": "ae77ac84075faf6e3b9671bde8bab728499f5ed7d196fff0d8338216eef40a36",
-  "size_bytes": 328572,
-  "updated_at": "2026-12-24T11:21:00.348Z",
-  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.5.3",
-  "notes": "v4.5.3: Restore 2-letter uppercase country code (US/JP/SG/HK/GB/DE/TW) on toolbar badge when healthy fixed exit is active, replacing legacy character badge with clean fallbacks."
+  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.5.4/cairn-browser-assistant-v4.5.4.zip",
+  "sha256": "d89a5f4ac8b30371113b5565e7dad5849a75f9502d7335877338b813e96975f2",
+  "size_bytes": 327997,
+  "updated_at": "2026-12-24T23:51:17.663Z",
+  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.5.4",
+  "notes": "v4.5.4: Allow domestic sites by default in AI Vault daily mode (router handles domestic/overseas split), remove default domestic-isolation warning for a clean 3/3 all-green checklist, and keep Strict Whitelist Only opt-in."
 }

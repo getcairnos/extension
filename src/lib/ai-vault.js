@@ -54,45 +54,6 @@ export const OVERSEAS_AI_PROTECTED_DOMAINS = Object.freeze([
   "gstatic.com",
 ]);
 
-// High-frequency domestic sites intercepted pre-packet in Vault Mode to prevent cross-site correlation.
-export const VAULT_DOMESTIC_BLOCK_DOMAINS = Object.freeze([
-  "baidu.com",
-  "taobao.com",
-  "tmall.com",
-  "jd.com",
-  "pinduoduo.com",
-  "yangkeduo.com",
-  "weixin.qq.com",
-  "wx.qq.com",
-  "qq.com",
-  "weibo.com",
-  "zhihu.com",
-  "bilibili.com",
-  "163.com",
-  "126.com",
-  "netease.com",
-  "yeah.net",
-  "dingtalk.com",
-  "feishu.cn",
-  "larkoffice.com",
-  "xiaohongshu.com",
-  "douyin.com",
-  "iesdouyin.com",
-  "toutiao.com",
-  "alipay.com",
-  "aliyun.com",
-  "tencent.com",
-  "csdn.net",
-  "360.cn",
-  "sohu.com",
-  "sina.com.cn",
-  "youku.com",
-  "iqiyi.com",
-  "meituan.com",
-  "ctrip.com",
-  "12306.cn",
-]);
-
 // Default allowed domains when "Strict Whitelist Only" mode is enabled:
 // overseas AI services + essential OAuth / payment / captcha / static CDN domains.
 export const VAULT_DEFAULT_ALLOW_DOMAINS = Object.freeze([
@@ -523,17 +484,6 @@ export function vaultBadgeFor(health, exitProfile = null) {
 
 // ---------- 3. Strict Whitelist Gentle Interception (DNR Rules) ----------
 
-function escapeRegexDomain(domain) {
-  return domain.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function buildDomainListRegex(domains) {
-  const clean = sanitizeDomainList(domains);
-  if (clean.length === 0) return "";
-  const body = clean.map(escapeRegexDomain).join("|");
-  return `^https?://([^/?#]+\\.)?(${body})(:|/|\\?|#|$)`;
-}
-
 function buildRedirectAction(blockedPageUrl, reason, canRedirect) {
   if (canRedirect && blockedPageUrl) {
     return {
@@ -547,11 +497,11 @@ function buildRedirectAction(blockedPageUrl, reason, canRedirect) {
 }
 
 // buildVaultDnrRules produces deterministic MV3 declarativeNetRequest dynamic rules.
-// - When vault is disabled: returns [] (clears all vault rules).
-// - Domestic blocklist mode (default): blocks/redirects VAULT_DOMESTIC_BLOCK_DOMAINS on main_frame,
-//   while honoring customAllowDomains + sessionAllowDomains via higher-priority allow rules.
-// - Strict Whitelist Only mode: blocks/redirects all http(s) main_frame requests EXCEPT
-//   VAULT_DEFAULT_ALLOW_DOMAINS + customAllowDomains + sessionAllowDomains + local/LAN/router hosts.
+// - When vault is disabled OR daily default mode (strictWhitelistOnly === false): returns []
+//   (clears all vault DNR rules; router handles domestic/overseas split transparently).
+// - Strict Whitelist Only mode (enabled && strictWhitelistOnly): blocks/redirects all http(s)
+//   main_frame requests EXCEPT VAULT_DEFAULT_ALLOW_DOMAINS + customAllowDomains +
+//   sessionAllowDomains + local/LAN/router hosts.
 export function buildVaultDnrRules({
   enabled = false,
   strictWhitelistOnly = false,
@@ -561,7 +511,7 @@ export function buildVaultDnrRules({
   blockedPageUrl = "",
   canRedirect = true,
 } = {}) {
-  if (!enabled) return [];
+  if (!enabled || !strictWhitelistOnly) return [];
 
   const rules = [];
   let nextId = VAULT_DNR_RULE_ID_MIN;
@@ -587,84 +537,53 @@ export function buildVaultDnrRules({
     localUrlFilters.push(`||${routerHost}^`);
   }
 
-  if (strictWhitelistOnly) {
-    // Priority 10: catch-all main_frame redirect to friendly blocked page.
-    rules.push({
-      id: allocId(),
-      priority: 10,
-      action: buildRedirectAction(blockedPageUrl, "not_whitelisted", canRedirect),
-      condition: {
-        regexFilter: "^https?://.+",
-        resourceTypes: ["main_frame"],
-      },
-    });
+  // Priority 10: catch-all main_frame redirect to friendly blocked page.
+  rules.push({
+    id: allocId(),
+    priority: 10,
+    action: buildRedirectAction(blockedPageUrl, "not_whitelisted", canRedirect),
+    condition: {
+      regexFilter: "^https?://.+",
+      resourceTypes: ["main_frame"],
+    },
+  });
 
-    // Priority 100: single compact allow rule for all whitelisted domains (AI + auth + payment + user).
-    const allowDomains = sanitizeDomainList([...VAULT_DEFAULT_ALLOW_DOMAINS, ...userAllow]);
-    if (allowDomains.length > 0) {
-      rules.push({
-        id: allocId(),
-        priority: 100,
-        action: { type: "allow" },
-        condition: {
-          requestDomains: allowDomains,
-          resourceTypes: ["main_frame"],
-        },
-      });
-    }
-
-    // Priority 100: allow RFC1918 private LAN & router management addresses (strict IPv4 boundaries).
+  // Priority 100: single compact allow rule for all whitelisted domains (AI + auth + payment + user).
+  const allowDomains = sanitizeDomainList([...VAULT_DEFAULT_ALLOW_DOMAINS, ...userAllow]);
+  if (allowDomains.length > 0) {
     rules.push({
       id: allocId(),
       priority: 100,
       action: { type: "allow" },
       condition: {
-        regexFilter:
-          "^https?://(192\\.168\\.\\d{1,3}\\.\\d{1,3}|10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|172\\.(1[6-9]|2\\d|3[01])\\.\\d{1,3}\\.\\d{1,3})(:|/|\\?|#|$)",
-        resourceTypes: ["main_frame"],
-      },
-    });
-    for (const urlFilter of localUrlFilters) {
-      rules.push({
-        id: allocId(),
-        priority: 100,
-        action: { type: "allow" },
-        condition: {
-          urlFilter,
-          resourceTypes: ["main_frame"],
-        },
-      });
-    }
-    return rules;
-  }
-
-  // Default Vault Mode: block/redirect domestic high-frequency sites via 1 compact regex rule.
-  const domesticRegex = buildDomainListRegex(VAULT_DOMESTIC_BLOCK_DOMAINS);
-  if (domesticRegex) {
-    rules.push({
-      id: allocId(),
-      priority: 20,
-      action: buildRedirectAction(blockedPageUrl, "domestic", canRedirect),
-      condition: {
-        regexFilter: domesticRegex,
+        requestDomains: allowDomains,
         resourceTypes: ["main_frame"],
       },
     });
   }
 
-  // Priority 100: honor user custom + session allowlist overrides.
-  if (userAllow.length > 0) {
+  // Priority 100: allow RFC1918 private LAN & router management addresses (strict IPv4 boundaries).
+  rules.push({
+    id: allocId(),
+    priority: 100,
+    action: { type: "allow" },
+    condition: {
+      regexFilter:
+        "^https?://(192\\.168\\.\\d{1,3}\\.\\d{1,3}|10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|172\\.(1[6-9]|2\\d|3[01])\\.\\d{1,3}\\.\\d{1,3})(:|/|\\?|#|$)",
+      resourceTypes: ["main_frame"],
+    },
+  });
+  for (const urlFilter of localUrlFilters) {
     rules.push({
       id: allocId(),
       priority: 100,
       action: { type: "allow" },
       condition: {
-        requestDomains: userAllow,
+        urlFilter,
         resourceTypes: ["main_frame"],
       },
     });
   }
-
   return rules;
 }
 
@@ -685,8 +604,9 @@ export async function syncVaultDnrRules({
     .filter((r) => r && r.id >= VAULT_DNR_RULE_ID_MIN && r.id <= VAULT_DNR_RULE_ID_MAX)
     .map((r) => r.id);
 
+  const strictActive = Boolean(settings && settings.enabled && settings.strictWhitelistOnly);
   let canRedirect = false;
-  if (settings && settings.enabled) {
+  if (strictActive) {
     if (permissionsApi && typeof permissionsApi.contains === "function") {
       try {
         canRedirect = await permissionsApi.contains({ origins: ["http://*/*", "https://*/*"] });
@@ -716,7 +636,7 @@ export async function syncVaultDnrRules({
     ok: true,
     unsupported: false,
     ruleCount: addRules.length,
-    redirectEnabled: Boolean(settings && settings.enabled && canRedirect && blockedPageUrl),
+    redirectEnabled: Boolean(strictActive && canRedirect && blockedPageUrl),
   };
 }
 
@@ -841,7 +761,7 @@ export function parseVaultBlockedParams(href) {
   const full = String(href || "");
   const qIdx = full.indexOf("?");
   if (qIdx < 0) {
-    return { rawUrl: "", safeUrl: "", host: "", reason: "domestic" };
+    return { rawUrl: "", safeUrl: "", host: "", reason: "not_whitelisted" };
   }
   const afterQ = full.slice(qIdx + 1);
   const uMatch = afterQ.match(/(?:^|&)(?:u|url)=/);
@@ -859,7 +779,7 @@ export function parseVaultBlockedParams(href) {
     }
   }
   const prefixParams = new URLSearchParams(prefixQuery);
-  const reason = String(prefixParams.get("r") || prefixParams.get("reason") || "domestic").trim();
+  const reason = String(prefixParams.get("r") || prefixParams.get("reason") || "not_whitelisted").trim();
   const safeUrl = isValidHttpUrl(rawUrl) ? rawUrl : "";
   const host = safeUrl ? extractHostname(safeUrl) : "";
   return { rawUrl, safeUrl, host, reason };
@@ -1001,7 +921,9 @@ export async function maybeNotifyVaultPitfall({
   });
 }
 
-// ---------- 7. Four-Item Vault Anti-Pitfall Checklist (Shared by Popup & Guard Page) ----------
+// ---------- 7. Vault Anti-Pitfall Checklist (Shared by Popup & Guard Page) ----------
+// Default mode shows 3 clean items (出口与环境 / 插件洁净度 / 防无痕与防清数据) -> 3/3 green.
+// Strict Whitelist Only mode appends the on-demand whitelist isolation item.
 
 export function buildVaultChecklistItems({
   settings = null,
@@ -1035,25 +957,7 @@ export function buildVaultChecklistItems({
     }
   }
 
-  // 2. Domestic site isolation (DNR pre-packet interception)
-  let dnrTone = "muted";
-  let dnrText = "待开启";
-  let dnrTitle = "开启后发包前自动拦截国内高频站点，防止跨站关联";
-  if (enabled) {
-    if (dnr && dnr.ok && Number(dnr.ruleCount) > 0) {
-      dnrTone = "ok";
-      dnrText = s.strictWhitelistOnly ? "严格白名单拦截" : "国内站发包前拦截";
-      dnrTitle = s.strictWhitelistOnly
-        ? "已启用严格白名单，仅放行海外 AI、鉴权/支付与自定义域名"
-        : "已启用国内高频站点发包前拦截，防止跨站 Cookie 关联";
-    } else {
-      dnrTone = "warn";
-      dnrText = "拦截规则待同步";
-      dnrTitle = "点击复检以同步发包前拦截规则";
-    }
-  }
-
-  // 3. Third-party extension cleanliness (chrome.management)
+  // 2. Third-party extension cleanliness (chrome.management)
   const scanGranted = Boolean(extScan && extScan.granted);
   const enabledRiskCount = scanGranted ? Number(extScan.enabledCount || 0) : -1;
   let extTone = "muted";
@@ -1075,7 +979,7 @@ export function buildVaultChecklistItems({
     extTitle = "点击上方「授权」以启用第三方插件实时洁净度巡检";
   }
 
-  // 4. Anti-incognito & anti-clear-cookie guardrail
+  // 3. Anti-incognito & anti-clear-cookie guardrail
   let pitfallTone = "muted";
   let pitfallText = "勿用无痕 / 勿清 Cookie";
   let pitfallTitle = "长期保留独立 Profile Cookie 养熟设备信任分，严禁使用无痕模式或频繁清空 Cookie";
@@ -1095,10 +999,25 @@ export function buildVaultChecklistItems({
     }
   }
 
-  return [
+  const items = [
     { key: "exit_env", label: "出口与环境", tone: exitTone, text: exitText, title: exitTitle },
-    { key: "domestic_isolation", label: "国内站点隔离", tone: dnrTone, text: dnrText, title: dnrTitle },
     { key: "ext_clean", label: "插件洁净度", tone: extTone, text: extText, title: extTitle },
     { key: "pitfall_guard", label: "防无痕 / 清数据", tone: pitfallTone, text: pitfallText, title: pitfallTitle },
   ];
+
+  // On-demand strict whitelist isolation status (only shown when user opts into strictWhitelistOnly)
+  if (enabled && s.strictWhitelistOnly) {
+    const dnrActive = Boolean(dnr && dnr.ok && Number(dnr.ruleCount) > 0);
+    items.splice(1, 0, {
+      key: "strict_whitelist",
+      label: "白名单隔离",
+      tone: dnrActive ? "ok" : "warn",
+      text: dnrActive ? "严格白名单拦截" : "拦截规则待同步",
+      title: dnrActive
+        ? "已启用严格白名单，仅放行海外 AI、鉴权/支付与自定义域名"
+        : "点击复检以同步严格白名单拦截规则",
+    });
+  }
+
+  return items;
 }

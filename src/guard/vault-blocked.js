@@ -76,14 +76,14 @@ function renderGuardChecklist(items) {
   }
 }
 
-async function loadGuardChecklist(reason) {
+async function loadGuardChecklist() {
   const notificationsAvailable = Boolean(
     typeof chrome !== "undefined" && chrome.notifications && typeof chrome.notifications.create === "function",
   );
   // Render sensible baseline immediately so there is zero layout jump.
   renderGuardChecklist(
     buildVaultChecklistItems({
-      settings: { enabled: true, strictWhitelistOnly: reason === "not_whitelisted" },
+      settings: { enabled: true, strictWhitelistOnly: true },
       dnr: { ok: true, ruleCount: 1 },
       extScan: { granted: false, enabledCount: 0 },
       notificationsAvailable,
@@ -118,18 +118,13 @@ async function loadGuardChecklist(reason) {
 }
 
 function init() {
-  const { safeUrl, host, reason } = parseVaultBlockedParams(window.location.href);
-  loadGuardChecklist(reason).catch(() => {});
+  const { safeUrl, host } = parseVaultBlockedParams(window.location.href);
+  loadGuardChecklist().catch(() => {});
 
-  if (reason === "not_whitelisted") {
-    $("blockedTitle").textContent = "已为您拦截非白名单访问";
-    $("blockedReasonText").textContent = "严格仅放行白名单模式（仅放行海外 AI 与必要鉴权/支付域名）";
-    $("blockedMessage").textContent =
-      "当前窗口已开启「严格仅放行白名单模式」。为确保高价值 AI 账号环境 100% 纯净，非白名单网站已在发包前底层拦截，未发送任何网络请求。";
-  } else {
-    $("blockedTitle").textContent = "已为您拦截国内站点访问";
-    $("blockedReasonText").textContent = "国内高频误触站点防关联拦截";
-  }
+  $("blockedTitle").textContent = "已为您拦截非白名单访问";
+  $("blockedReasonText").textContent = "严格仅放行白名单模式（仅放行海外 AI 与必要鉴权/支付域名）";
+  $("blockedMessage").textContent =
+    "当前窗口已开启「严格仅放行白名单模式」。为确保高价值 AI 账号环境 100% 纯净，非白名单网站已在发包前底层拦截，未发送任何网络请求。";
 
   $("blockedDomain").textContent = host || "未提供有效域名";
   $("blockedUrlCode").textContent = safeUrl || "未检测到有效 HTTP/HTTPS 网址";

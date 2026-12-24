@@ -106,57 +106,28 @@ test("Zero-Injection static regression guard: every executeScript in background/
     }
   }
 
-  // Verify vault-blocked.js has zero innerHTML and zero eval
+  // Verify vault-blocked.js has zero innerHTML, zero eval, and no legacy domestic-block copy
   const blockedJs = readFileSync(join(ROOT, "src/guard/vault-blocked.js"), "utf8");
   assert.doesNotMatch(blockedJs, /\.innerHTML\s*=/);
   assert.doesNotMatch(blockedJs, /\beval\s*\(|new\s+Function\s*\(/);
+  assert.doesNotMatch(blockedJs, /拦截国内站点/);
 });
 
 // ---------- 2. DNR Pre-Packet Interception Rules & Whitelist ----------
 
-test("buildVaultDnrRules builds domestic blocklist redirect rules and honors custom/session allowlists", () => {
+test("buildVaultDnrRules returns empty in disabled or default mode (allows domestic sites) and clears legacy rules", () => {
   assert.deepEqual(buildVaultDnrRules({ enabled: false }), []);
-
-  const blockedPageUrl = "chrome-extension://njekkogjoepclckgldbhpmfijgnaabab/src/guard/vault-blocked.html";
-  const rules = buildVaultDnrRules({
-    enabled: true,
-    strictWhitelistOnly: false,
-    customAllowDomains: ["docs.example.com"],
-    sessionAllowDomains: ["zhihu.com"],
-    blockedPageUrl,
-    canRedirect: true,
-  });
-
-  assert.equal(rules.length, 2);
-  const blockRule = rules[0];
-  assert.equal(blockRule.id, VAULT_DNR_RULE_ID_MIN);
-  assert.equal(blockRule.action.type, "redirect");
-  assert.equal(blockRule.action.redirect.regexSubstitution, `${blockedPageUrl}?r=domestic&u=\\0`);
-  assert.deepEqual(blockRule.condition.resourceTypes, ["main_frame"]);
-
-  // Verify compiled regex matches major domestic sites and does NOT match overseas AI sites
-  const re = new RegExp(blockRule.condition.regexFilter, "i");
-  for (const u of [
-    "https://www.baidu.com/s?wd=test",
-    "https://taobao.com/",
-    "https://wx.qq.com/",
-    "https://www.zhihu.com/question/123",
-    "https://www.bilibili.com/video/BV1",
-    "https://mail.163.com/",
-    "https://feishu.cn/docs",
-    "https://www.xiaohongshu.com/explore",
-    "https://www.douyin.com/",
-  ]) {
-    assert.match(u, re, `domestic regex should match ${u}`);
-  }
-  for (const u of ["https://claude.ai/new", "https://chatgpt.com/", "https://gemini.google.com/app"]) {
-    assert.doesNotMatch(u, re, `domestic regex must NOT match ${u}`);
-  }
-
-  const allowRule = rules[1];
-  assert.equal(allowRule.action.type, "allow");
-  assert.ok(allowRule.priority > blockRule.priority);
-  assert.deepEqual(allowRule.condition.requestDomains, ["docs.example.com", "zhihu.com"]);
+  assert.deepEqual(
+    buildVaultDnrRules({
+      enabled: true,
+      strictWhitelistOnly: false,
+      customAllowDomains: ["docs.example.com"],
+      sessionAllowDomains: ["zhihu.com"],
+      blockedPageUrl: "chrome-extension://njekkogjoepclckgldbhpmfijgnaabab/src/guard/vault-blocked.html",
+      canRedirect: true,
+    }),
+    [],
+  );
 });
 
 test("buildVaultDnrRules strict whitelist mode redirects unknown sites and allows AI + LAN + custom domains", () => {
@@ -197,11 +168,18 @@ test("buildVaultDnrRules strict whitelist mode redirects unknown sites and allow
 
 test("parseVaultBlockedParams preserves &, #, and + in unencoded DNR regexSubstitution URLs", () => {
   const unencoded =
-    "chrome-extension://testid/src/guard/vault-blocked.html?r=domestic&u=https://www.baidu.com/s?wd=a+b&ie=utf-8#top";
+    "chrome-extension://testid/src/guard/vault-blocked.html?r=not_whitelisted&u=https://www.baidu.com/s?wd=a+b&ie=utf-8#top";
   const parsed = parseVaultBlockedParams(unencoded);
-  assert.equal(parsed.reason, "domestic");
+  assert.equal(parsed.reason, "not_whitelisted");
   assert.equal(parsed.host, "www.baidu.com");
   assert.equal(parsed.safeUrl, "https://www.baidu.com/s?wd=a+b&ie=utf-8#top");
+
+  const defaultReason = parseVaultBlockedParams(
+    "chrome-extension://testid/src/guard/vault-blocked.html?u=https://example.org/path",
+  );
+  assert.equal(defaultReason.reason, "not_whitelisted");
+  assert.equal(defaultReason.host, "example.org");
+  assert.equal(parseVaultBlockedParams("chrome-extension://testid/src/guard/vault-blocked.html").reason, "not_whitelisted");
 
   const encoded =
     "chrome-extension://testid/src/guard/vault-blocked.html?r=not_whitelisted&u=" +
@@ -211,11 +189,11 @@ test("parseVaultBlockedParams preserves &, #, and + in unencoded DNR regexSubsti
   assert.equal(parsedEnc.host, "shop.example.org");
   assert.equal(parsedEnc.safeUrl, "https://shop.example.org/item?a=1&b=2#sec");
 
-  const badProto = "chrome-extension://testid/src/guard/vault-blocked.html?r=domestic&u=javascript:alert(1)";
+  const badProto = "chrome-extension://testid/src/guard/vault-blocked.html?r=not_whitelisted&u=javascript:alert(1)";
   assert.equal(parseVaultBlockedParams(badProto).safeUrl, "");
 });
 
-test("syncVaultDnrRules falls back to block when host permissions are not granted and preserves non-vault rules", async () => {
+test("syncVaultDnrRules clears vault rules in default mode, falls back to block in strict mode without host perms, and preserves non-vault rules", async () => {
   let lastUpdate = null;
   const fakeDnr = {
     async getDynamicRules() {
@@ -229,14 +207,29 @@ test("syncVaultDnrRules falls back to block when host permissions are not grante
       lastUpdate = arg;
     },
   };
-  const res = await syncVaultDnrRules({
+
+  // Default mode (strictWhitelistOnly: false): clears legacy vault rules and adds none
+  const defaultRes = await syncVaultDnrRules({
     settings: { enabled: true, strictWhitelistOnly: false, customAllowDomains: [] },
+    dnrApi: fakeDnr,
+    runtimeApi: { getURL: (p) => `chrome-extension://testid/${p}` },
+    permissionsApi: { contains: async () => true },
+  });
+  assert.equal(defaultRes.ok, true);
+  assert.equal(defaultRes.ruleCount, 0);
+  assert.equal(defaultRes.redirectEnabled, false);
+  assert.deepEqual(lastUpdate.removeRuleIds, [VAULT_DNR_RULE_ID_MIN, VAULT_DNR_RULE_ID_MAX]);
+  assert.deepEqual(lastUpdate.addRules, []);
+
+  // Strict whitelist mode without host permissions: falls back to block action
+  const strictRes = await syncVaultDnrRules({
+    settings: { enabled: true, strictWhitelistOnly: true, customAllowDomains: [] },
     dnrApi: fakeDnr,
     runtimeApi: { getURL: (p) => `chrome-extension://testid/${p}` },
     permissionsApi: { contains: async () => false },
   });
-  assert.equal(res.ok, true);
-  assert.equal(res.redirectEnabled, false);
+  assert.equal(strictRes.ok, true);
+  assert.equal(strictRes.redirectEnabled, false);
   assert.deepEqual(lastUpdate.removeRuleIds, [VAULT_DNR_RULE_ID_MIN, VAULT_DNR_RULE_ID_MAX]);
   assert.equal(lastUpdate.addRules[0].action.type, "block");
 });
@@ -702,8 +695,35 @@ test("buildVaultChecklistItems renders neutral loading state when enabled with h
   assert.equal(loadingItems[0].text, "检测中…");
 });
 
-test("buildVaultChecklistItems produces 4 compact traffic-light items across green/red/incognito states", () => {
-  const greenItems = buildVaultChecklistItems({
+test("buildVaultChecklistItems produces clean 3/3 green items in default mode and 4 items in strict whitelist mode", () => {
+  // Default mode (strictWhitelistOnly: false): 3/3 all-green even with ruleCount=0 (no domestic isolation warning)
+  const defaultGreen = buildVaultChecklistItems({
+    settings: { enabled: true, strictWhitelistOnly: false },
+    health: {
+      status: "green",
+      headline: "安全舱就绪",
+      detail: "US · America/Los_Angeles · 固定住宅在线",
+      checks: { exitOnline: true, noDrift: true, tzAligned: true, extClean: true },
+    },
+    dnr: { ok: true, ruleCount: 0 },
+    extScan: { granted: true, enabledCount: 0 },
+    isIncognitoWindow: false,
+    notificationsAvailable: true,
+  });
+  assert.equal(defaultGreen.length, 3);
+  assert.deepEqual(
+    defaultGreen.map((i) => [i.key, i.tone]),
+    [
+      ["exit_env", "ok"],
+      ["ext_clean", "ok"],
+      ["pitfall_guard", "ok"],
+    ],
+  );
+  assert.match(defaultGreen[1].text, /0 个/);
+  assert.match(defaultGreen[2].text, /勿用无痕 \/ 勿清 Cookie/);
+
+  // Strict whitelist mode (strictWhitelistOnly: true): appends 4th strict_whitelist isolation item
+  const strictGreen = buildVaultChecklistItems({
     settings: { enabled: true, strictWhitelistOnly: true },
     health: {
       status: "green",
@@ -716,21 +736,21 @@ test("buildVaultChecklistItems produces 4 compact traffic-light items across gre
     isIncognitoWindow: false,
     notificationsAvailable: true,
   });
-  assert.equal(greenItems.length, 4);
+  assert.equal(strictGreen.length, 4);
   assert.deepEqual(
-    greenItems.map((i) => [i.key, i.tone]),
+    strictGreen.map((i) => [i.key, i.tone]),
     [
       ["exit_env", "ok"],
-      ["domestic_isolation", "ok"],
+      ["strict_whitelist", "ok"],
       ["ext_clean", "ok"],
       ["pitfall_guard", "ok"],
     ],
   );
-  assert.match(greenItems[2].text, /0 个/);
-  assert.match(greenItems[3].text, /勿用无痕 \/ 勿清 Cookie/);
+  assert.equal(strictGreen[1].text, "严格白名单拦截");
 
-  const riskItems = buildVaultChecklistItems({
-    settings: { enabled: true, strictWhitelistOnly: false },
+  // Strict whitelist mode with unsynced DNR -> warn on strict_whitelist; risks on other 3 items
+  const strictRisk = buildVaultChecklistItems({
+    settings: { enabled: true, strictWhitelistOnly: true },
     health: {
       status: "red",
       headline: "时区与出口未对齐",
@@ -743,16 +763,40 @@ test("buildVaultChecklistItems produces 4 compact traffic-light items across gre
     notificationsAvailable: true,
   });
   assert.deepEqual(
-    riskItems.map((i) => [i.key, i.tone]),
+    strictRisk.map((i) => [i.key, i.tone]),
     [
       ["exit_env", "error"],
-      ["domestic_isolation", "warn"],
+      ["strict_whitelist", "warn"],
       ["ext_clean", "error"],
       ["pitfall_guard", "error"],
     ],
   );
-  assert.match(riskItems[2].text, /2 个/);
-  assert.match(riskItems[3].text, /无痕窗口/);
+  assert.match(strictRisk[2].text, /2 个/);
+  assert.match(strictRisk[3].text, /无痕窗口/);
+
+  // Default mode with risks -> still 3 items (never shows domestic/strict isolation row)
+  const defaultRisk = buildVaultChecklistItems({
+    settings: { enabled: true, strictWhitelistOnly: false },
+    health: {
+      status: "red",
+      headline: "时区与出口未对齐",
+      detail: "本机与出口时区不一致",
+      checks: { exitOnline: true, noDrift: true, tzAligned: false, extClean: false },
+    },
+    dnr: { ok: false, ruleCount: 0 },
+    extScan: { granted: true, enabledCount: 2 },
+    isIncognitoWindow: true,
+    notificationsAvailable: true,
+  });
+  assert.equal(defaultRisk.length, 3);
+  assert.deepEqual(
+    defaultRisk.map((i) => [i.key, i.tone]),
+    [
+      ["exit_env", "error"],
+      ["ext_clean", "error"],
+      ["pitfall_guard", "error"],
+    ],
+  );
 });
 
 test("Zero-Injection & MV3 static guards for anti-pitfall listeners and UI containers", () => {

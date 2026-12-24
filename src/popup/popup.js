@@ -2962,7 +2962,7 @@ if ($("vaultEnableToggle")) {
         typeof window === "undefined" ||
         typeof window.confirm !== "function" ||
         window.confirm(
-          "关闭 AI 安全舱护航后，将停止拦截国内站点误访并关闭零注入保护，可能导致海外 AI 账号环境串号。建议保持开启。\n\n确定仍要关闭吗？",
+          "关闭 AI 安全舱护航后，将关闭零页面注入保护与防踩坑守护，可能导致海外 AI 账号环境暴露。建议保持开启。\n\n确定仍要关闭吗？",
         );
       if (!confirmed) {
         toggle.checked = true;
@@ -2987,7 +2987,7 @@ if ($("vaultStrictToggle")) {
         typeof window === "undefined" ||
         typeof window.confirm !== "function" ||
         window.confirm(
-          "关闭严格仅放行白名单后，除常见国内站外的其他站点将不再被拦截，可能增加跨站环境串号风险。建议保持开启。\n\n确定仍要关闭吗？",
+          "关闭严格仅放行白名单后，将恢复默认模式（自动放行国内及日常网站，仅保留零注入与环境护航）。\n\n确定要关闭严格白名单吗？",
         );
       if (!confirmed) {
         toggle.checked = true;
