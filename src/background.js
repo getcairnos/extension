@@ -543,7 +543,10 @@ async function refreshTab(tab, force = false, { evaluateCapsule = false } = {}) 
       result &&
       (result.decision === "blocked" || (result.slot && String(result.slot.pin_tripped || "").trim() !== ""));
     if (reverseGuide.show && reverseGuide.badge && !isCriticalAlert) {
-      await flashBadge(tab.id, reverseGuide.badge.text, reverseGuide.badge.color, reverseGuide.badge.title);
+      const routeBadge = badgeFor(result);
+      const badgeText =
+        routeBadge && /^[A-Z]{2}$/.test(routeBadge.text) ? routeBadge.text : reverseGuide.badge.text;
+      await flashBadge(tab.id, badgeText, reverseGuide.badge.color, reverseGuide.badge.title);
     } else {
       await applyBadge(tab.id, result);
     }
@@ -2383,7 +2386,7 @@ async function applyVaultBadgeToTab(tabId, { pairing = null, forceProfile = fals
     browserTimeZone: getLocalBrowserTimeZone(),
     riskyExtensions: extScan.granted ? extScan.extensions : [],
   });
-  const badge = vaultBadgeFor(health);
+  const badge = vaultBadgeFor(health, exitProfile);
   if (badge) {
     await flashBadge(tabId, badge.text, badge.color, badge.title);
   }

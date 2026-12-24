@@ -1,10 +1,10 @@
 {
-  "version": "4.5.2",
+  "version": "4.5.3",
   "min_core_version": "1.0.0",
-  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.5.2/cairn-browser-assistant-v4.5.2.zip",
-  "sha256": "ae8d5c2952bcb1d34e0a0f46920c15aa3a7a1dc4878171f52dd23027b336e5cc",
-  "size_bytes": 328355,
-  "updated_at": "2026-12-23T08:48:41.811Z",
-  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.5.2",
-  "notes": "v4.5.2: Full-height Side Panel on icon click, transparent 92%-bleed toolbar icons, default-collapsed Web Monitor, Secure by Default (auto 6-item self-check + silent WebRTC lock + default AI Vault Shield & DNR sync + zero redundant grant button) with Informed Opt-Out warnings, zero-touch Desktop Helper pairing inherit, pure-white label refinement."
+  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.5.3/cairn-browser-assistant-v4.5.3.zip",
+  "sha256": "ae77ac84075faf6e3b9671bde8bab728499f5ed7d196fff0d8338216eef40a36",
+  "size_bytes": 328572,
+  "updated_at": "2026-12-24T11:21:00.348Z",
+  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.5.3",
+  "notes": "v4.5.3: Restore 2-letter uppercase country code (US/JP/SG/HK/GB/DE/TW) on toolbar badge when healthy fixed exit is active, replacing legacy character badge with clean fallbacks."
 }

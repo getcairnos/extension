@@ -304,8 +304,74 @@ test("evaluateVaultHealth & vaultBadgeFor enforce green vs red conditions strict
   });
   assert.equal(green.status, "green");
   assert.equal(green.code, "ready");
-  assert.equal(vaultBadgeFor(green).text, "舱");
+  assert.equal(green.countryCode, "US");
+  assert.equal(vaultBadgeFor(green).text, "US");
   assert.equal(vaultBadgeFor(green).color, "#2e8540");
+
+  // v4.5.3: 2-letter uppercase country codes take priority across regions (never "舱")
+  for (const [rawCc, tz, expected] of [
+    ["us", "America/Los_Angeles", "US"],
+    ["JP", "Asia/Tokyo", "JP"],
+    ["sg", "Asia/Singapore", "SG"],
+    ["HK", "Asia/Hong_Kong", "HK"],
+    ["GB", "Europe/London", "GB"],
+    ["de", "Europe/Berlin", "DE"],
+    ["TW", "Asia/Taipei", "TW"],
+  ]) {
+    const p = normalizeExitProfile({
+      ok: true,
+      exit_profile: {
+        country_code: rawCc,
+        iana_timezone: tz,
+        exit_ip: "198.51.100.20",
+        slot_id: `slot-${expected.toLowerCase()}`,
+        online: true,
+        drifted: false,
+      },
+    });
+    const h = evaluateVaultHealth({ pairing, exitProfile: p, browserTimeZone: tz, riskyExtensions: [] });
+    const b = vaultBadgeFor(h);
+    assert.equal(b.text, expected);
+    assert.equal(b.color, "#2e8540");
+  }
+
+  // Optional 2nd exitProfile argument provides country code even if health omitted countryCode
+  assert.equal(vaultBadgeFor({ status: "green", headline: "安全舱就绪", detail: "" }, goodProfile).text, "US");
+
+  // Clean fallback when exit is healthy but country code is missing or non-2-letter (never "舱")
+  for (const missingCc of ["", "USA", "12", "  "]) {
+    const noCcProfile = normalizeExitProfile({
+      ok: true,
+      exit_profile: {
+        country_code: missingCc,
+        iana_timezone: "America/Los_Angeles",
+        exit_ip: "198.51.100.30",
+        slot_id: "slot-nocountry",
+        online: true,
+        drifted: false,
+      },
+    });
+    const noCcHealth = evaluateVaultHealth({
+      pairing,
+      exitProfile: noCcProfile,
+      browserTimeZone: "America/Los_Angeles",
+      riskyExtensions: [],
+    });
+    assert.equal(noCcHealth.status, "green");
+    const fallbackBadge = vaultBadgeFor(noCcHealth);
+    assert.equal(fallbackBadge.text, "OK");
+    assert.notEqual(fallbackBadge.text, "舱");
+    assert.equal(fallbackBadge.color, "#2e8540");
+  }
+
+  // Unpaired / profile unavailable / unbound -> red "!"
+  assert.equal(vaultBadgeFor(evaluateVaultHealth({ pairing: null, exitProfile: goodProfile })).text, "!");
+  assert.equal(vaultBadgeFor(evaluateVaultHealth({ pairing, exitProfile: null })).text, "!");
+  assert.equal(
+    vaultBadgeFor(evaluateVaultHealth({ pairing, exitProfile: { ok: true, exit_profile: { bound: false } } })).text,
+    "!",
+  );
+  assert.equal(vaultBadgeFor(null), null);
 
   // Timezone unknown (empty browserTimeZone) -> red (never falsely green)
   const tzUnknownRed = evaluateVaultHealth({
@@ -414,7 +480,15 @@ test("shouldShowDailyReverseGuide triggers non-injecting badge only in daily mod
   const g1 = shouldShowDailyReverseGuide({ settings: initial, urlOrHost: "https://claude.ai/chat/abc", now: 1000 });
   assert.equal(g1.show, true);
   assert.equal(g1.host, "claude.ai");
-  assert.equal(g1.badge.text, "舱");
+  assert.equal(g1.badge.text, "!");
+  assert.notEqual(g1.badge.text, "舱");
+
+  // Static regression guard: no badge code in src/ may emit "舱"
+  for (const rel of ["src/lib/ai-vault.js", "src/lib/badge.js", "src/background.js"]) {
+    const code = readFileSync(join(ROOT, rel), "utf8");
+    assert.doesNotMatch(code, /text:\s*["']舱["']/, `${rel} must not set badge text to "舱"`);
+    assert.doesNotMatch(code, /flashBadge\([^)]*["']舱["']/, `${rel} must not flashBadge "舱"`);
+  }
 
   // Non-AI site does not trigger
   assert.equal(shouldShowDailyReverseGuide({ settings: initial, urlOrHost: "https://example.com", now: 1000 }).show, false);

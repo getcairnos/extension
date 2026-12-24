@@ -436,6 +436,7 @@ export function evaluateVaultHealth({
       detail: `出口 ${profile.slotLabel || profile.countryCode || "线路"} 当前离线或不可达，已触发红灯警示。`,
       checks: { exitOnline: false, noDrift: !profile.drifted, tzAligned: false, extClean },
       riskyEnabledCount: enabledRisky.length,
+      countryCode: profile.countryCode || "",
     };
   }
 
@@ -447,6 +448,7 @@ export function evaluateVaultHealth({
       detail: "检测到固定住宅出口 IP 发生漂移，请先在路由器后台核验线路。",
       checks: { exitOnline: true, noDrift: false, tzAligned: false, extClean },
       riskyEnabledCount: enabledRisky.length,
+      countryCode: profile.countryCode || "",
     };
   }
 
@@ -463,6 +465,7 @@ export function evaluateVaultHealth({
       detail: "安全舱内存在未禁用的第三方浏览器插件，建议一键禁用以防止页面注入或指纹污染。",
       checks: { exitOnline: true, noDrift: true, tzAligned, extClean: false },
       riskyEnabledCount: enabledRisky.length,
+      countryCode: profile.countryCode || "",
     };
   }
 
@@ -474,6 +477,7 @@ export function evaluateVaultHealth({
       detail: `当前浏览器时区 ${localTz || "未知"} 与出口时区 ${profile.ianaTimezone || "未知"} 不一致，建议通过电脑助手启动安全舱以自动对齐原生时区。`,
       checks: { exitOnline: true, noDrift: true, tzAligned: false, extClean: true },
       riskyEnabledCount: 0,
+      countryCode: profile.countryCode || "",
     };
   }
 
@@ -484,14 +488,28 @@ export function evaluateVaultHealth({
     detail: formatExitProfileSummary(profile),
     checks: { exitOnline: true, noDrift: true, tzAligned: true, extClean: true },
     riskyEnabledCount: 0,
+    countryCode: profile.countryCode || "",
   };
 }
 
-export function vaultBadgeFor(health) {
+function extractTwoLetterCountryCode(health, exitProfile) {
+  const profile = exitProfile ? normalizeExitProfile(exitProfile) : null;
+  const raw = String(
+    (health && health.countryCode) ||
+      (profile && profile.countryCode) ||
+      "",
+  )
+    .trim()
+    .toUpperCase();
+  return /^[A-Z]{2}$/.test(raw) ? raw : "";
+}
+
+export function vaultBadgeFor(health, exitProfile = null) {
   if (!health) return null;
   if (health.status === "green") {
+    const cc = extractTwoLetterCountryCode(health, exitProfile);
     return {
-      text: "舱",
+      text: cc || "OK",
       color: "#2e8540",
       title: `AI 安全舱 · ${health.headline}\n${health.detail}`,
     };
@@ -801,7 +819,7 @@ export function shouldShowDailyReverseGuide({ settings, urlOrHost, now = Date.no
     show: true,
     host,
     badge: {
-      text: "舱",
+      text: "!",
       color: "#d97706",
       title: `建议切换到专用 AI 安全舱访问 ${host}（点击图标查看或关闭提醒）`,
     },

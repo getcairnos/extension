@@ -335,11 +335,11 @@ test("fetchRouterModels parses /v1/models and degrades gracefully on error", asy
   }
 });
 
-test("v4.5.2 static security & copy guards: zero innerHTML, zero '扩展' in options model card, valid manifest 4.5.2", () => {
+test("v4.5.3 static security & copy guards: zero innerHTML, zero '扩展' in options model card, valid manifest 4.5.3", () => {
   const manifest = JSON.parse(readFileSync(join(ROOT, "manifest.json"), "utf8"));
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-  assert.equal(manifest.version, "4.5.2");
-  assert.equal(pkg.version, "4.5.2");
+  assert.equal(manifest.version, "4.5.3");
+  assert.equal(pkg.version, "4.5.3");
   assert.ok(manifest.key && manifest.key.length > 100, "manifest key must remain intact");
 
   for (const rel of [

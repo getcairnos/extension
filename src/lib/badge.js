@@ -27,7 +27,7 @@ export function scopeLabel(scope) {
 }
 
 function lineCode(slot) {
-  const cc = String((slot && slot.exit_country) || "").trim().toUpperCase();
+  const cc = String((slot && (slot.exit_country || slot.country_code)) || "").trim().toUpperCase();
   if (/^[A-Z]{2}$/.test(cc)) return cc;
   const label = String((slot && slot.label) || "").trim();
   const ascii = label.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
