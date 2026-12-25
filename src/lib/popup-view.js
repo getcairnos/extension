@@ -133,3 +133,31 @@ export function formatUsageSummaryHint(usageView) {
   if (!Number.isFinite(count) || count <= 0) return "";
   return `今日 AI ${Math.floor(count)} 次`;
 }
+
+// Top-bar connection status pill view-model.
+// Guarantees the header pill NEVER stays green ("已连接") when pairing is invalid (401/403) or unpaired.
+export function resolveHeaderStatusView({ pairing = null, authState = "connected" } = {}) {
+  const host = pairing && pairing.routerOrigin ? String(pairing.routerOrigin).replace(/^https?:\/\//, "") : "";
+  if (authState === "invalid") {
+    return {
+      visible: true,
+      tone: "error",
+      text: "配对失效",
+      title: host ? `配对已失效（${host}），请重新配对` : "配对已失效，请重新配对",
+    };
+  }
+  if (!pairing || !pairing.routerOrigin || authState === "unpaired") {
+    return {
+      visible: true,
+      tone: "warn",
+      text: "未连接",
+      title: "尚未与路由器配对",
+    };
+  }
+  return {
+    visible: true,
+    tone: "ok",
+    text: "已连接",
+    title: `已连接 ${host}`,
+  };
+}

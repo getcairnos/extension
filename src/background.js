@@ -3,16 +3,13 @@
 // notes slow-loading tabs without requesting extra browser permissions.
 
 import {
-  addSessionAllowDomain,
   AI_VAULT_EXIT_PROFILE_CACHE_KEY,
   AI_VAULT_EXT_SCAN_CACHE_KEY,
-  AI_VAULT_SESSION_ALLOW_KEY,
   AI_VAULT_SETTINGS_KEY,
   disableThirdPartyExtension,
   evaluateVaultHealth,
   isClearBrowserDataUrl,
   isIncognitoVaultRisk,
-  loadSessionAllowDomains,
   loadVaultSettings,
   maybeNotifyVaultPitfall,
   normalizeExitProfile,
@@ -21,7 +18,6 @@ import {
   shouldAutoEnableVaultShield,
   shouldBlockPageInjection,
   shouldShowDailyReverseGuide,
-  syncVaultDnrRules,
   vaultBadgeFor,
 } from "./lib/ai-vault.js";
 import { HANDSHAKE_CACHE_KEY } from "./lib/client-handshake.js";
@@ -121,7 +117,7 @@ import {
   readWebRTCProtectionState,
   resolveEffectiveWebRTCStatus,
 } from "./lib/webrtc-guard.js";
-import { tryAutoInheritLocalPairing } from "./lib/local-pairing.js";
+import { tryAutoInheritLocalPairing, trySilentReinheritOn401 } from "./lib/local-pairing.js";
 import { WEB_AI_PLATFORMS } from "./lib/web-ai-assist.js";
 import { clickResidentControl, readVisibleText, runResidentTemplate } from "./lib/resident-runner.js";
 import {
@@ -560,6 +556,17 @@ async function refreshTab(tab, force = false, { evaluateCapsule = false } = {}) 
       await flashBadge(tab.id, reverseGuide.badge.text, reverseGuide.badge.color, reverseGuide.badge.title);
       return;
     }
+    if (err instanceof RouterError && err.status === 401) {
+      const healed = await trySilentReinheritOn401({
+        failedToken: pairing ? pairing.token : "",
+        failedOrigin: pairing ? pairing.routerOrigin : "",
+      }).catch(() => ({ ok: false }));
+      if (healed && healed.ok && healed.pairing) {
+        scheduleExtBusRestart(500);
+        syncVaultShieldState({ forceProfile: true }).catch(() => {});
+        return;
+      }
+    }
     const msg = err instanceof RouterError && err.status === 401 ? "配对已失效，请重新配对" : (err && err.message) || "查询失败";
     await clearBadge(tab.id, `AI浏览器助手 · ${msg}`);
   }
@@ -802,9 +809,6 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   }
   if (area === "local" && changes[AI_VAULT_SETTINGS_KEY]) {
     await syncVaultShieldState({ forceProfile: true });
-  }
-  if (area === "session" && changes[AI_VAULT_SESSION_ALLOW_KEY]) {
-    await syncVaultShieldState({ forceProfile: false });
   }
 });
 
@@ -1975,6 +1979,7 @@ async function startExtBusLoop() {
   if (extBusLoopActive) return;
   const pairing = await loadPairing();
   if (!pairing) return;
+  let lastAttemptedPairing = pairing;
   extBusLoopActive = true;
   try {
     while (extBusLoopActive) {
@@ -1983,6 +1988,7 @@ async function startExtBusLoop() {
         extBusClientId = "";
         break;
       }
+      lastAttemptedPairing = curPairing;
       // (Re-)register when unregistered or when resident mode / authorizations changed.
       const tools = await currentExtBusTools();
       const toolsSig = JSON.stringify(tools);
@@ -2017,6 +2023,17 @@ async function startExtBusLoop() {
       scheduleExtBusRestart(1500);
     } else if (err instanceof RouterError && err.status === 401) {
       extBusClientId = "";
+      trySilentReinheritOn401({
+        failedToken: lastAttemptedPairing ? lastAttemptedPairing.token : "",
+        failedOrigin: lastAttemptedPairing ? lastAttemptedPairing.routerOrigin : "",
+      })
+        .then((healed) => {
+          if (healed && healed.ok && healed.pairing) {
+            scheduleExtBusRestart(500);
+            syncVaultShieldState({ forceProfile: true }).catch(() => {});
+          }
+        })
+        .catch(() => {});
     } else {
       scheduleExtBusRestart(8000);
     }
@@ -2443,9 +2460,8 @@ async function checkVaultIncognitoWindows(vaultEnabled) {
 
 async function syncVaultShieldState({ forceProfile = false } = {}) {
   bindVaultManagementListeners();
-  let [settings, sessionAllow, pairing] = await Promise.all([
+  let [settings, pairing] = await Promise.all([
     loadVaultSettings(chrome.storage.local),
-    loadSessionAllowDomains(chrome.storage.session),
     loadPairing(),
   ]);
   const [exitProfile, extScan] = await Promise.all([
@@ -2457,11 +2473,6 @@ async function syncVaultShieldState({ forceProfile = false } = {}) {
       () => settings,
     );
   }
-  const dnr = await syncVaultDnrRules({
-    settings,
-    sessionAllowDomains: sessionAllow,
-    routerOrigin: pairing ? pairing.routerOrigin : "",
-  }).catch(() => ({ ok: false, ruleCount: 0, redirectEnabled: false }));
 
   if (settings.enabled) {
     await checkVaultIncognitoWindows(true);
@@ -2474,7 +2485,7 @@ async function syncVaultShieldState({ forceProfile = false } = {}) {
     riskyExtensions: extScan.granted ? extScan.extensions : [],
   });
   await refreshAllTabs(false).catch(() => {});
-  return { ok: true, settings, dnr, exitProfile, extScan, health };
+  return { ok: true, settings, exitProfile, extScan, health };
 }
 
 if (chrome.permissions && chrome.permissions.onAdded) {
@@ -2499,18 +2510,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     syncVaultShieldState({ forceProfile: Boolean(msg.forceProfile) })
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ ok: false, error: (err && err.message) || "同步安全舱状态失败" }));
-    return true;
-  }
-  if (msg.type === "vault-allow-session-domain") {
-    (async () => {
-      try {
-        await addSessionAllowDomain(msg.domain, chrome.storage.session);
-        const res = await syncVaultShieldState({ forceProfile: false });
-        sendResponse({ ok: true, dnr: res.dnr });
-      } catch (err) {
-        sendResponse({ ok: false, error: (err && err.message) || "加入本次放行白名单失败" });
-      }
-    })();
     return true;
   }
   if (msg.type === "vault-disable-extension") {

@@ -19,6 +19,9 @@ import { formatReadableError } from "./readable-text.js";
 
 export const LOCAL_PAIRING_PROBE_TIMEOUT_MS = 900;
 export const LOCAL_PAIRING_INHERIT_TIMEOUT_MS = 35000;
+export const SILENT_REINHERIT_TIMEOUT_MS = 8000;
+export const REINHERIT_401_COOLDOWN_KEY = "pairing:reinherit_401_last_at";
+export const REINHERIT_401_COOLDOWN_MS = 30 * 1000;
 
 // normalizeSafeLocalRouterOrigin validates that a router origin returned by a local helper
 // is strictly http(s), has zero embedded credentials, and points only to a LAN/private/loopback host
@@ -93,6 +96,7 @@ export async function executeInheritPairing(
     explicitName,
     instanceId = "",
     persist = true,
+    timeoutMs = LOCAL_PAIRING_INHERIT_TIMEOUT_MS,
   } = {},
   {
     fetchImpl = fetch,
@@ -105,7 +109,8 @@ export async function executeInheritPairing(
   const namePayload = resolvePairNamePayload(clientName, id, explicitName);
 
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), LOCAL_PAIRING_INHERIT_TIMEOUT_MS);
+  const effectiveTimeout = Math.max(1000, Math.min(LOCAL_PAIRING_INHERIT_TIMEOUT_MS, Number(timeoutMs) || LOCAL_PAIRING_INHERIT_TIMEOUT_MS));
+  const timer = setTimeout(() => ctrl.abort(), effectiveTimeout);
   let helperRes = null;
   try {
     const resp = await fetchImpl(`${LOCAL_DESKTOP_HELPER_ORIGIN}/api/local/pairing/inherit-ext`, {
@@ -193,6 +198,7 @@ export async function executeInheritPairing(
 // with zero user input and zero router web approval. Never throws.
 export async function tryAutoInheritLocalPairing({
   timeoutMs = LOCAL_PAIRING_PROBE_TIMEOUT_MS,
+  inheritTimeoutMs = SILENT_REINHERIT_TIMEOUT_MS,
   fetchImpl = fetch,
   inheritViaRouterFn = inheritExtPairing,
   savePairingFn = savePairing,
@@ -204,7 +210,7 @@ export async function tryAutoInheritLocalPairing({
       return { ok: false, reason: "unavailable" };
     }
     const res = await executeInheritPairing(
-      { routerOrigin: probe.routerOrigin, persist: true },
+      { routerOrigin: probe.routerOrigin, persist: true, timeoutMs: inheritTimeoutMs },
       { fetchImpl, inheritViaRouterFn, savePairingFn, getInstanceIdFn },
     );
     if (res && res.ok && res.pairing) {
@@ -214,4 +220,113 @@ export async function tryAutoInheritLocalPairing({
   } catch {
     return { ok: false, reason: "error" };
   }
+}
+
+// Single-flight promise & in-memory fallback timestamp for 401 silent re-inherit self-healing.
+let inFlightSilentReinherit = null;
+let lastSilentReinheritMemAt = 0;
+
+export function resetSilentReinheritStateForTest() {
+  inFlightSilentReinherit = null;
+  lastSilentReinheritMemAt = 0;
+}
+
+async function readReinheritLastAt(storage) {
+  let storedAt = 0;
+  if (storage && typeof storage.get === "function") {
+    try {
+      const got = await storage.get(REINHERIT_401_COOLDOWN_KEY);
+      const val = Number(got && got[REINHERIT_401_COOLDOWN_KEY]);
+      if (Number.isFinite(val) && val > 0) storedAt = val;
+    } catch {
+      /* ignore storage errors */
+    }
+  }
+  return Math.max(storedAt, lastSilentReinheritMemAt);
+}
+
+async function writeReinheritLastAt(storage, ts) {
+  lastSilentReinheritMemAt = Math.max(lastSilentReinheritMemAt, ts);
+  if (storage && typeof storage.set === "function") {
+    try {
+      await storage.set({ [REINHERIT_401_COOLDOWN_KEY]: ts });
+    } catch {
+      /* ignore storage errors */
+    }
+  }
+}
+
+// trySilentReinheritOn401 performs zero-disturbance self-healing when the router returns HTTP 401
+// (e.g. after router reflash or swap while an old AI Vault Chrome Profile holds a revoked X-Ext-Token).
+//
+// Loop-prevention invariants:
+// 1. Single-flight deduplication: concurrent 401s share one loopback probe/inherit attempt.
+// 2. Cooldown debounce (default 30s, persisted in chrome.storage.session): prevents infinite
+//    retry loops even if the desktop helper is offline, unpaired, or mints a token that also 401s.
+// 3. Same-token rejection: if the returned token+origin matches the just-failed credential,
+//    returns { ok: false, reason: "same_token" } instead of looping.
+export async function trySilentReinheritOn401({
+  failedToken = "",
+  failedOrigin = "",
+  now = Date.now(),
+  cooldownMs = REINHERIT_401_COOLDOWN_MS,
+  storage = typeof chrome !== "undefined" && chrome.storage ? chrome.storage.session : null,
+  tryAutoInheritFn = tryAutoInheritLocalPairing,
+  timeoutMs = LOCAL_PAIRING_PROBE_TIMEOUT_MS,
+  inheritTimeoutMs = SILENT_REINHERIT_TIMEOUT_MS,
+  fetchImpl = fetch,
+  inheritViaRouterFn = inheritExtPairing,
+  savePairingFn = savePairing,
+  getInstanceIdFn = getOrCreateInstanceId,
+} = {}) {
+  if (inFlightSilentReinherit) {
+    return inFlightSilentReinherit;
+  }
+
+  const run = (async () => {
+    const effectiveCooldown = Math.max(0, Number(cooldownMs) || 0);
+    const lastAt = await readReinheritLastAt(storage);
+    if (lastAt > 0 && now >= lastAt && now - lastAt < effectiveCooldown) {
+      return {
+        ok: false,
+        reason: "cooldown",
+        retryAfterMs: effectiveCooldown - (now - lastAt),
+      };
+    }
+
+    // Record attempt timestamp BEFORE calling helper so even a newly minted token that
+    // immediately 401s on the next request cannot trigger an infinite retry loop.
+    await writeReinheritLastAt(storage, now);
+
+    const res = await tryAutoInheritFn({
+      timeoutMs,
+      inheritTimeoutMs,
+      fetchImpl,
+      inheritViaRouterFn,
+      savePairingFn,
+      getInstanceIdFn,
+    });
+    if (!res || !res.ok || !res.pairing || !res.pairing.token) {
+      return { ok: false, reason: (res && res.reason) || "unavailable" };
+    }
+
+    const prevTok = String(failedToken || "").trim();
+    const prevOri = String(failedOrigin || "").trim().replace(/\/+$/, "");
+    const nextTok = String(res.pairing.token || "").trim();
+    const nextOri = String(res.pairing.routerOrigin || "").trim().replace(/\/+$/, "");
+    if (prevTok && nextTok === prevTok && (!prevOri || nextOri === prevOri)) {
+      return { ok: false, reason: "same_token" };
+    }
+
+    return { ok: true, pairing: res.pairing, probe: res.probe || null };
+  })()
+    .catch(() => ({ ok: false, reason: "error" }))
+    .finally(() => {
+      if (inFlightSilentReinherit === run) {
+        inFlightSilentReinherit = null;
+      }
+    });
+
+  inFlightSilentReinherit = run;
+  return run;
 }

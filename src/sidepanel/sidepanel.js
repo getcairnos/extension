@@ -34,7 +34,7 @@ import {
   pollHandoffStatus,
   requestHandoffUndo,
 } from "../lib/intent-handoff.js";
-import { executeInheritPairing, probeLocalDesktopPairing } from "../lib/local-pairing.js";
+import { executeInheritPairing, probeLocalDesktopPairing, trySilentReinheritOn401 } from "../lib/local-pairing.js";
 import {
   createDlpStreamRestorer,
   DEFAULT_DLP_POLICY,
@@ -1116,11 +1116,21 @@ async function submitChatMessage(rawText) {
       return;
     }
     streamBubble.el.remove();
-    const msg =
-      err instanceof RouterError && err.status === 401
-        ? "配对已失效，请点击工具栏图标重新配对"
-        : (err && err.message) || "请求路由器 AI 失败，请重试";
-    setChatError(msg);
+    if (err instanceof RouterError && err.status === 401) {
+      const healed = await trySilentReinheritOn401({
+        failedToken: sp.pairing ? sp.pairing.token : "",
+        failedOrigin: sp.pairing ? sp.pairing.routerOrigin : "",
+      }).catch(() => ({ ok: false }));
+      if (healed && healed.ok && healed.pairing) {
+        sp.pairing = healed.pairing;
+        refreshAll().catch(() => {});
+        setChatError("已从本机电脑助手自动恢复配对，请重新发送");
+      } else {
+        setChatError("配对已失效，请点击工具栏图标重新配对");
+      }
+    } else {
+      setChatError((err && err.message) || "请求路由器 AI 失败，请重试");
+    }
   } finally {
     if (sp.chatAbortCtrl === abortCtrl) sp.chatAbortCtrl = null;
     setStreamingUIState(false);

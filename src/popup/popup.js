@@ -12,7 +12,6 @@ import {
   shouldAutoEnableVaultShield,
   shouldBlockPageInjection,
   shouldShowDailyReverseGuide,
-  syncVaultDnrRules,
 } from "../lib/ai-vault.js";
 import {
   evaluateEnvSelfCheck,
@@ -50,6 +49,7 @@ import {
   formatLockBarState,
   formatUsageSummaryHint,
   pickDefaultSwitchTarget,
+  resolveHeaderStatusView,
   shouldShowEnvRow,
   shouldShowManualSwitch,
 } from "../lib/popup-view.js";
@@ -106,7 +106,12 @@ import {
 } from "../lib/router-api.js";
 import { sendUntrustedAiBusChat } from "../lib/ai-bus.js";
 import { formatReadableError, formatReadableText } from "../lib/readable-text.js";
-import { executeInheritPairing, probeLocalDesktopPairing, tryAutoInheritLocalPairing } from "../lib/local-pairing.js";
+import {
+  executeInheritPairing,
+  probeLocalDesktopPairing,
+  tryAutoInheritLocalPairing,
+  trySilentReinheritOn401,
+} from "../lib/local-pairing.js";
 import {
   autoEnableWebRTCProtectionIfPermitted,
   enableWebRTCProtection,
@@ -150,7 +155,7 @@ const ui = {
   vaultExitProfile: null,
   vaultExtScan: null,
   vaultHealth: null,
-  vaultDnr: null,
+  authState: "unpaired",
   envSelfCheck: null,
   envSelfCheckSeq: 0,
   lastRawExitProfile: null,
@@ -161,19 +166,16 @@ function show(view) {
   for (const id of ["pairView", "stateView", "routeView"]) $(id).hidden = id !== view;
 }
 
-function renderHeaderStatus(pairing) {
+function renderHeaderStatus(pairing, authState = pairing && pairing.routerOrigin ? "connected" : "unpaired") {
   const wrap = $("routerLabel");
   const textEl = $("routerLabelText");
-  if (!pairing || !pairing.routerOrigin) {
-    wrap.hidden = true;
-    textEl.textContent = "";
-    wrap.title = "";
-    return;
-  }
-  const host = pairing.routerOrigin.replace(/^https?:\/\//, "");
-  textEl.textContent = "已连接";
-  wrap.title = `已连接 ${host}`;
-  wrap.hidden = false;
+  ui.authState = authState;
+  const view = resolveHeaderStatusView({ pairing, authState });
+  wrap.classList.remove("ok", "warn", "error");
+  if (view.tone) wrap.classList.add(view.tone);
+  textEl.textContent = view.text;
+  wrap.title = view.title;
+  wrap.hidden = !view.visible;
 }
 
 function showState(text, { retry = false, repair = false } = {}) {
@@ -464,11 +466,16 @@ if (chrome.storage && chrome.storage.onChanged) {
     }
     if (area === "local" && changes.pairing) {
       const next = changes.pairing.newValue || null;
-      if (!ui.pairing && next && next.routerOrigin && next.token) {
-        start();
+      const curToken = ui.pairing ? ui.pairing.token : "";
+      const curOrigin = ui.pairing ? ui.pairing.routerOrigin : "";
+      if (next && next.routerOrigin && next.token) {
+        if (next.token !== curToken || next.routerOrigin !== curOrigin) {
+          ui.pairing = next;
+          start();
+        }
       } else if (ui.pairing && !next) {
         ui.pairing = null;
-        renderHeaderStatus(null);
+        renderHeaderStatus(null, "unpaired");
         renderPairForm(ui.lastRouterOrigin);
       }
     }
@@ -598,7 +605,9 @@ if ($("inheritPairBtn")) {
             statusEl.textContent = "继承配对成功，正在进入主界面…";
             statusEl.hidden = false;
           }
-          await refresh();
+          if (res.pairing) ui.pairing = res.pairing;
+          await start();
+          if (statusEl) statusEl.hidden = true;
         }
       })
       .catch((err) => {
@@ -619,6 +628,7 @@ function renderPairForm(prefill, pending = null) {
   setError("pairError", "");
   renderNotifications(null);
   renderPendingPairState(pending);
+  renderHeaderStatus(ui.pairing, ui.authState === "invalid" ? "invalid" : "unpaired");
   show("pairView");
   probeInheritPairingCandidate();
 }
@@ -721,7 +731,7 @@ $("pairForm").addEventListener("submit", (ev) => {
 });
 
 $("repairBtn").addEventListener("click", () => renderPairForm(ui.pairing ? ui.pairing.routerOrigin : ""));
-$("retryBtn").addEventListener("click", () => loadRoute());
+$("retryBtn").addEventListener("click", () => loadRoute({ fromRetry: true }));
 
 // ---------- security pills SVG helper (aligned with inline route card) ----------
 
@@ -1389,10 +1399,34 @@ async function loadAiUsage() {
 
 // ---------- load ----------
 
-function handleAuthError(err) {
-  if (err instanceof RouterError && err.status === 401) {
+let authErrorRecoveryPromise = null;
+
+async function handleAuthError(err) {
+  if (!(err instanceof RouterError && err.status === 401)) return false;
+  if (authErrorRecoveryPromise) return authErrorRecoveryPromise;
+
+  const failedToken = ui.pairing ? ui.pairing.token : "";
+  const failedOrigin = ui.pairing ? ui.pairing.routerOrigin : "";
+
+  const run = (async () => {
+    const healed = await trySilentReinheritOn401({ failedToken, failedOrigin }).catch(() => ({ ok: false }));
+    if (healed && healed.ok && healed.pairing) {
+      ui.pairing = healed.pairing;
+      ui.authState = "connected";
+      await start();
+      return true;
+    }
+    renderHeaderStatus(ui.pairing, "invalid");
     showState("配对已失效（可能已在路由器上吊销），请重新配对。", { repair: true });
-  }
+    return false;
+  })().finally(() => {
+    if (authErrorRecoveryPromise === run) {
+      authErrorRecoveryPromise = null;
+    }
+  });
+
+  authErrorRecoveryPromise = run;
+  return run;
 }
 
 async function checkSlowHint() {
@@ -1412,7 +1446,8 @@ async function checkSlowHint() {
   }
 }
 
-async function loadRoute({ keepReceipt = false } = {}) {
+async function loadRoute({ keepReceipt = false, fromRetry = false } = {}) {
+  if (!fromRetry && ui.authState === "invalid") return;
   if (!keepReceipt) {
     ui.receipt = null;
     $("receiptCard").hidden = true;
@@ -1459,6 +1494,9 @@ async function loadRoute({ keepReceipt = false } = {}) {
       browserLanguage: getLocalBrowserLanguage(),
       webrtcStatus: ui.webrtcStatus,
     });
+    if (ui.authState !== "connected") {
+      renderHeaderStatus(ui.pairing, "connected");
+    }
     renderSiteCard(cardData, res, consistency);
     await checkSlowHint();
     await reportToBadge(res);
@@ -1483,8 +1521,9 @@ async function loadRoute({ keepReceipt = false } = {}) {
     }
   } catch (err) {
     if (err instanceof RouterError && err.status === 401) {
-      handleAuthError(err);
+      await handleAuthError(err);
     } else if (err instanceof RouterError && err.status === 403) {
+      renderHeaderStatus(ui.pairing, "invalid");
       showState(err.message, { retry: true, repair: true });
     } else {
       showState(`查询出口失败：${err.message}`, { retry: true });
@@ -1503,7 +1542,7 @@ async function start() {
     }
   }
   if (!ui.pairing) {
-    renderHeaderStatus(null);
+    renderHeaderStatus(null, "unpaired");
     ui.defaultRouterOrigin = (await loadDefaultConfig()).routerUrl;
     const pending = await loadPendingPair(chrome.storage.local).catch(() => null);
     renderPairForm("", pending);
@@ -1528,7 +1567,7 @@ async function start() {
     }
     return;
   }
-  renderHeaderStatus(ui.pairing);
+  renderHeaderStatus(ui.pairing, "connected");
   fetchExtStatus()
     .then((st) => {
       ui.extStatus = st || null;
@@ -1540,7 +1579,11 @@ async function start() {
         if (ui.cardData) renderSiteCard(ui.cardData, ui.inspect, ui.consistency);
       }
     })
-    .catch(() => {});
+    .catch((err) => {
+      if (err instanceof RouterError && err.status === 401) {
+        handleAuthError(err).catch(() => {});
+      }
+    });
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   ui.tab = tab || null;
   renderThirdPartyAuditLinks();
@@ -2723,20 +2766,18 @@ if ($("monitorImportBtn")) {
 function renderVaultPanel() {
   const card = $("vaultCard");
   if (!card) return;
-  const settings = ui.vaultSettings || { enabled: false, strictWhitelistOnly: false, dailyReverseGuide: true, dailyReverseGuideMuteUntil: 0 };
+  const settings = ui.vaultSettings || { enabled: false, dailyReverseGuide: true, dailyReverseGuideMuteUntil: 0 };
   const profile = ui.vaultExitProfile;
   const extScan = ui.vaultExtScan || { granted: false, extensions: [], enabledCount: 0 };
   const health = ui.vaultHealth;
 
   const toggle = $("vaultEnableToggle");
   const toggleLabel = $("vaultEnableLabel");
-  const strictToggle = $("vaultStrictToggle");
   const dot = $("vaultLightDot");
   const pill = $("vaultStatusPill");
   const profileLine = $("vaultProfileLine");
   const activeControls = $("vaultActiveControls");
   const permHint = $("vaultPermHint");
-  const permHintText = $("vaultPermHintText");
   const extBox = $("vaultExtAlertBox");
   const extTitle = $("vaultExtAlertTitle");
   const extList = $("vaultExtList");
@@ -2745,7 +2786,6 @@ function renderVaultPanel() {
 
   if (toggle) toggle.checked = Boolean(settings.enabled);
   if (toggleLabel) toggleLabel.textContent = settings.enabled ? "护航中" : "关闭";
-  if (strictToggle) strictToggle.checked = Boolean(settings.strictWhitelistOnly);
 
   card.classList.remove("state-green", "state-red");
   if (settings.enabled && health) {
@@ -2795,7 +2835,6 @@ function renderVaultPanel() {
     const items = buildVaultChecklistItems({
       settings,
       health,
-      dnr: ui.vaultDnr,
       extScan,
       isIncognitoWindow: Boolean(ui.tab && ui.tab.incognito),
       notificationsAvailable: Boolean(
@@ -2921,7 +2960,6 @@ async function loadVaultPanel(forceProfile = false) {
     ui.vaultExitProfile = synced.exitProfile || null;
     ui.vaultExtScan = synced.extScan || { granted: false, extensions: [], enabledCount: 0 };
     ui.vaultHealth = synced.health || null;
-    ui.vaultDnr = synced.dnr || null;
   } else {
     const [rawProfile, extScan] = await Promise.all([
       ui.pairing ? fetchExitProfile().catch(() => null) : Promise.resolve(null),
@@ -2938,10 +2976,6 @@ async function loadVaultPanel(forceProfile = false) {
         chrome.storage.local,
       ).catch(() => ui.vaultSettings);
     }
-    ui.vaultDnr = await syncVaultDnrRules({
-      settings: ui.vaultSettings,
-      routerOrigin: ui.pairing ? ui.pairing.routerOrigin : "",
-    }).catch(() => null);
     ui.vaultExtScan = extScan;
     ui.vaultHealth = evaluateVaultHealth({
       pairing: ui.pairing,
@@ -2975,28 +3009,6 @@ if ($("vaultEnableToggle")) {
       chrome.storage.local,
     );
     await loadVaultPanel(true);
-  });
-}
-
-if ($("vaultStrictToggle")) {
-  $("vaultStrictToggle").addEventListener("change", async () => {
-    const toggle = $("vaultStrictToggle");
-    const nextStrict = Boolean(toggle.checked);
-    if (!nextStrict) {
-      const confirmed =
-        typeof window === "undefined" ||
-        typeof window.confirm !== "function" ||
-        window.confirm(
-          "关闭严格仅放行白名单后，将恢复默认模式（自动放行国内及日常网站，仅保留零注入与环境护航）。\n\n确定要关闭严格白名单吗？",
-        );
-      if (!confirmed) {
-        toggle.checked = true;
-        return;
-      }
-    }
-    setError("vaultError", "");
-    await saveVaultSettings({ strictWhitelistOnly: nextStrict }, chrome.storage.local);
-    await loadVaultPanel(false);
   });
 }
 

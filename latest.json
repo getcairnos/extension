@@ -1,10 +1,10 @@
 {
-  "version": "4.5.4",
+  "version": "4.5.5",
   "min_core_version": "1.0.0",
-  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.5.4/cairn-browser-assistant-v4.5.4.zip",
-  "sha256": "d89a5f4ac8b30371113b5565e7dad5849a75f9502d7335877338b813e96975f2",
-  "size_bytes": 327997,
-  "updated_at": "2026-12-24T23:51:17.663Z",
-  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.5.4",
-  "notes": "v4.5.4: Allow domestic sites by default in AI Vault daily mode (router handles domestic/overseas split), remove default domestic-isolation warning for a clean 3/3 all-green checklist, and keep Strict Whitelist Only opt-in."
+  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.5.5/cairn-browser-assistant-v4.5.5.zip",
+  "sha256": "c00c6d7c913f10974775709c96242e813a1183e2d268cc9c9e4c5378fd419914",
+  "size_bytes": 322420,
+  "updated_at": "2026-12-25T02:08:56.881Z",
+  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.5.5",
+  "notes": "v4.5.5: Fix one-click inherit pairing refresh() ReferenceError, add 401 silent re-inherit self-healing with cooldown debounce, fix top-bar status pill sync on invalid/unpaired states, and completely remove legacy whitelist isolation baggage for a clean 3/3 AI Vault checklist."
 }

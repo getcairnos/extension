@@ -1,24 +1,18 @@
 // Zero-Injection AI Vault Shield (ADR-061).
-// Pure helpers + Chrome MV3 storage/DNR/management adapters.
+// Pure helpers + Chrome MV3 storage/management adapters.
 // Bare hostnames only (no URLs) so manifest-guard stays strictly green.
 
 import { domainMatchesPattern, normalizeDomain } from "./preflight-guard.js";
 
 export const AI_VAULT_SETTINGS_KEY = "ai_vault_settings_v1";
-export const AI_VAULT_SESSION_ALLOW_KEY = "ai_vault_session_allow_v1";
 export const AI_VAULT_EXIT_PROFILE_CACHE_KEY = "ai_vault_exit_profile_v1";
 export const AI_VAULT_EXT_SCAN_CACHE_KEY = "ai_vault_ext_scan_v1";
 export const AI_VAULT_PITFALL_COOLDOWN_KEY = "ai_vault_pitfall_cooldown_v1";
 export const VAULT_PITFALL_COOLDOWN_MS = 60 * 1000;
 
-export const VAULT_DNR_RULE_ID_MIN = 50001;
-export const VAULT_DNR_RULE_ID_MAX = 50999;
-
 export const DEFAULT_VAULT_SETTINGS = Object.freeze({
   enabled: false,
   userExplicitlyDisabled: false,
-  strictWhitelistOnly: false,
-  customAllowDomains: [],
   dailyReverseGuide: true,
   dailyReverseGuideMuteUntil: 0,
 });
@@ -54,34 +48,6 @@ export const OVERSEAS_AI_PROTECTED_DOMAINS = Object.freeze([
   "gstatic.com",
 ]);
 
-// Default allowed domains when "Strict Whitelist Only" mode is enabled:
-// overseas AI services + essential OAuth / payment / captcha / static CDN domains.
-export const VAULT_DEFAULT_ALLOW_DOMAINS = Object.freeze([
-  ...OVERSEAS_AI_PROTECTED_DOMAINS,
-  "google.com",
-  "googleusercontent.com",
-  "github.com",
-  "githubusercontent.com",
-  "githubassets.com",
-  "cloudflare.com",
-  "cloudflareinsights.com",
-  "stripe.com",
-  "stripecdn.com",
-  "paypal.com",
-  "paypalobjects.com",
-  "apple.com",
-  "icloud.com",
-  "microsoft.com",
-  "microsoftonline.com",
-  "live.com",
-  "hcaptcha.com",
-  "recaptcha.net",
-  "arkoselabs.com",
-  "funcaptcha.com",
-  "auth0.com",
-  "okta.com",
-]);
-
 // Common IANA timezone aliases mapped to canonical identifiers for equivalence checks.
 const IANA_TZ_ALIASES = Object.freeze({
   "us/pacific": "america/los_angeles",
@@ -114,28 +80,11 @@ export function extractHostname(urlOrHost) {
   return normalizeDomain(cleaned);
 }
 
-export function sanitizeDomainList(list) {
-  if (!Array.isArray(list)) return [];
-  const out = [];
-  const seen = new Set();
-  for (const item of list) {
-    const host = extractHostname(item);
-    if (!host || !/^[a-z0-9.-]+$/.test(host) || !host.includes(".")) continue;
-    if (seen.has(host)) continue;
-    seen.add(host);
-    out.push(host);
-    if (out.length >= 200) break;
-  }
-  return out;
-}
-
 export function normalizeVaultSettings(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
   return {
     enabled: Boolean(src.enabled),
     userExplicitlyDisabled: Boolean(src.userExplicitlyDisabled),
-    strictWhitelistOnly: Boolean(src.strictWhitelistOnly),
-    customAllowDomains: sanitizeDomainList(src.customAllowDomains),
     dailyReverseGuide: src.dailyReverseGuide === undefined ? true : Boolean(src.dailyReverseGuide),
     dailyReverseGuideMuteUntil: Number.isFinite(Number(src.dailyReverseGuideMuteUntil))
       ? Math.max(0, Math.floor(Number(src.dailyReverseGuideMuteUntil)))
@@ -170,44 +119,6 @@ export async function saveVaultSettings(patch, storage = chrome.storage.local) {
     await storage.set({ [AI_VAULT_SETTINGS_KEY]: next });
   }
   return next;
-}
-
-export async function loadSessionAllowDomains(storage = chrome.storage.session) {
-  if (!storage || typeof storage.get !== "function") return [];
-  try {
-    const got = await storage.get(AI_VAULT_SESSION_ALLOW_KEY);
-    return sanitizeDomainList(got && got[AI_VAULT_SESSION_ALLOW_KEY]);
-  } catch {
-    return [];
-  }
-}
-
-export async function addSessionAllowDomain(urlOrHost, storage = chrome.storage.session) {
-  const host = extractHostname(urlOrHost);
-  if (!host) return loadSessionAllowDomains(storage);
-  const current = await loadSessionAllowDomains(storage);
-  const next = sanitizeDomainList([...current, host]);
-  if (storage && typeof storage.set === "function") {
-    await storage.set({ [AI_VAULT_SESSION_ALLOW_KEY]: next });
-  }
-  return next;
-}
-
-export async function addCustomAllowDomain(urlOrHost, storage = chrome.storage.local) {
-  const host = extractHostname(urlOrHost);
-  const current = await loadVaultSettings(storage);
-  if (!host) return current;
-  return saveVaultSettings({ customAllowDomains: [...current.customAllowDomains, host] }, storage);
-}
-
-export async function removeCustomAllowDomain(urlOrHost, storage = chrome.storage.local) {
-  const host = extractHostname(urlOrHost);
-  const current = await loadVaultSettings(storage);
-  if (!host) return current;
-  return saveVaultSettings(
-    { customAllowDomains: current.customAllowDomains.filter((d) => d !== host) },
-    storage,
-  );
 }
 
 // ---------- 1. Zero-Injection Gate (ADR-061) ----------
@@ -482,165 +393,7 @@ export function vaultBadgeFor(health, exitProfile = null) {
   };
 }
 
-// ---------- 3. Strict Whitelist Gentle Interception (DNR Rules) ----------
-
-function buildRedirectAction(blockedPageUrl, reason, canRedirect) {
-  if (canRedirect && blockedPageUrl) {
-    return {
-      type: "redirect",
-      redirect: {
-        regexSubstitution: `${blockedPageUrl}?r=${encodeURIComponent(reason)}&u=\\0`,
-      },
-    };
-  }
-  return { type: "block" };
-}
-
-// buildVaultDnrRules produces deterministic MV3 declarativeNetRequest dynamic rules.
-// - When vault is disabled OR daily default mode (strictWhitelistOnly === false): returns []
-//   (clears all vault DNR rules; router handles domestic/overseas split transparently).
-// - Strict Whitelist Only mode (enabled && strictWhitelistOnly): blocks/redirects all http(s)
-//   main_frame requests EXCEPT VAULT_DEFAULT_ALLOW_DOMAINS + customAllowDomains +
-//   sessionAllowDomains + local/LAN/router hosts.
-export function buildVaultDnrRules({
-  enabled = false,
-  strictWhitelistOnly = false,
-  customAllowDomains = [],
-  sessionAllowDomains = [],
-  routerOrigin = "",
-  blockedPageUrl = "",
-  canRedirect = true,
-} = {}) {
-  if (!enabled || !strictWhitelistOnly) return [];
-
-  const rules = [];
-  let nextId = VAULT_DNR_RULE_ID_MIN;
-  const allocId = () => {
-    const id = nextId;
-    nextId += 1;
-    return id;
-  };
-
-  const userAllow = sanitizeDomainList([...(customAllowDomains || []), ...(sessionAllowDomains || [])]);
-  const routerHost = extractHostname(routerOrigin);
-
-  // Always allow local loopback & router host via urlFilter, plus RFC1918 LAN via regexFilter.
-  const localUrlFilters = ["||localhost^", "||127.0.0.1^"];
-  if (
-    routerHost &&
-    !routerHost.startsWith("192.168.") &&
-    !routerHost.startsWith("10.") &&
-    !/^172\.(1[6-9]|2\d|3[01])\./.test(routerHost) &&
-    routerHost !== "localhost" &&
-    routerHost !== "127.0.0.1"
-  ) {
-    localUrlFilters.push(`||${routerHost}^`);
-  }
-
-  // Priority 10: catch-all main_frame redirect to friendly blocked page.
-  rules.push({
-    id: allocId(),
-    priority: 10,
-    action: buildRedirectAction(blockedPageUrl, "not_whitelisted", canRedirect),
-    condition: {
-      regexFilter: "^https?://.+",
-      resourceTypes: ["main_frame"],
-    },
-  });
-
-  // Priority 100: single compact allow rule for all whitelisted domains (AI + auth + payment + user).
-  const allowDomains = sanitizeDomainList([...VAULT_DEFAULT_ALLOW_DOMAINS, ...userAllow]);
-  if (allowDomains.length > 0) {
-    rules.push({
-      id: allocId(),
-      priority: 100,
-      action: { type: "allow" },
-      condition: {
-        requestDomains: allowDomains,
-        resourceTypes: ["main_frame"],
-      },
-    });
-  }
-
-  // Priority 100: allow RFC1918 private LAN & router management addresses (strict IPv4 boundaries).
-  rules.push({
-    id: allocId(),
-    priority: 100,
-    action: { type: "allow" },
-    condition: {
-      regexFilter:
-        "^https?://(192\\.168\\.\\d{1,3}\\.\\d{1,3}|10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|172\\.(1[6-9]|2\\d|3[01])\\.\\d{1,3}\\.\\d{1,3})(:|/|\\?|#|$)",
-      resourceTypes: ["main_frame"],
-    },
-  });
-  for (const urlFilter of localUrlFilters) {
-    rules.push({
-      id: allocId(),
-      priority: 100,
-      action: { type: "allow" },
-      condition: {
-        urlFilter,
-        resourceTypes: ["main_frame"],
-      },
-    });
-  }
-  return rules;
-}
-
-export async function syncVaultDnrRules({
-  settings,
-  sessionAllowDomains = [],
-  routerOrigin = "",
-  dnrApi = typeof chrome !== "undefined" ? chrome.declarativeNetRequest : null,
-  runtimeApi = typeof chrome !== "undefined" ? chrome.runtime : null,
-  permissionsApi = typeof chrome !== "undefined" ? chrome.permissions : null,
-} = {}) {
-  if (!dnrApi || typeof dnrApi.getDynamicRules !== "function" || typeof dnrApi.updateDynamicRules !== "function") {
-    return { ok: false, unsupported: true, ruleCount: 0, redirectEnabled: false };
-  }
-
-  const existing = await dnrApi.getDynamicRules();
-  const removeRuleIds = (existing || [])
-    .filter((r) => r && r.id >= VAULT_DNR_RULE_ID_MIN && r.id <= VAULT_DNR_RULE_ID_MAX)
-    .map((r) => r.id);
-
-  const strictActive = Boolean(settings && settings.enabled && settings.strictWhitelistOnly);
-  let canRedirect = false;
-  if (strictActive) {
-    if (permissionsApi && typeof permissionsApi.contains === "function") {
-      try {
-        canRedirect = await permissionsApi.contains({ origins: ["http://*/*", "https://*/*"] });
-      } catch {
-        canRedirect = false;
-      }
-    }
-  }
-
-  const blockedPageUrl =
-    runtimeApi && typeof runtimeApi.getURL === "function"
-      ? runtimeApi.getURL("src/guard/vault-blocked.html")
-      : "";
-
-  const addRules = buildVaultDnrRules({
-    enabled: Boolean(settings && settings.enabled),
-    strictWhitelistOnly: Boolean(settings && settings.strictWhitelistOnly),
-    customAllowDomains: (settings && settings.customAllowDomains) || [],
-    sessionAllowDomains,
-    routerOrigin,
-    blockedPageUrl,
-    canRedirect: canRedirect && Boolean(blockedPageUrl),
-  });
-
-  await dnrApi.updateDynamicRules({ removeRuleIds, addRules });
-  return {
-    ok: true,
-    unsupported: false,
-    ruleCount: addRules.length,
-    redirectEnabled: Boolean(strictActive && canRedirect && blockedPageUrl),
-  };
-}
-
-// ---------- 4. Anti-Third-Party-Extension Guard (chrome.management) ----------
+// ---------- 3. Anti-Third-Party-Extension Guard (chrome.management) ----------
 
 const HIGH_RISK_EXT_PATTERNS = [
   { re: /翻译|translate|immersive|沉浸式|deepl|saladict|词典|dict/i, reason: "翻译/词典类插件可能向 AI 页面注入 DOM" },
@@ -746,46 +499,7 @@ export function shouldShowDailyReverseGuide({ settings, urlOrHost, now = Date.no
   };
 }
 
-export function isValidHttpUrl(raw) {
-  try {
-    const u = new URL(String(raw || "").trim());
-    return u.protocol === "http:" || u.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
-// parseVaultBlockedParams safely parses vault-blocked.html?r=<reason>&u=<raw_or_encoded_url>
-// without truncating unencoded '&', '#', or '+' produced by Chrome DNR regexSubstitution (\0).
-export function parseVaultBlockedParams(href) {
-  const full = String(href || "");
-  const qIdx = full.indexOf("?");
-  if (qIdx < 0) {
-    return { rawUrl: "", safeUrl: "", host: "", reason: "not_whitelisted" };
-  }
-  const afterQ = full.slice(qIdx + 1);
-  const uMatch = afterQ.match(/(?:^|&)(?:u|url)=/);
-  let rawUrl = "";
-  let prefixQuery = afterQ;
-  if (uMatch && typeof uMatch.index === "number") {
-    prefixQuery = afterQ.slice(0, uMatch.index);
-    rawUrl = afterQ.slice(uMatch.index + uMatch[0].length).trim();
-  }
-  if (/^https?%3A%2F%2F/i.test(rawUrl)) {
-    try {
-      rawUrl = decodeURIComponent(rawUrl);
-    } catch {
-      /* keep rawUrl as-is if malformed */
-    }
-  }
-  const prefixParams = new URLSearchParams(prefixQuery);
-  const reason = String(prefixParams.get("r") || prefixParams.get("reason") || "not_whitelisted").trim();
-  const safeUrl = isValidHttpUrl(rawUrl) ? rawUrl : "";
-  const host = safeUrl ? extractHostname(safeUrl) : "";
-  return { rawUrl, safeUrl, host, reason };
-}
-
-// ---------- 6. Anti-Pitfall Guardrails (Incognito & Clear Browser Data, ADR-061 #3) ----------
+// ---------- 5. Anti-Pitfall Guardrails (Incognito & Clear Browser Data, ADR-061 #3) ----------
 
 const CHROMIUM_INTERNAL_SCHEMES = new Set([
   "chrome:",
@@ -921,14 +635,12 @@ export async function maybeNotifyVaultPitfall({
   });
 }
 
-// ---------- 7. Vault Anti-Pitfall Checklist (Shared by Popup & Guard Page) ----------
-// Default mode shows 3 clean items (出口与环境 / 插件洁净度 / 防无痕与防清数据) -> 3/3 green.
-// Strict Whitelist Only mode appends the on-demand whitelist isolation item.
+// ---------- 6. Vault Anti-Pitfall Checklist (Shared by Popup) ----------
+// Always shows the 3 core anti-ban indicators (出口与环境 / 插件洁净度 / 防无痕 / 清数据) -> 3/3 green.
 
 export function buildVaultChecklistItems({
   settings = null,
   health = null,
-  dnr = null,
   extScan = null,
   isIncognitoWindow = false,
   notificationsAvailable = true,
@@ -999,25 +711,9 @@ export function buildVaultChecklistItems({
     }
   }
 
-  const items = [
+  return [
     { key: "exit_env", label: "出口与环境", tone: exitTone, text: exitText, title: exitTitle },
     { key: "ext_clean", label: "插件洁净度", tone: extTone, text: extText, title: extTitle },
     { key: "pitfall_guard", label: "防无痕 / 清数据", tone: pitfallTone, text: pitfallText, title: pitfallTitle },
   ];
-
-  // On-demand strict whitelist isolation status (only shown when user opts into strictWhitelistOnly)
-  if (enabled && s.strictWhitelistOnly) {
-    const dnrActive = Boolean(dnr && dnr.ok && Number(dnr.ruleCount) > 0);
-    items.splice(1, 0, {
-      key: "strict_whitelist",
-      label: "白名单隔离",
-      tone: dnrActive ? "ok" : "warn",
-      text: dnrActive ? "严格白名单拦截" : "拦截规则待同步",
-      title: dnrActive
-        ? "已启用严格白名单，仅放行海外 AI、鉴权/支付与自定义域名"
-        : "点击复检以同步严格白名单拦截规则",
-    });
-  }
-
-  return items;
 }

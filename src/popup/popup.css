@@ -87,6 +87,26 @@ body {
   flex-shrink: 0;
 }
 
+.auth-status.warn {
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
+  color: var(--amber-text);
+}
+
+.auth-status.warn .status-dot {
+  background: var(--amber);
+}
+
+.auth-status.error {
+  background: var(--red-bg);
+  border-color: var(--red-border);
+  color: var(--red-text);
+}
+
+.auth-status.error .status-dot {
+  background: var(--red);
+}
+
 .icon-btn {
   display: inline-flex;
   align-items: center;
@@ -1872,14 +1892,13 @@ button.action-btn.warn-cta {
   gap: 8px;
   min-width: 0;
 }
-.vault-check-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.vault-mode-hint {
   font-size: var(--text-badge);
-  color: var(--text-2);
-  cursor: pointer;
+  color: var(--muted);
   min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .vault-alert-strip {
   display: flex;
