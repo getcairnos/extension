@@ -77,6 +77,7 @@ import {
   guardLock,
   guardPreflight,
   inspectDomain,
+  isReinheritableAuthError,
   loadPairing,
   pingRouter,
   pollCodeFreePairStatus,
@@ -556,10 +557,11 @@ async function refreshTab(tab, force = false, { evaluateCapsule = false } = {}) 
       await flashBadge(tab.id, reverseGuide.badge.text, reverseGuide.badge.color, reverseGuide.badge.title);
       return;
     }
-    if (err instanceof RouterError && err.status === 401) {
+    if (err instanceof RouterError && isReinheritableAuthError(err)) {
       const healed = await trySilentReinheritOn401({
         failedToken: pairing ? pairing.token : "",
         failedOrigin: pairing ? pairing.routerOrigin : "",
+        error: err,
       }).catch(() => ({ ok: false }));
       if (healed && healed.ok && healed.pairing) {
         scheduleExtBusRestart(500);
@@ -567,7 +569,10 @@ async function refreshTab(tab, force = false, { evaluateCapsule = false } = {}) 
         return;
       }
     }
-    const msg = err instanceof RouterError && err.status === 401 ? "配对已失效，请重新配对" : (err && err.message) || "查询失败";
+    const msg =
+      err instanceof RouterError && err.status === 401
+        ? "配对已失效，请重新配对"
+        : (err && err.message) || "查询失败";
     await clearBadge(tab.id, `AI浏览器助手 · ${msg}`);
   }
 }
@@ -2021,19 +2026,24 @@ async function startExtBusLoop() {
     if (err instanceof RouterError && err.status === 404) {
       extBusClientId = "";
       scheduleExtBusRestart(1500);
-    } else if (err instanceof RouterError && err.status === 401) {
+    } else if (err instanceof RouterError && isReinheritableAuthError(err)) {
       extBusClientId = "";
       trySilentReinheritOn401({
         failedToken: lastAttemptedPairing ? lastAttemptedPairing.token : "",
         failedOrigin: lastAttemptedPairing ? lastAttemptedPairing.routerOrigin : "",
+        error: err,
       })
         .then((healed) => {
           if (healed && healed.ok && healed.pairing) {
             scheduleExtBusRestart(500);
             syncVaultShieldState({ forceProfile: true }).catch(() => {});
+          } else {
+            scheduleExtBusRestart(8000);
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          scheduleExtBusRestart(8000);
+        });
     } else {
       scheduleExtBusRestart(8000);
     }

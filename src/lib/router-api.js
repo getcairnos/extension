@@ -107,10 +107,78 @@ export async function saveLastRouterOrigin(origin) {
 }
 
 export class RouterError extends Error {
-  constructor(message, status) {
+  constructor(message, status, code = "") {
     const fallback = status ? `路由器返回错误（HTTP ${status}）` : "路由器请求失败，请稍后重试";
     super(formatReadableError(message, fallback));
     this.status = status;
+    this.code = String(
+      code ||
+        (message && typeof message === "object" && (message.code || message.error_code || "")) ||
+        "",
+    ).trim();
+  }
+}
+
+const NON_REINHERITABLE_403_CODE_RE =
+  /^(?:permission_denied|forbidden_role|member_write_denied|rbac_denied|admin_required|csrf_rejected|origin_denied)$/i;
+const NON_REINHERITABLE_403_MSG_RE =
+  /(?:普通成员|仅管理员|需要管理员|权限不足|无权限?|只读|未授权来源|跨站请求|MCP\s*Bearer)/i;
+const DEVICE_IP_MISMATCH_403_CODE_RE =
+  /^(?:device_ip_mismatch|ext_device_ip_mismatch|ip_mismatch|token_device_mismatch|device_mismatch)$/i;
+const DEVICE_IP_MISMATCH_403_MSG_RE =
+  /(?:该令牌绑定的是另一台|绑定的是另一台(?:局域网)?设备|另一台局域网设备|令牌绑定.*设备|请在当前设备上重新配对|device[_\s-]*ip[_\s-]*mismatch|bound\s+to\s+another\s+(?:lan\s+)?device)/i;
+
+// isDeviceIpMismatch403 distinguishes router X-Ext-Token LAN IP drift (e.g. cross-day Wi-Fi DHCP lease change)
+// from RBAC role="member" permission-denied 403 errors so member write rejections NEVER trigger re-inherit loops.
+export function isDeviceIpMismatch403(err) {
+  if (!err || Number(err.status) !== 403) return false;
+  const code = String(err.code || "").trim();
+  const msg = String(err.message || "").trim();
+  if (code && NON_REINHERITABLE_403_CODE_RE.test(code)) return false;
+  if (msg && NON_REINHERITABLE_403_MSG_RE.test(msg)) return false;
+  if (code && DEVICE_IP_MISMATCH_403_CODE_RE.test(code)) return true;
+  if (msg && DEVICE_IP_MISMATCH_403_MSG_RE.test(msg)) return true;
+  return false;
+}
+
+// isReinheritableAuthError returns true only for HTTP 401 (revoked/expired token) or HTTP 403 caused by
+// device IP drift ("该令牌绑定的是另一台局域网设备..."), strictly excluding RBAC permission errors.
+export function isReinheritableAuthError(err) {
+  if (!err) return false;
+  const status = Number(err.status);
+  if (status === 401) return true;
+  if (status === 403) return isDeviceIpMismatch403(err);
+  return false;
+}
+
+let silentReinheritHandler = null;
+
+export function setSilentReinheritHandler(fn) {
+  silentReinheritHandler = typeof fn === "function" ? fn : null;
+}
+
+async function invokeSilentReinherit({ failedToken = "", failedOrigin = "", error = null } = {}) {
+  if (!isReinheritableAuthError(error)) {
+    return { ok: false, reason: "non_reinheritable" };
+  }
+  let handler = silentReinheritHandler;
+  if (!handler) {
+    try {
+      const mod = await import("./local-pairing.js");
+      if (mod && typeof mod.trySilentReinheritOn401 === "function") {
+        handler = mod.trySilentReinheritOn401;
+      }
+    } catch {
+      handler = null;
+    }
+  }
+  if (typeof handler !== "function") {
+    return { ok: false, reason: "no_handler" };
+  }
+  try {
+    return (await handler({ failedToken, failedOrigin, error })) || { ok: false, reason: "empty" };
+  } catch {
+    return { ok: false, reason: "error" };
   }
 }
 
@@ -229,7 +297,23 @@ export function renameSelfPairing(name) {
 async function call(path, opts = {}) {
   const p = await loadPairing();
   if (!p) throw new RouterError("尚未与路由器配对", 401);
-  return request(p.routerOrigin, path, { ...opts, token: p.token });
+  const { _reinheritedOnce = false, ...reqOpts } = opts || {};
+  try {
+    return await request(p.routerOrigin, path, { ...reqOpts, token: p.token });
+  } catch (err) {
+    if (!_reinheritedOnce && isReinheritableAuthError(err)) {
+      const healed = await invokeSilentReinherit({
+        failedToken: p.token,
+        failedOrigin: p.routerOrigin,
+        error: err,
+      });
+      if (healed && healed.ok && healed.pairing && healed.pairing.token) {
+        const nextOrigin = healed.pairing.routerOrigin || p.routerOrigin;
+        return request(nextOrigin, path, { ...reqOpts, token: healed.pairing.token });
+      }
+    }
+    throw err;
+  }
 }
 
 export function inspectDomain(domain) {
@@ -375,8 +459,12 @@ export async function streamAiChat({
   onStatus = null,
   onDelta = null,
   onReceipt = null,
+  _reinheritedOnce = false,
+  _overridePairing = null,
 } = {}) {
-  const p = await loadPairing();
+  const p = _overridePairing && _overridePairing.routerOrigin && _overridePairing.token
+    ? _overridePairing
+    : await loadPairing();
   if (!p) throw new RouterError("尚未与路由器配对", 401);
 
   const ctrl = new AbortController();
@@ -442,7 +530,29 @@ export async function streamAiChat({
       data = null;
     }
     const fallback = `路由器返回错误（HTTP ${resp.status}）`;
-    throw new RouterError(formatReadableError(data, fallback), resp.status);
+    const authErr = new RouterError(formatReadableError(data, fallback), resp.status, data && (data.code || data.error_code));
+    if (!_reinheritedOnce && isReinheritableAuthError(authErr)) {
+      const healed = await invokeSilentReinherit({
+        failedToken: p.token,
+        failedOrigin: p.routerOrigin,
+        error: authErr,
+      });
+      if (healed && healed.ok && healed.pairing && healed.pairing.token) {
+        return streamAiChat({
+          message,
+          pageContext,
+          history,
+          attachments,
+          signal,
+          onStatus,
+          onDelta,
+          onReceipt,
+          _reinheritedOnce: true,
+          _overridePairing: healed.pairing,
+        });
+      }
+    }
+    throw authErr;
   }
 
   // Fallback for non-SSE JSON responses (e.g. older router firmware or immediate JSON fallback).
@@ -1541,13 +1651,15 @@ export async function postAiBusChat(
     safeBody.tool_mode = "none";
   }
   const wantStream = Boolean(stream);
-  const resolvedCfg = cfg && cfg.routerOrigin && cfg.token ? cfg : await loadPairing();
+  const explicitCfg = Boolean(cfg && cfg.routerOrigin && cfg.token);
+  const resolvedCfg = explicitCfg ? cfg : await loadPairing();
   if (!resolvedCfg || !resolvedCfg.routerOrigin || !resolvedCfg.token) {
     throw new RouterError("尚未与路由器配对", 401);
   }
 
-  const origin = resolvedCfg.routerOrigin;
-  const token = resolvedCfg.token;
+  let origin = resolvedCfg.routerOrigin;
+  let token = resolvedCfg.token;
+  let reinheritedOnce = false;
 
   const buildReqFor = (endpoint) => {
     if (endpoint === "ai_bus") {
@@ -1680,6 +1792,33 @@ export async function postAiBusChat(
       if (canFallback) {
         clearCachedAiBusEndpoint(origin, ep);
         continue;
+      }
+      if (!explicitCfg && !reinheritedOnce && isReinheritableAuthError(err)) {
+        reinheritedOnce = true;
+        const healed = await invokeSilentReinherit({
+          failedToken: token,
+          failedOrigin: origin,
+          error: err,
+        });
+        if (healed && healed.ok && healed.pairing && healed.pairing.token) {
+          origin = healed.pairing.routerOrigin || origin;
+          token = healed.pairing.token;
+          const retryRes = await requestAiResponse(origin, spec.path, {
+            body: spec.body,
+            token,
+            headers: spec.headers,
+            timeoutMs,
+            timeoutMessage: AI_CHAT_TIMEOUT_MESSAGE,
+            onDelta,
+            onStatus,
+            onMeta,
+          });
+          setCachedAiBusEndpoint(origin, ep);
+          if (retryRes && typeof retryRes === "object" && !retryRes.endpoint) {
+            return { ...retryRes, endpoint: ep };
+          }
+          return retryRes;
+        }
       }
       if (err instanceof RouterError && (err.status === 404 || err.status === 405 || err.status === 501)) {
         clearCachedAiBusEndpoint(origin, ep);

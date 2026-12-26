@@ -11,6 +11,7 @@ import {
   guardLock,
   inspectDomain,
   isMemberRole,
+  isReinheritableAuthError,
   loadLastRouterOrigin,
   loadPairing,
   normalizePairingRole,
@@ -1116,17 +1117,18 @@ async function submitChatMessage(rawText) {
       return;
     }
     streamBubble.el.remove();
-    if (err instanceof RouterError && err.status === 401) {
+    if (err instanceof RouterError && isReinheritableAuthError(err)) {
       const healed = await trySilentReinheritOn401({
         failedToken: sp.pairing ? sp.pairing.token : "",
         failedOrigin: sp.pairing ? sp.pairing.routerOrigin : "",
+        error: err,
       }).catch(() => ({ ok: false }));
       if (healed && healed.ok && healed.pairing) {
         sp.pairing = healed.pairing;
         refreshAll().catch(() => {});
         setChatError("已从本机电脑助手自动恢复配对，请重新发送");
       } else {
-        setChatError("配对已失效，请点击工具栏图标重新配对");
+        setChatError(err.status === 403 && err.message ? err.message : "配对已失效，请点击工具栏图标重新配对");
       }
     } else {
       setChatError((err && err.message) || "请求路由器 AI 失败，请重试");

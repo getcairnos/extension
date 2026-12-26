@@ -94,6 +94,7 @@ import {
   importMonitorRecipes,
   inspectDomain,
   installRouterPlugin,
+  isReinheritableAuthError,
   loadLastRouterOrigin,
   loadPairing,
   normalizePairingRole,
@@ -1389,7 +1390,7 @@ async function loadAiUsage() {
     const res = await fetchAiUsage();
     renderAiUsage(describeAiUsage(res));
   } catch (err) {
-    if (err instanceof RouterError && err.status === 401) {
+    if (err instanceof RouterError && isReinheritableAuthError(err)) {
       if ($("statsUsageHint")) $("statsUsageHint").hidden = true;
       return;
     }
@@ -1402,14 +1403,14 @@ async function loadAiUsage() {
 let authErrorRecoveryPromise = null;
 
 async function handleAuthError(err) {
-  if (!(err instanceof RouterError && err.status === 401)) return false;
+  if (!(err instanceof RouterError && isReinheritableAuthError(err))) return false;
   if (authErrorRecoveryPromise) return authErrorRecoveryPromise;
 
   const failedToken = ui.pairing ? ui.pairing.token : "";
   const failedOrigin = ui.pairing ? ui.pairing.routerOrigin : "";
 
   const run = (async () => {
-    const healed = await trySilentReinheritOn401({ failedToken, failedOrigin }).catch(() => ({ ok: false }));
+    const healed = await trySilentReinheritOn401({ failedToken, failedOrigin, error: err }).catch(() => ({ ok: false }));
     if (healed && healed.ok && healed.pairing) {
       ui.pairing = healed.pairing;
       ui.authState = "connected";
@@ -1417,7 +1418,11 @@ async function handleAuthError(err) {
       return true;
     }
     renderHeaderStatus(ui.pairing, "invalid");
-    showState("配对已失效（可能已在路由器上吊销），请重新配对。", { repair: true });
+    const invalidMsg =
+      err.status === 403 && err.message
+        ? err.message
+        : "配对已失效（可能已在路由器上吊销），请重新配对。";
+    showState(invalidMsg, { repair: true });
     return false;
   })().finally(() => {
     if (authErrorRecoveryPromise === run) {
@@ -1520,11 +1525,10 @@ async function loadRoute({ keepReceipt = false, fromRetry = false } = {}) {
       });
     }
   } catch (err) {
-    if (err instanceof RouterError && err.status === 401) {
+    if (err instanceof RouterError && isReinheritableAuthError(err)) {
       await handleAuthError(err);
     } else if (err instanceof RouterError && err.status === 403) {
-      renderHeaderStatus(ui.pairing, "invalid");
-      showState(err.message, { retry: true, repair: true });
+      showState(err.message, { retry: true });
     } else {
       showState(`查询出口失败：${err.message}`, { retry: true });
     }
@@ -1580,7 +1584,7 @@ async function start() {
       }
     })
     .catch((err) => {
-      if (err instanceof RouterError && err.status === 401) {
+      if (err instanceof RouterError && isReinheritableAuthError(err)) {
         handleAuthError(err).catch(() => {});
       }
     });

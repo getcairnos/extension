@@ -10,10 +10,15 @@ import {
   EXTENSION_VERSION,
   getOrCreateInstanceId,
   inheritExtPairing,
+  isDeviceIpMismatch403,
+  isReinheritableAuthError,
   normalizePairingRole,
   resolvePairNamePayload,
   savePairing,
+  setSilentReinheritHandler,
 } from "./router-api.js";
+
+export { isDeviceIpMismatch403, isReinheritableAuthError };
 import { LOCAL_DESKTOP_HELPER_ORIGIN } from "./intent-handoff.js";
 import { formatReadableError } from "./readable-text.js";
 
@@ -257,17 +262,20 @@ async function writeReinheritLastAt(storage, ts) {
 }
 
 // trySilentReinheritOn401 performs zero-disturbance self-healing when the router returns HTTP 401
-// (e.g. after router reflash or swap while an old AI Vault Chrome Profile holds a revoked X-Ext-Token).
+// (e.g. after router reflash or swap) or HTTP 403 due to LAN device IP drift (cross-day Wi-Fi DHCP lease change).
 //
 // Loop-prevention invariants:
-// 1. Single-flight deduplication: concurrent 401s share one loopback probe/inherit attempt.
+// 0. Strict RBAC 403 exclusion: member permission-denied 403s return { ok: false, reason: "non_reinheritable" }
+//    immediately without touching loopback or arming retry loops.
+// 1. Single-flight deduplication: concurrent 401/403(IP mismatch) errors share one loopback probe/inherit attempt.
 // 2. Cooldown debounce (default 30s, persisted in chrome.storage.session): prevents infinite
-//    retry loops even if the desktop helper is offline, unpaired, or mints a token that also 401s.
+//    retry loops even if the desktop helper is offline, unpaired, or mints a token that also fails.
 // 3. Same-token rejection: if the returned token+origin matches the just-failed credential,
 //    returns { ok: false, reason: "same_token" } instead of looping.
 export async function trySilentReinheritOn401({
   failedToken = "",
   failedOrigin = "",
+  error = null,
   now = Date.now(),
   cooldownMs = REINHERIT_401_COOLDOWN_MS,
   storage = typeof chrome !== "undefined" && chrome.storage ? chrome.storage.session : null,
@@ -279,6 +287,9 @@ export async function trySilentReinheritOn401({
   savePairingFn = savePairing,
   getInstanceIdFn = getOrCreateInstanceId,
 } = {}) {
+  if (error !== null && error !== undefined && !isReinheritableAuthError(error)) {
+    return { ok: false, reason: "non_reinheritable" };
+  }
   if (inFlightSilentReinherit) {
     return inFlightSilentReinherit;
   }
@@ -330,3 +341,7 @@ export async function trySilentReinheritOn401({
   inFlightSilentReinherit = run;
   return run;
 }
+
+export const trySilentReinheritOnAuthError = trySilentReinheritOn401;
+
+setSilentReinheritHandler((ctx) => trySilentReinheritOn401(ctx));
