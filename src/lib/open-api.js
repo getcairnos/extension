@@ -11,12 +11,18 @@
 // passed in as `deps`, so the logic runs under Node tests.
 
 import { redactResidentText } from "./resident-templates.js";
+import {
+  OPEN_API_ALIVE_KEY,
+  OPEN_API_LOG_KEY,
+  OPEN_API_SETTINGS_KEY,
+  OPEN_API_TABS_KEY,
+} from "./storage-keys.js";
 
 export const OPEN_API_TOOL_NAME = "browser.open_api";
 export const OPEN_API_VERSION = "1.0";
 export const OPEN_API_ACTIONS = Object.freeze(["tabs", "tab_open", "tab_close", "read_text", "read_tree", "find", "screenshot", "route_hosts"]);
 
-// Hard limits (#202 §3.4); the router checks the same numbers (internal/webui/browser_open_api.go).
+// Hard limits aligned with the router Open API policy.
 export const OPEN_API_MAX_TEXT_BYTES = 200 * 1024;
 export const OPEN_API_MAX_SHOT_BYTES = 1024 * 1024;
 export const OPEN_API_TABS_PER_CALLER = 5;
@@ -45,10 +51,12 @@ export const OPEN_API_PUBLIC_SUFFIXES = Object.freeze([
 // Codes this side may return; scope_missing / browser_offline / browser_ambiguous belong to the router.
 export const OPEN_API_ERROR_CODES = Object.freeze(["site_not_allowed", "tab_not_owned", "tab_not_found", "tab_limit", "tab_not_visible", "page_forbidden", "timeout", "too_large", "bad_request", "error"]);
 
-export const OPEN_API_SETTINGS_KEY = "openapi:v1"; // storage.local: {sites: [{site, user_tabs}]}
-export const OPEN_API_LOG_KEY = "openapi:log"; // storage.local
-export const OPEN_API_TABS_KEY = "openapi:tabs"; // storage.local: tab id -> {caller, last, host}
-export const OPEN_API_ALIVE_KEY = "openapi:alive"; // storage.session: set once this browser session cleaned up
+export {
+  OPEN_API_ALIVE_KEY,
+  OPEN_API_LOG_KEY,
+  OPEN_API_SETTINGS_KEY,
+  OPEN_API_TABS_KEY,
+};
 
 export const OPEN_API_ACTION_LABELS = Object.freeze({
   tabs: "列标签页",

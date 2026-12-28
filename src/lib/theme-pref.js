@@ -1,7 +1,9 @@
 // Shared theme preference helpers for Cairn Browser Assistant.
 // Supports "auto" (follow OS prefers-color-scheme), "light" (Classic), and "dark" (Obsidian).
 
-export const THEME_PREF_KEY = "cairn_theme_v1";
+import { THEME_PREF_KEY } from "./storage-keys.js";
+
+export { THEME_PREF_KEY };
 export const THEME_MODES = Object.freeze(["auto", "light", "dark"]);
 
 export function normalizeThemePref(raw) {

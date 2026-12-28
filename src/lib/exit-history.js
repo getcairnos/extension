@@ -1,9 +1,10 @@
 // Exit IP history tracking, consistency detection, and auto-capsule preferences.
 // Pure helpers are exported for unit tests; chrome.storage.local wrappers fail safely.
 
-export const EXIT_HISTORY_KEY = "exit_ip_history_v1";
+import { AUTO_CAPSULE_PREF_KEY, EXIT_HISTORY_KEY } from "./storage-keys.js";
+
+export { AUTO_CAPSULE_PREF_KEY, EXIT_HISTORY_KEY };
 export const EXIT_HISTORY_MAX = 500;
-export const AUTO_CAPSULE_PREF_KEY = "auto_capsule_pref_v1";
 export const RECENT_CHANGE_WINDOW_MS = 5 * 60 * 1000;
 
 export function normalizeHostKey(host) {
@@ -218,8 +219,8 @@ export function formatIpTypeLabel(slot) {
   const label = String(slot.ip_type_label || "").trim();
   if (label) return label;
   const t = String(slot.ip_type || "").trim().toLowerCase();
-  if (t === "isp" || t === "residential") return "住宅宽带";
-  if (t === "hosting" || t === "datacenter") return "机房 IDC";
+  if (t === "isp" || t === "residential") return "固定宽带";
+  if (t === "hosting" || t === "datacenter") return "数据中心节点";
   return "";
 }
 

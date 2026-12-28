@@ -5,10 +5,16 @@ import { buildLegacyFallbackHandshake, normalizeHandshakePayload } from "./clien
 import { sanitizeDlpAlertPayload } from "./ai-dlp.js";
 import { mergeMonitorTemplates } from "./monitor-builtin-templates.js";
 import { formatReadableError, formatReadableText } from "./readable-text.js";
+import {
+  BRANDING_CACHE_KEY,
+  INSTANCE_ID_KEY,
+  LAST_ROUTER_ORIGIN_KEY,
+  PAIRING_STORAGE_KEY,
+} from "./storage-keys.js";
 
-const CONFIG_KEY = "pairing";
-const LAST_ROUTER_KEY = "lastRouterOrigin";
-export const INSTANCE_ID_KEY = "instance_id";
+const CONFIG_KEY = PAIRING_STORAGE_KEY;
+const LAST_ROUTER_KEY = LAST_ROUTER_ORIGIN_KEY;
+export { INSTANCE_ID_KEY };
 const TIMEOUT_MS = 8000;
 
 export const EXTENSION_VERSION =
@@ -94,7 +100,7 @@ export async function savePairing(p) {
 }
 
 export async function forgetPairing() {
-  await chrome.storage.local.remove(CONFIG_KEY);
+  await chrome.storage.local.remove([CONFIG_KEY, BRANDING_CACHE_KEY]);
 }
 
 export async function loadLastRouterOrigin() {
@@ -813,14 +819,14 @@ export function guardDiagnose({ url = "", domain, failedRequests = [], errorSign
 
 const MONITOR_API_PREFIXES = Object.freeze([
   "/api/ext/monitor",
-  "/api/plugins/monitor",
   "/api/plugins/native-web-monitor/ui/api",
 ]);
 
 async function callMonitorApi(subPath, opts = {}, cfg = null) {
+  // Use X-Cairn-Caller (allowed by router extHandler Access-Control-Allow-Headers) to avoid CORS preflight rejection.
   const mergedOpts = {
     ...opts,
-    headers: { "X-Cairn-Client": "browser", ...(opts && opts.headers ? opts.headers : {}) },
+    headers: { "X-Cairn-Caller": "browser", ...(opts && opts.headers ? opts.headers : {}) },
   };
   const exec = (path) => {
     if (cfg && cfg.routerOrigin && cfg.token) {
@@ -835,9 +841,9 @@ async function callMonitorApi(subPath, opts = {}, cfg = null) {
       return await exec(`${prefix}${subPath}`);
     } catch (err) {
       lastErr = err;
-      const isFallbackStatus =
-        err instanceof RouterError && (err.status === 401 || err.status === 403 || err.status === 404);
-      if (!isFallbackStatus || i === MONITOR_API_PREFIXES.length - 1) {
+      // Only fall back from /api/ext/monitor to legacy firmware path when the bridge route itself is 404.
+      const isLegacy404 = err instanceof RouterError && err.status === 404;
+      if (!isLegacy404 || i === MONITOR_API_PREFIXES.length - 1) {
         throw err;
       }
     }
@@ -1002,20 +1008,20 @@ export async function fetchClientHandshake(cfg = null) {
 }
 
 async function callAiDlpApi(subPath, opts = {}, cfg = null) {
+  // Use X-Cairn-Caller (allowed by router extHandler Access-Control-Allow-Headers) to avoid CORS preflight rejection.
+  const mergedOpts = {
+    ...opts,
+    headers: { "X-Cairn-Caller": "browser", ...(opts && opts.headers ? opts.headers : {}) },
+  };
   const exec = (path) => {
     if (cfg && cfg.routerOrigin && cfg.token) {
-      return request(cfg.routerOrigin, path, { ...opts, token: cfg.token });
+      return request(cfg.routerOrigin, path, { ...mergedOpts, token: cfg.token });
     }
-    return call(path, opts);
+    return call(path, mergedOpts);
   };
-  try {
-    return await exec(`/api/plugins/native-ai-dlp/ui/api${subPath}`);
-  } catch (err) {
-    if (err instanceof RouterError && err.status === 404) {
-      return exec(`/api/plugins/ai-dlp${subPath}`);
-    }
-    throw err;
-  }
+  // Standard Wave 2-A X-Ext-Token bridge endpoints: GET /api/ext/dlp/policy & POST /api/ext/dlp/alerts.
+  // Never blindly hits admin-cookie-only plugin UI routes.
+  return exec(`/api/ext/dlp${subPath}`);
 }
 
 // fetchAiDlpPolicy syncs DLP mode & rules from router native-ai-dlp plugin; returns null on 404/unavailable.
@@ -1222,7 +1228,7 @@ function execWithCfg(path, opts, cfg = null) {
   return call(path, opts);
 }
 
-// normalizeAiUsage extracts finite numeric token/cost metrics from router or OpenAI usage payloads.
+// normalizeAiUsage extracts finite numeric token/cost metrics from router or standard-compatible usage payloads.
 export function normalizeAiUsage(raw) {
   if (!raw || typeof raw !== "object") return null;
   const toNum = (v) => {
@@ -1458,7 +1464,7 @@ async function requestAiResponse(
   }
 
   // SSE text/event-stream response: supports both Cairn SSE (event: delta/done/status/error)
-  // and OpenAI SSE (data: {"choices":[{"delta":{"content":"..."}}]} + data: [DONE]).
+  // and standard compatible SSE (data: {"choices":[{"delta":{"content":"..."}}]} + data: [DONE]).
   const reader = resp.body.getReader();
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
@@ -1544,7 +1550,7 @@ async function requestAiResponse(
       emitDelta(piece);
       return;
     }
-    // Generic OpenAI / AI-Bus SSE message frame
+    // Generic standard compatible / AI-Bus SSE message frame
     if (Array.isArray(payload.choices) && payload.choices[0]) {
       const c0 = payload.choices[0];
       const deltaContent =
@@ -1697,7 +1703,7 @@ export async function postAiBusChat(
         path: "/v1/chat/completions",
         headers: { "X-Cairn-Caller": "browser" },
         body: oaiBody,
-        // OpenAI-compatible gateways may reject X-Ext-Token with 401/403 or body schema with 400;
+        // Standard compatible gateways may reject X-Ext-Token with 401/403 or body schema with 400;
         // continue falling back to the native X-Ext-Token /api/ext/ai-chat endpoint.
         fallbackStatuses: new Set([400, 401, 403, 404, 405, 501]),
       };

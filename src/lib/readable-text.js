@@ -61,7 +61,7 @@ function extractTextInternal(value, seen, depth, preferError) {
     return "";
   }
 
-  // OpenAI / AI-Bus choices shape: { choices: [{ message: { content }, text }] }
+  // Standard compatible / AI-Bus choices shape: { choices: [{ message: { content }, text }] }
   if (!preferError && Array.isArray(value.choices) && value.choices.length > 0) {
     const first = value.choices[0];
     if (first && typeof first === "object") {

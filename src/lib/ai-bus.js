@@ -12,6 +12,9 @@
 
 import { fetchAiBusStatus, postAiBusChat, shouldPreservePairingOnError } from "./router-api.js";
 import { formatReadableText } from "./readable-text.js";
+import { AI_MODEL_PREFS_KEY } from "./storage-keys.js";
+
+export { AI_MODEL_PREFS_KEY };
 
 export const AI_BUS_MODELS = Object.freeze({
   AUTO: "cairn-auto",
@@ -22,7 +25,6 @@ export const AI_BUS_MODELS = Object.freeze({
 export const AI_FAST_TIMEOUT_MS = 35000;
 export const AI_STRONG_TIMEOUT_MS = 125000;
 
-export const AI_MODEL_PREFS_KEY = "aiModelPrefs";
 export const DEFAULT_AI_MODEL_PREFS = Object.freeze({
   fastModel: "",
   strongModel: "",

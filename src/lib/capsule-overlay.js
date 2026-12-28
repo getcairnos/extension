@@ -400,7 +400,7 @@ export function mountCairnCapsule(payload) {
       ipBtn.type = "button";
       ipBtn.className = "ip-btn";
       ipBtn.textContent = exitIp;
-      ipBtn.title = "点击复制出口落地 IP";
+      ipBtn.title = "点击复制出口 IP";
       ipBtn.addEventListener("click", (ev) => {
         ev.stopPropagation();
         if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -504,7 +504,8 @@ export function mountCairnCapsule(payload) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "dot-btn";
-    btn.title = [country, exitIp, slotLabel, statusText].filter(Boolean).join(" · ") || "展开成蹊出口信息";
+    const brandPrefix = String(payload.brandName || "").trim();
+    btn.title = [country, exitIp, slotLabel, statusText].filter(Boolean).join(" · ") || `展开${brandPrefix || "路由器"}出口信息`;
     const dot = document.createElement("span");
     dot.className = "dot";
     btn.appendChild(dot);

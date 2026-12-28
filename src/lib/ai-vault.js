@@ -1,14 +1,38 @@
 // Zero-Injection AI Vault Shield (ADR-061).
 // Pure helpers + Chrome MV3 storage/management adapters.
-// Bare hostnames only (no URLs) so manifest-guard stays strictly green.
+// Pure-white architecture: ZERO hardcoded external domains and ZERO proxy-tool keyword regexes.
 
-import { domainMatchesPattern, normalizeDomain } from "./preflight-guard.js";
+import {
+  domainMatchesPattern,
+  mergeRouterProtectedGroups,
+  normalizeDomain,
+  OVERSEAS_AI_MAIN_SITES,
+  OVERSEAS_AI_PROTECTED_DOMAINS,
+} from "./ai-sites-catalog.js";
+import {
+  areTimezonesEquivalent,
+  canonicalizeIanaTimezone,
+  parseRecommendedLanguages,
+} from "./env-evaluator.js";
+import {
+  AI_VAULT_EXIT_PROFILE_CACHE_KEY,
+  AI_VAULT_EXT_SCAN_CACHE_KEY,
+  AI_VAULT_PITFALL_COOLDOWN_KEY,
+  AI_VAULT_SETTINGS_KEY,
+} from "./storage-keys.js";
 
-export const AI_VAULT_SETTINGS_KEY = "ai_vault_settings_v1";
-export const AI_VAULT_EXIT_PROFILE_CACHE_KEY = "ai_vault_exit_profile_v1";
-export const AI_VAULT_EXT_SCAN_CACHE_KEY = "ai_vault_ext_scan_v1";
-export const AI_VAULT_PITFALL_COOLDOWN_KEY = "ai_vault_pitfall_cooldown_v1";
+export {
+  AI_VAULT_EXIT_PROFILE_CACHE_KEY,
+  AI_VAULT_EXT_SCAN_CACHE_KEY,
+  AI_VAULT_PITFALL_COOLDOWN_KEY,
+  AI_VAULT_SETTINGS_KEY,
+  areTimezonesEquivalent,
+  canonicalizeIanaTimezone,
+  OVERSEAS_AI_MAIN_SITES,
+  OVERSEAS_AI_PROTECTED_DOMAINS,
+};
 export const VAULT_PITFALL_COOLDOWN_MS = 60 * 1000;
+export const VAULT_MANAGEMENT_PERMISSION = "management";
 
 export const DEFAULT_VAULT_SETTINGS = Object.freeze({
   enabled: false,
@@ -17,52 +41,9 @@ export const DEFAULT_VAULT_SETTINGS = Object.freeze({
   dailyReverseGuideMuteUntil: 0,
 });
 
-// High-value overseas AI platforms protected by Zero-Injection & Daily Reverse Guide.
-export const OVERSEAS_AI_MAIN_SITES = Object.freeze([
-  "claude.ai",
-  "anthropic.com",
-  "claude.com",
-  "chatgpt.com",
-  "openai.com",
-  "gemini.google.com",
-  "aistudio.google.com",
-  "perplexity.ai",
-  "grok.com",
-  "x.ai",
-  "poe.com",
-  "cursor.com",
-  "midjourney.com",
-  "copilot.microsoft.com",
-]);
-
-// Overseas AI + associated auth/asset domains that must NEVER receive page DOM injection in Vault mode.
-export const OVERSEAS_AI_PROTECTED_DOMAINS = Object.freeze([
-  ...OVERSEAS_AI_MAIN_SITES,
-  "oaistatic.com",
-  "oaiusercontent.com",
-  "auth0.openai.com",
-  "deepmind.google",
-  "makersuite.google.com",
-  "accounts.google.com",
-  "googleapis.com",
-  "gstatic.com",
-]);
-
-// Common IANA timezone aliases mapped to canonical identifiers for equivalence checks.
-const IANA_TZ_ALIASES = Object.freeze({
-  "us/pacific": "america/los_angeles",
-  "us/mountain": "america/denver",
-  "us/central": "america/chicago",
-  "us/eastern": "america/new_york",
-  "asia/chongqing": "asia/shanghai",
-  "asia/harbin": "asia/shanghai",
-  "asia/kashgar": "asia/urumqi",
-  "asia/saigon": "asia/ho_chi_minh",
-  "asia/calcutta": "asia/kolkata",
-  "europe/kiev": "europe/kyiv",
-  "etc/utc": "utc",
-  "etc/gmt": "utc",
-});
+function defaultPermissionsApi() {
+  return typeof chrome !== "undefined" && chrome.permissions ? chrome.permissions : null;
+}
 
 export function extractHostname(urlOrHost) {
   const raw = String(urlOrHost || "").trim();
@@ -121,53 +102,82 @@ export async function saveVaultSettings(patch, storage = chrome.storage.local) {
   return next;
 }
 
-// ---------- 1. Zero-Injection Gate (ADR-061) ----------
+// ---------- 1. Zero-Injection Gate (ADR-061, 100% Router Dynamic List Driven) ----------
 
-export function isOverseasAiMainSite(urlOrHost) {
-  const host = extractHostname(urlOrHost);
-  if (!host) return false;
-  return OVERSEAS_AI_MAIN_SITES.some((d) => domainMatchesPattern(host, d));
+function collectDynamicMainDomains(routerGroups = null, extraDomains = []) {
+  const groups = mergeRouterProtectedGroups(routerGroups);
+  const out = new Set();
+  for (const g of groups) {
+    if (g.isAiPlatform === false) continue;
+    const mains = Array.isArray(g.mainDomains) && g.mainDomains.length > 0 ? g.mainDomains : g.domains || [];
+    for (const d of mains) {
+      const norm = normalizeDomain(d);
+      if (norm) out.add(norm);
+    }
+  }
+  for (const d of Array.isArray(extraDomains) ? extraDomains : []) {
+    const norm = normalizeDomain(d);
+    if (norm) out.add(norm);
+  }
+  return Array.from(out);
 }
 
-export function isOverseasAiSite(urlOrHost) {
+function collectDynamicProtectedDomains(routerGroups = null, extraDomains = []) {
+  const groups = mergeRouterProtectedGroups(routerGroups);
+  const out = new Set();
+  for (const g of groups) {
+    for (const d of g.domains || []) {
+      const norm = normalizeDomain(d);
+      if (norm) out.add(norm);
+    }
+  }
+  for (const d of Array.isArray(extraDomains) ? extraDomains : []) {
+    const norm = normalizeDomain(d);
+    if (norm) out.add(norm);
+  }
+  return Array.from(out);
+}
+
+export function isOverseasAiMainSite(urlOrHost, routerGroups = null, extraDomains = []) {
   const host = extractHostname(urlOrHost);
   if (!host) return false;
-  return OVERSEAS_AI_PROTECTED_DOMAINS.some((d) => domainMatchesPattern(host, d));
+  const list = collectDynamicMainDomains(routerGroups, extraDomains);
+  return list.some((d) => domainMatchesPattern(host, d));
+}
+
+export function isOverseasAiSite(urlOrHost, routerGroups = null, extraDomains = []) {
+  const host = extractHostname(urlOrHost);
+  if (!host) return false;
+  const list = collectDynamicProtectedDomains(routerGroups, extraDomains);
+  return list.some((d) => domainMatchesPattern(host, d));
 }
 
 // shouldBlockPageInjection enforces strict Zero-Injection in Vault Mode:
 // - When Vault Mode is enabled, ALL page script/DOM injections into web tabs are blocked
-//   (100% invisible on overseas AI sites and all vault browsing).
-// - Even outside Vault Mode, callers can pass { onlyBlockAiSites: true } to guard AI sites.
-export function shouldBlockPageInjection({ vaultEnabled = false, urlOrHost = "", onlyBlockAiSites = false } = {}) {
+//   (100% invisible on protected sites and all vault browsing).
+// - Even outside Vault Mode, callers can pass { onlyBlockAiSites: true, routerGroups } to guard router-defined sites.
+export function shouldBlockPageInjection({
+  vaultEnabled = false,
+  urlOrHost = "",
+  onlyBlockAiSites = false,
+  routerGroups = null,
+  extraDomains = [],
+} = {}) {
   if (!vaultEnabled) {
     return { blocked: false, reason: "" };
   }
   const host = extractHostname(urlOrHost);
-  if (onlyBlockAiSites && host && !isOverseasAiSite(host)) {
+  const matchedProtected = isOverseasAiSite(host, routerGroups, extraDomains);
+  if (onlyBlockAiSites && host && !matchedProtected) {
     return { blocked: false, reason: "" };
   }
   return {
     blocked: true,
-    reason: isOverseasAiSite(host) ? "vault_zero_injection_ai_site" : "vault_zero_injection_mode",
+    reason: matchedProtected ? "vault_zero_injection_ai_site" : "vault_zero_injection_mode",
   };
 }
 
 // ---------- 2. Exit Profile Normalization & Traffic-Light Health ----------
-
-export function canonicalizeIanaTimezone(tz) {
-  const raw = String(tz || "").trim();
-  if (!raw) return "";
-  const lower = raw.toLowerCase();
-  return IANA_TZ_ALIASES[lower] || lower;
-}
-
-export function areTimezonesEquivalent(tzA, tzB) {
-  const a = canonicalizeIanaTimezone(tzA);
-  const b = canonicalizeIanaTimezone(tzB);
-  if (!a || !b) return false;
-  return a === b;
-}
 
 export function normalizeExitProfile(raw) {
   if (!raw || typeof raw !== "object") return null;
@@ -184,9 +194,21 @@ export function normalizeExitProfile(raw) {
   const countryName = String(src.country_name || src.countryName || src.region_label || "").trim();
   const city = String(src.city || src.exit_city || src.region || "").trim();
   const ianaTimezone = String(src.iana_timezone || src.ianaTimezone || src.timezone || src.tz || "").trim();
-  const recommendedLanguage = String(
-    src.recommended_language || src.recommendedLanguage || src.accept_language || src.language || "",
+  const recommendedLanguages = String(
+    src.recommended_languages ||
+      src.recommendedLanguages ||
+      src.recommended_language ||
+      src.recommendedLanguage ||
+      src.accept_language ||
+      src.language ||
+      "",
   ).trim();
+  const rawLangTags = Array.isArray(src.language_tags)
+    ? src.language_tags
+    : Array.isArray(src.languageTags)
+      ? src.languageTags
+      : [];
+  const languageTags = parseRecommendedLanguages(recommendedLanguages, rawLangTags).tags;
   const exitIp = String(src.exit_ip || src.exitIp || src.ip || "").trim();
   const slotId = String(src.slot_id || src.slotId || src.outbound_id || src.id || "").trim();
   const slotLabel = String(src.slot_label || src.slotLabel || src.label || "").trim();
@@ -213,7 +235,9 @@ export function normalizeExitProfile(raw) {
         ? src.isResidential
         : typeof src.residential === "boolean"
           ? src.residential
-          : ipType === "residential" || ipType === "isp" || ipType === "static_residential";
+          : typeof src.fixed_residential === "boolean"
+            ? src.fixed_residential
+            : ipType === "residential" || ipType === "isp" || ipType === "static_residential";
 
   if (!bound && !countryCode && !ianaTimezone && !exitIp && !slotLabel && raw.ok !== true) {
     return null;
@@ -229,7 +253,9 @@ export function normalizeExitProfile(raw) {
     countryName,
     city,
     ianaTimezone,
-    recommendedLanguage,
+    recommendedLanguages,
+    recommendedLanguage: recommendedLanguages,
+    languageTags,
     exitIp,
     slotId,
     slotLabel,
@@ -239,7 +265,7 @@ export function normalizeExitProfile(raw) {
 }
 
 export function formatExitProfileSummary(profile) {
-  if (!profile || !profile.bound) return "未绑定固定住宅出口";
+  if (!profile || !profile.bound) return "未绑定指定固定出口";
   const parts = [];
   if (profile.countryCode) parts.push(profile.countryCode);
   if (profile.ianaTimezone) parts.push(profile.ianaTimezone);
@@ -248,7 +274,7 @@ export function formatExitProfileSummary(profile) {
   } else if (!profile.online) {
     parts.push("出口离线");
   } else if (profile.isResidential) {
-    parts.push("固定住宅在线");
+    parts.push("指定固定出口在线");
   } else {
     parts.push("固定出口在线");
   }
@@ -294,7 +320,7 @@ export function evaluateVaultHealth({
       status: "red",
       code: "exit_unbound",
       headline: "未绑定固定出口",
-      detail: "当前设备尚未绑定固定住宅出口线路，请在路由器后台为本机分配线路。",
+      detail: "当前设备尚未绑定指定固定出口线路，请在路由器后台为本机分配线路。",
       checks: { exitOnline: false, noDrift: true, tzAligned: false, extClean },
       riskyEnabledCount: enabledRisky.length,
     };
@@ -317,7 +343,7 @@ export function evaluateVaultHealth({
       status: "red",
       code: "ip_drifted",
       headline: "固定出口 IP 漂移",
-      detail: "检测到固定住宅出口 IP 发生漂移，请先在路由器后台核验线路。",
+      detail: "检测到指定固定出口 IP 发生漂移，请先在路由器后台核验线路。",
       checks: { exitOnline: true, noDrift: false, tzAligned: false, extClean },
       riskyEnabledCount: enabledRisky.length,
       countryCode: profile.countryCode || "",
@@ -334,7 +360,7 @@ export function evaluateVaultHealth({
       status: "red",
       code: "risky_extensions",
       headline: `检测到 ${enabledRisky.length} 个第三方插件`,
-      detail: "安全舱内存在未禁用的第三方浏览器插件，建议一键禁用以防止页面注入或指纹污染。",
+      detail: "安全舱内存在未禁用的第三方浏览器插件，建议一键禁用以保持工作区环境隔离。",
       checks: { exitOnline: true, noDrift: true, tzAligned, extClean: false },
       riskyEnabledCount: enabledRisky.length,
       countryCode: profile.countryCode || "",
@@ -393,39 +419,50 @@ export function vaultBadgeFor(health, exitProfile = null) {
   };
 }
 
-// ---------- 3. Anti-Third-Party-Extension Guard (chrome.management) ----------
+// ---------- 3. Declarative Permission-Dimension Third-Party Extension Guard (optional chrome.management) ----------
 
-const HIGH_RISK_EXT_PATTERNS = [
-  { re: /翻译|translate|immersive|沉浸式|deepl|saladict|词典|dict/i, reason: "翻译/词典类插件可能向 AI 页面注入 DOM" },
-  { re: /比价|购物|优惠|返利|淘宝|京东|拼多多|honey|rakuten|coupon|shopping/i, reason: "比价/购物类插件可能读取页面或关联国内账号" },
-  { re: /侧边栏|sidebar|monica|sider|merlin|maxai|kimi|豆包|元宝|通义|文心/i, reason: "第三方 AI 侧边栏插件会向 AI 页面注入脚本" },
-  { re: /代理|proxy|vpn|switchy|omega|clash|v2ray|shadow|smartproxy/i, reason: "代理类插件可能绕过固定住宅出口" },
-];
+const BROAD_HOST_PATTERNS = new Set([
+  "<all_urls>",
+  "*://*/*",
+  "http://*/*",
+  "https://*/*",
+]);
 
+// Classifies another installed browser extension strictly by its declared Chrome permissions
+// and hostPermissions (zero proxy software names or brand keyword regexes).
 export function classifyThirdPartyExtension(ext, selfId = "") {
   if (!ext || typeof ext !== "object") return null;
   if (ext.id && selfId && ext.id === selfId) return null;
   if (ext.type && ext.type !== "extension") return null;
 
-  const text = `${ext.name || ""} ${ext.shortName || ""} ${ext.description || ""}`;
+  const perms = Array.isArray(ext.permissions)
+    ? ext.permissions.map((p) => String(p || "").trim())
+    : [];
+  const hosts = Array.isArray(ext.hostPermissions)
+    ? ext.hostPermissions.map((h) => String(h || "").trim())
+    : [];
+
+  const hasProxyPerm = perms.includes("proxy");
+  const hasWebRequestPerm = perms.includes("webRequest") || perms.includes("webRequestBlocking");
+  const hasBroadHostPerm = hosts.some((h) => BROAD_HOST_PATTERNS.has(h));
+
   let riskLevel = "medium";
-  let riskReason = "安全舱建议保持零第三方插件";
+  let riskReason = "工作区安全舱建议保持精简，避免多余第三方扩展干扰";
+  const matchedDimensions = [];
 
-  for (const p of HIGH_RISK_EXT_PATTERNS) {
-    if (p.re.test(text)) {
-      riskLevel = "high";
-      riskReason = p.reason;
-      break;
-    }
-  }
+  if (hasProxyPerm) matchedDimensions.push("proxy");
+  if (hasWebRequestPerm) matchedDimensions.push("webRequest");
+  if (hasBroadHostPerm) matchedDimensions.push("all_urls");
 
-  if (riskLevel !== "high") {
-    const perms = Array.isArray(ext.permissions) ? ext.permissions : [];
-    const hosts = Array.isArray(ext.hostPermissions) ? ext.hostPermissions : [];
-    if (perms.includes("proxy") || perms.includes("webRequest") || hosts.includes("<all_urls>")) {
-      riskLevel = "high";
-      riskReason = "拥有全站脚本或网络代理权限，可能影响 AI 账号环境";
-    }
+  if (hasProxyPerm) {
+    riskLevel = "high";
+    riskReason = "声明了网络配置控制权限（proxy），可能影响工作区路由策略一致性";
+  } else if (hasWebRequestPerm) {
+    riskLevel = "high";
+    riskReason = "声明了网络请求监听/拦截权限（webRequest），可能干扰工作区连接";
+  } else if (hasBroadHostPerm) {
+    riskLevel = "high";
+    riskReason = "声明了全站主机访问权限（<all_urls> / *://*/*），可能向工作区页面注入脚本";
   }
 
   return {
@@ -437,17 +474,54 @@ export function classifyThirdPartyExtension(ext, selfId = "") {
     mayDisable: ext.mayDisable !== false,
     riskLevel,
     riskReason,
+    matchedDimensions,
   };
+}
+
+// requestManagementPermission MUST be called synchronously inside a user click gesture
+// before any await so Chrome preserves the user gesture for optional "management" permission.
+export function requestManagementPermission(permissionsApi = defaultPermissionsApi()) {
+  if (!permissionsApi || typeof permissionsApi.request !== "function") {
+    return Promise.resolve(false);
+  }
+  try {
+    return Promise.resolve(permissionsApi.request({ permissions: [VAULT_MANAGEMENT_PERMISSION] }));
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
+export async function hasManagementPermission(permissionsApi = defaultPermissionsApi()) {
+  if (!permissionsApi || typeof permissionsApi.contains !== "function") {
+    return typeof chrome !== "undefined" && Boolean(chrome.management && typeof chrome.management.getAll === "function");
+  }
+  try {
+    return Boolean(await permissionsApi.contains({ permissions: [VAULT_MANAGEMENT_PERMISSION] }));
+  } catch {
+    return false;
+  }
 }
 
 export async function scanThirdPartyExtensions(
   managementApi = typeof chrome !== "undefined" ? chrome.management : null,
   selfId = typeof chrome !== "undefined" && chrome.runtime ? chrome.runtime.id : "",
+  { permissionsApi = null } = {},
 ) {
+  if (permissionsApi && typeof permissionsApi.contains === "function") {
+    const allowed = await hasManagementPermission(permissionsApi);
+    if (!allowed) {
+      return { granted: false, extensions: [], enabledCount: 0, highRiskEnabledCount: 0 };
+    }
+  }
   if (!managementApi || typeof managementApi.getAll !== "function") {
     return { granted: false, extensions: [], enabledCount: 0, highRiskEnabledCount: 0 };
   }
-  const all = await managementApi.getAll();
+  let all;
+  try {
+    all = await managementApi.getAll();
+  } catch {
+    return { granted: false, extensions: [], enabledCount: 0, highRiskEnabledCount: 0 };
+  }
   const list = (Array.isArray(all) ? all : [])
     .map((ext) => classifyThirdPartyExtension(ext, selfId))
     .filter(Boolean)
@@ -479,15 +553,21 @@ export async function disableThirdPartyExtension(
   return { ok: true, id };
 }
 
-// ---------- 5. Daily Browser Reverse Guide (Strictly Non-Injecting) ----------
+// ---------- 4. Daily Browser Reverse Guide (Strictly Non-Injecting, Router Dynamic List Driven) ----------
 
-export function shouldShowDailyReverseGuide({ settings, urlOrHost, now = Date.now() } = {}) {
+export function shouldShowDailyReverseGuide({
+  settings,
+  urlOrHost,
+  routerGroups = null,
+  extraDomains = [],
+  now = Date.now(),
+} = {}) {
   const s = normalizeVaultSettings(settings);
   if (s.enabled) return { show: false, host: "" };
   if (!s.dailyReverseGuide) return { show: false, host: "" };
   if (s.dailyReverseGuideMuteUntil > now) return { show: false, host: "" };
   const host = extractHostname(urlOrHost);
-  if (!host || !isOverseasAiMainSite(host)) return { show: false, host: "" };
+  if (!host || !isOverseasAiMainSite(host, routerGroups, extraDomains)) return { show: false, host: "" };
   return {
     show: true,
     host,
@@ -516,12 +596,12 @@ export const VAULT_PITFALL_NOTIFICATIONS = Object.freeze({
   incognito: Object.freeze({
     idPrefix: "cairn-vault-incognito",
     title: "AI 安全舱 · 请勿使用无痕模式",
-    message: "安全舱请勿使用无痕模式，请回到正常安全舱窗口操作，以免丢失设备信任分",
+    message: "安全舱请勿使用无痕模式，请回到正常安全舱窗口操作，以免丢失工作区会话状态",
   }),
   clear_browser_data: Object.freeze({
     idPrefix: "cairn-vault-clear-data",
     title: "AI 安全舱 · 请勿清空浏览数据",
-    message: "⚠️ 安全舱请勿清空 Cookie 与站点数据，清空会丢失“老设备”信任分并拉高风控风险",
+    message: "安全舱请勿清空 Cookie 与站点数据，清空会重置工作区本地登录态与设备环境一致性",
   }),
 });
 
@@ -542,8 +622,6 @@ export function isIncognitoVaultRisk({ vaultEnabled = false, incognito = false }
   return Boolean(vaultEnabled && incognito);
 }
 
-// Per-storage promise serialization queue (holds no persistent state; safely recreated on SW wake)
-// to prevent concurrent TOCTOU races and cross-kind lost updates on chrome.storage.session.
 const pitfallNotifyLocks = new WeakMap();
 let fallbackPitfallLock = Promise.resolve();
 
@@ -560,8 +638,6 @@ function runSerializedPitfallOp(storage, fn) {
   return run;
 }
 
-// Persists per-kind notification throttle timestamps in chrome.storage.session so MV3
-// service worker restarts never lose debounce state.
 export async function maybeNotifyVaultPitfall({
   kind,
   vaultEnabled = false,
@@ -619,7 +695,6 @@ export async function maybeNotifyVaultPitfall({
         priority: 2,
       });
     } catch (err) {
-      // Do NOT write cooldown timestamp when create() throws, so the next trigger can still alert.
       return { notified: false, reason: "api_error", error: (err && err.message) || "notification_failed" };
     }
 
@@ -636,7 +711,6 @@ export async function maybeNotifyVaultPitfall({
 }
 
 // ---------- 6. Vault Anti-Pitfall Checklist (Shared by Popup) ----------
-// Always shows the 3 core anti-ban indicators (出口与环境 / 插件洁净度 / 防无痕 / 清数据) -> 3/3 green.
 
 export function buildVaultChecklistItems({
   settings = null,
@@ -652,34 +726,34 @@ export function buildVaultChecklistItems({
   // 1. Exit & environment alignment
   let exitTone = "muted";
   let exitText = "未开启";
-  let exitTitle = "开启安全舱后自动核验固定住宅出口与原生时区对齐状态";
+  let exitTitle = "开启安全舱后自动核验指定固定出口与原生时区对齐状态";
   if (enabled) {
     if (!health || !health.checks) {
       exitTone = "muted";
       exitText = "检测中…";
-      exitTitle = "正在同步固定住宅出口与原生时区对齐状态";
+      exitTitle = "正在同步指定固定出口与原生时区对齐状态";
     } else if (checks.exitOnline && checks.noDrift && checks.tzAligned) {
       exitTone = "ok";
       exitText = "出口与时区正常";
-      exitTitle = (health && health.detail) || "固定住宅出口在线且原生时区已对齐";
+      exitTitle = (health && health.detail) || "指定固定出口在线且原生时区已对齐";
     } else {
       exitTone = "error";
       exitText = (health && health.headline) || "出口或时区异常";
-      exitTitle = (health && health.detail) || "请核验固定住宅出口与本机时区设置";
+      exitTitle = (health && health.detail) || "请核验指定固定出口与本机时区设置";
     }
   }
 
-  // 2. Third-party extension cleanliness (chrome.management)
+  // 2. Third-party extension cleanliness (optional chrome.management)
   const scanGranted = Boolean(extScan && extScan.granted);
   const enabledRiskCount = scanGranted ? Number(extScan.enabledCount || 0) : -1;
   let extTone = "muted";
   let extText = "待检测";
-  let extTitle = "授权后自动检测并引导禁用第三方插件，避免页面注入与指纹污染";
+  let extTitle = "按需授权后检测并引导禁用冲突第三方插件，保持工作区环境隔离";
   if (scanGranted) {
     if (enabledRiskCount === 0) {
       extTone = "ok";
-      extText = "0 个风险插件";
-      extTitle = "当前窗口未运行任何第三方插件，环境洁净";
+      extText = "0 个冲突插件";
+      extTitle = "当前窗口未运行任何冲突第三方插件，环境洁净";
     } else {
       extTone = "error";
       extText = `${enabledRiskCount} 个运行中`;
@@ -688,17 +762,17 @@ export function buildVaultChecklistItems({
   } else if (enabled) {
     extTone = "warn";
     extText = "待授权检测";
-    extTitle = "点击上方「授权」以启用第三方插件实时洁净度巡检";
+    extTitle = "点击「授权插件检测」按需开启第三方扩展权限维度巡检";
   }
 
   // 3. Anti-incognito & anti-clear-cookie guardrail
   let pitfallTone = "muted";
   let pitfallText = "勿用无痕 / 勿清 Cookie";
-  let pitfallTitle = "长期保留独立 Profile Cookie 养熟设备信任分，严禁使用无痕模式或频繁清空 Cookie";
+  let pitfallTitle = "长期保留独立 Profile Cookie 维持工作区会话稳定性，建议避免无痕模式或频繁清空 Cookie";
   if (isIncognitoWindow) {
     pitfallTone = "error";
     pitfallText = "无痕窗口 · 请切回正常舱";
-    pitfallTitle = "安全舱请勿使用无痕模式，请回到正常安全舱窗口操作，以免丢失设备信任分";
+    pitfallTitle = "安全舱请勿使用无痕模式，请回到正常安全舱窗口操作，以免丢失工作区会话状态";
   } else if (enabled) {
     if (notificationsAvailable) {
       pitfallTone = "ok";
@@ -707,7 +781,7 @@ export function buildVaultChecklistItems({
     } else {
       pitfallTone = "warn";
       pitfallText = "护栏就绪 · 勿用无痕 / 勿清 Cookie";
-      pitfallTitle = "请勿使用无痕模式或清空 Cookie，以免丢失“老设备”信任分";
+      pitfallTitle = "请勿使用无痕模式或清空 Cookie，以免重置工作区会话状态";
     }
   }
 

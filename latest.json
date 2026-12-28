@@ -1,10 +1,22 @@
 {
   "version": "4.5.5",
   "min_core_version": "1.0.0",
-  "download_url": "https://github.com/getcairnos/extension/releases/download/v4.5.5/cairn-browser-assistant-v4.5.5.zip",
-  "sha256": "c00c6d7c913f10974775709c96242e813a1183e2d268cc9c9e4c5378fd419914",
-  "size_bytes": 322420,
-  "updated_at": "2026-12-25T02:08:56.881Z",
-  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.5.5",
-  "notes": "v4.5.5: Fix one-click inherit pairing refresh() ReferenceError, add 401 silent re-inherit self-healing with cooldown debounce, fix top-bar status pill sync on invalid/unpaired states, and completely remove legacy whitelist isolation baggage for a clean 3/3 AI Vault checklist."
+  "channel": "domestic",
+  "download_url": "https://cairnos-1251061640.cos.ap-guangzhou.myqcloud.com/extension/v4.5.5/cairn-browser-assistant-v4.5.5.zip",
+  "sha256": "402f778a39215d9408050e97a0cc18289797933cc071fbfc6ab392564242f87c",
+  "size_bytes": 343331,
+  "updated_at": "2026-12-28T00:42:43.316Z",
+  "release_url": "https://cairnos-1251061640.cos.ap-guangzhou.myqcloud.com/extension/latest.json",
+  "channels": {
+    "domestic": {
+      "download_url": "https://cairnos-1251061640.cos.ap-guangzhou.myqcloud.com/extension/v4.5.5/cairn-browser-assistant-v4.5.5.zip",
+      "release_url": "https://cairnos-1251061640.cos.ap-guangzhou.myqcloud.com/extension/latest.json"
+    },
+    "international": {
+      "download_url": "https://dl.cairnos.net/extension/v4.5.5/cairn-browser-assistant-v4.5.5.zip",
+      "github_release_url": "https://github.com/getcairnos/extension/releases/download/v4.5.5/cairn-browser-assistant-v4.5.5.zip",
+      "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.5.5"
+    }
+  },
+  "notes": "Pure-white dual-channel release with dynamic router protected-list sync, OEM branding inheritance, and optional privacy/management permissions."
 }

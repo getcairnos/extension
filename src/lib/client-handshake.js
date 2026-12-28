@@ -1,11 +1,13 @@
 // Router capability handshake normalization and graceful legacy fallback (P1-2).
 // Pure helpers kept free of browser globals so Node unit tests can exercise every branch.
 
+import { HANDSHAKE_CACHE_KEY } from "./storage-keys.js";
+
 export const CAP_SSE_V1 = "sse.v1";
 export const CAP_GUARDIAN_STATS_V1 = "guardian.stats.v1";
 export const CAP_AI_DLP_V1 = "ai_dlp.v1";
 export const PLUGIN_NATIVE_AI_DLP = "native-ai-dlp";
-export const HANDSHAKE_CACHE_KEY = "router:handshake";
+export { HANDSHAKE_CACHE_KEY };
 
 function normalizeCapabilities(raw) {
   const seen = new Set();

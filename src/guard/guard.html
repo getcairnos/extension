@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="color-scheme" content="light dark">
   <script src="../lib/theme-init.js"></script>
-  <title>AI浏览器助手 · 防风控发包前拦截</title>
+  <title>AI浏览器助手 · 连接前网络环境一致性核验</title>
   <link rel="stylesheet" href="../styles/cairn-tokens.css">
   <link rel="stylesheet" href="guard.css">
   <script type="module" src="guard.js"></script>
@@ -19,14 +19,14 @@
             <img class="brand-logo brand-logo-dark" src="../../icons/cairn-icon-dark.svg" alt="" width="30" height="30">
           </span>
           <div>
-            <div class="brand-name">AI浏览器助手 · 防风控航前安检</div>
+            <div class="brand-name">AI浏览器助手 · 连接前网络环境一致性核验</div>
             <div id="serviceGroupBadge" class="sub-badge" hidden></div>
           </div>
         </div>
         <span id="reasonPill" class="pill danger">已严格拦截</span>
       </header>
 
-      <h1 id="guardTitle" class="guard-title">检测到潜在出口风控风险，已暂停打开页面</h1>
+      <h1 id="guardTitle" class="guard-title">检测到当前出口配置不一致，已暂停打开页面</h1>
       <p id="guardMessage" class="guard-msg"></p>
 
       <dl class="guard-kv">
@@ -48,7 +48,7 @@
       </div>
 
       <div class="actions">
-        <button id="lockAndOpenBtn" type="button" class="btn primary">立即锁定到海外住宅 IP 并重新打开</button>
+        <button id="lockAndOpenBtn" type="button" class="btn primary">立即绑定指定固定业务出口并重新打开</button>
         <button id="allowOnceBtn" type="button" class="btn">我知晓风险，本次临时放行</button>
         <button id="openRouterBtn" type="button" class="btn ghost">去路由器后台排查</button>
       </div>

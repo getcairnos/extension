@@ -1,5 +1,10 @@
 import { loadDefaultConfig } from "../lib/ai-usage.js";
 import { loadVaultSettings, shouldBlockPageInjection } from "../lib/ai-vault.js";
+import {
+  applyBrandingToDocument,
+  BRANDING_CACHE_KEY,
+  loadCachedBranding,
+} from "../lib/branding.js";
 import { badgeFor, exitSummary, tierLabel } from "../lib/badge.js";
 import { candidateRouterOrigins, inspectableHost, jumpURL, normalizeRouterOrigin, summarizeSlowResources } from "../lib/host.js";
 import {
@@ -38,13 +43,18 @@ import {
 import { executeInheritPairing, probeLocalDesktopPairing, trySilentReinheritOn401 } from "../lib/local-pairing.js";
 import {
   createDlpStreamRestorer,
-  DEFAULT_DLP_POLICY,
   DlpSessionVault,
   evaluateDlpBeforeSend,
   loadLocalDlpPolicy,
   mergeDlpPolicies,
   restoreDlpText,
 } from "../lib/ai-dlp.js";
+import {
+  GUARD_PROTECTED_CACHE_KEY,
+  PAIRING_STORAGE_KEY,
+  SIDEPANEL_ACTION_KEY,
+  SLOW_TAB_PREFIX,
+} from "../lib/storage-keys.js";
 import { renderMarkdown } from "../lib/markdown.js";
 import {
   buildAttachmentsPayload,
@@ -69,8 +79,7 @@ import { buildWebAiDiagPrompt, WEB_AI_PLATFORMS } from "../lib/web-ai-assist.js"
 import { mountResidentLine } from "../lib/resident-line.js";
 
 const $ = (id) => document.getElementById(id);
-const SLOW_PREFIX = "slow:";
-const SIDEPANEL_ACTION_KEY = "sidepanel:pending_action";
+const SLOW_PREFIX = SLOW_TAB_PREFIX;
 
 const sp = {
   pairing: null,
@@ -93,9 +102,35 @@ const sp = {
   pairPollTimer: null,
   pairPendingOrigin: "",
   handshake: null,
-  dlpPolicy: DEFAULT_DLP_POLICY,
+  dlpPolicy: null,
   dlpVault: new DlpSessionVault(),
+  routerGroups: [],
+  branding: null,
 };
+
+async function loadCachedRouterGroups() {
+  try {
+    const got = await chrome.storage.session.get(GUARD_PROTECTED_CACHE_KEY);
+    const cached = got && got[GUARD_PROTECTED_CACHE_KEY];
+    sp.routerGroups = cached && Array.isArray(cached.groups) ? cached.groups : [];
+  } catch {
+    sp.routerGroups = [];
+  }
+  return sp.routerGroups;
+}
+
+async function syncSidepanelBranding(routerOrigin = "") {
+  const cached = await loadCachedBranding(chrome.storage.local, { expectedOrigin: routerOrigin }).catch(() => null);
+  if (cached) sp.branding = applyBrandingToDocument(cached);
+  if (routerOrigin && chrome.runtime && typeof chrome.runtime.sendMessage === "function") {
+    const res = await chrome.runtime
+      .sendMessage({ type: "branding-sync", routerOrigin })
+      .catch(() => null);
+    if (res && res.ok && res.branding) {
+      sp.branding = applyBrandingToDocument(res.branding);
+    }
+  }
+}
 
 function tierClass(res) {
   const b = badgeFor(res);
@@ -325,12 +360,11 @@ async function refreshAll() {
     }
     const localDlp = await loadLocalDlpPolicy();
     let remoteDlp = null;
-    if (sp.handshake && sp.handshake.aiDlpActive) {
-      try {
-        remoteDlp = await fetchAiDlpPolicy();
-      } catch {
-        remoteDlp = null;
-      }
+    try {
+      const fetched = await fetchAiDlpPolicy();
+      remoteDlp = fetched === null ? { legacyUnsupported: true } : fetched;
+    } catch {
+      remoteDlp = { syncError: true };
     }
     sp.dlpPolicy = mergeDlpPolicies(remoteDlp, localDlp);
   } else {
@@ -617,6 +651,7 @@ function attachSuggestedActions(container, rawActions) {
   const actions = filterSafeSuggestedActions(rawActions, {
     host: sp.host,
     isLocked,
+    routerGroups: sp.routerGroups,
   });
   if (!actions.length) return null;
 
@@ -968,18 +1003,18 @@ async function submitChatMessage(rawText) {
     return;
   }
 
-  // Local-only AI DLP check before leaving browser (warn_only / auto_mask / strict_block).
+  // Local-only AI DLP check before leaving browser (off / warn_only / auto_mask / strict_block).
   const dlpEval = evaluateDlpBeforeSend(message, sp.dlpPolicy, sp.dlpVault, { siteHost: sp.host });
   if (dlpEval.blocked) {
     setChatError((dlpEval.banner && dlpEval.banner.detail) || "检测到敏感信息，已按严格拦截策略阻止发送");
-    if (dlpEval.alertSummary && sp.handshake && sp.handshake.aiDlpActive) {
+    if (dlpEval.alertSummary && sp.pairing) {
       reportAiDlpAlert(dlpEval.alertSummary).catch(() => {});
     }
     return;
   }
 
   const outboundMessage = dlpEval.action === "mask" ? dlpEval.sanitizedText : message;
-  if (dlpEval.action === "mask" && dlpEval.alertSummary && sp.handshake && sp.handshake.aiDlpActive) {
+  if (dlpEval.action === "mask" && dlpEval.alertSummary && sp.pairing) {
     reportAiDlpAlert(dlpEval.alertSummary).catch(() => {});
   }
   const wireAttachments = buildAttachmentsPayload(pendingAttachments);
@@ -1088,6 +1123,7 @@ async function submitChatMessage(rawText) {
       replyText,
       hasReceipt: Boolean(receipt),
       hasPendingPlan: Boolean(pendingPlan),
+      routerGroups: sp.routerGroups,
     });
     streamBubble.finish(replyText, {
       receipt,
@@ -1394,6 +1430,7 @@ async function buildCurrentWebAiPrompt() {
     l7Summary: sp.l7Summary,
     routerDiagText,
     extraSecrets,
+    brandName: (sp.branding && sp.branding.brand_name) || "成蹊",
   });
 }
 
@@ -1715,14 +1752,14 @@ $("spQuickPairBtn").addEventListener("click", () => {
   const routerInput = $("spRouterInput");
   const rawInput = routerInput ? routerInput.value.trim() : "";
   if (rawInput && !normalizeRouterOrigin(rawInput)) {
-    setPairStatus("路由器地址格式不对，请填写管理页地址，例如 192.168.101.1", true);
+    setPairStatus("路由器地址格式不对，请填写管理页地址，例如 192.168.123.1", true);
     if (routerInput) routerInput.focus();
     return;
   }
 
   const candidates = rawInput
     ? [normalizeRouterOrigin(rawInput)]
-    : candidateRouterOrigins("", sp.lastRouterOrigin);
+    : candidateRouterOrigins("", sp.lastRouterOrigin, (sp.branding && sp.branding.lan_domain) || "");
   const patterns = candidates.map((o) => o + "/*");
   const btn = $("spQuickPairBtn");
   btn.disabled = true;
@@ -1737,7 +1774,8 @@ $("spQuickPairBtn").addEventListener("click", () => {
         setPairStatus("需要允许访问局域网路由器地址才能自动探测与授权，请再点一次并选择允许", true);
         return;
       }
-      setPairStatus("正在探测局域网内的成蹊路由器…");
+      const brandName = (sp.branding && sp.branding.brand_name) || "成蹊";
+      setPairStatus(`正在探测局域网内的${brandName}路由器…`);
       let foundOrigin = "";
       for (const origin of candidates) {
         try {
@@ -1843,15 +1881,24 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   }
 });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes.pairing) {
-    refreshAll();
+  if (area === "local" && changes[PAIRING_STORAGE_KEY]) {
+    refreshAll().then(() => syncSidepanelBranding(sp.pairing && sp.pairing.routerOrigin));
+  }
+  if (area === "local" && changes[BRANDING_CACHE_KEY]) {
+    syncSidepanelBranding("");
   }
   if (area === "session" && changes[SIDEPANEL_ACTION_KEY] && changes[SIDEPANEL_ACTION_KEY].newValue) {
     consumePendingSidepanelAction();
   }
 });
 
-refreshAll().then(() => consumePendingSidepanelAction());
+syncSidepanelBranding("");
+loadCachedRouterGroups().catch(() => {});
+refreshAll()
+  .then(() => {
+    syncSidepanelBranding(sp.pairing && sp.pairing.routerOrigin).catch(() => {});
+    return consumePendingSidepanelAction();
+  });
 
 mountResidentLine({
   wrap: document.getElementById("residentLine"),

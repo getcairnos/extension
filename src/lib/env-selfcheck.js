@@ -1,113 +1,24 @@
-// Environment Purity 6-Item One-Click Self-Check (v4.5.0, ADR-061 Zero-Injection + ADR-051 Pure-White).
+// Environment Consistency 6-Item One-Click Self-Check (v4.5.0, ADR-061 Zero-Injection + Pure-White).
 // Pure evaluation helpers + zero-injection local environment readers.
 // Strictly read-only: NEVER injects scripts or touches web page DOM.
+// Pure-white: ZERO third-party external fingerprint/IP check links.
 
-import { areTimezonesEquivalent, normalizeExitProfile } from "./ai-vault.js";
+import { normalizeExitProfile } from "./ai-vault.js";
+import {
+  areTimezonesEquivalent,
+  compareLanguageAndLocale,
+  evaluateLanguageConsistency,
+  getLocalBrowserLanguage,
+  getLocalBrowserLocale,
+  getLocalBrowserTimeZone,
+} from "./env-evaluator.js";
 
-// Strictly 2 zero-ad, neutral technical third-party audit links (collapsible optional footer).
-export const THIRD_PARTY_AUDIT_LINKS = Object.freeze([
-  Object.freeze({
-    id: "browserleaks",
-    label: "BrowserLeaks",
-    desc: "IP / DNS / WebRTC 深度核验",
-    url: "https://browserleaks.com/ip",
-  }),
-  Object.freeze({
-    id: "pixelscan",
-    label: "Pixelscan",
-    desc: "时区 / 语言 / 浏览器一致性自查",
-    url: "https://pixelscan.net/",
-  }),
-]);
-
-export function getLocalBrowserTimeZone() {
-  try {
-    return String(Intl.DateTimeFormat().resolvedOptions().timeZone || "").trim();
-  } catch {
-    return "";
-  }
-}
-
-export function getLocalBrowserLocale() {
-  try {
-    return String(Intl.DateTimeFormat().resolvedOptions().locale || "").trim();
-  } catch {
-    return "";
-  }
-}
-
-export function getLocalBrowserLanguage() {
-  try {
-    if (typeof navigator === "undefined") return "";
-    return String(navigator.language || (Array.isArray(navigator.languages) && navigator.languages[0]) || "").trim();
-  } catch {
-    return "";
-  }
-}
-
-function parseLocaleParts(tag) {
-  const cleaned = String(tag || "").trim().replace(/_/g, "-");
-  if (!cleaned) return { raw: "", lang: "", region: "" };
-  const parts = cleaned.split("-").filter(Boolean);
-  const lang = (parts[0] || "").toLowerCase();
-  let region = "";
-  for (let i = 1; i < parts.length; i++) {
-    const p = parts[i];
-    if (p.length === 1) break; // Stop before BCP 47 extension singletons (-u-, -t-, -x-)
-    if (/^[a-zA-Z]{2}$/.test(p) || /^\d{3}$/.test(p)) {
-      region = p.toUpperCase();
-      break;
-    }
-  }
-  return { raw: cleaned, lang, region };
-}
-
-// Compare navigator.language against Intl.DateTimeFormat().resolvedOptions().locale.
-// Catches mismatches such as en-US vs zh-CN with clear plain-language guidance.
-export function compareLanguageAndLocale(browserLanguage = "", browserLocale = "") {
-  const nav = parseLocaleParts(browserLanguage);
-  const intl = parseLocaleParts(browserLocale);
-
-  if (!nav.raw && !intl.raw) {
-    return {
-      status: "warn",
-      shortValue: "未能读取语言",
-      reason: "浏览器未返回语言与区域格式信息，请刷新页面后重试。",
-      detail: "navigator.language 与 Intl Locale 均为空",
-    };
-  }
-  if (!nav.raw || !intl.raw) {
-    const present = nav.raw || intl.raw;
-    return {
-      status: "ok",
-      shortValue: `${present} 一致`,
-      reason: "",
-      detail: `当前浏览器语言环境：${present}`,
-    };
-  }
-  if (nav.lang !== intl.lang) {
-    return {
-      status: "error",
-      shortValue: `${nav.raw} ≠ ${intl.raw}`,
-      reason: `浏览器界面语言（${nav.raw}）与区域格式（${intl.raw}）冲突，容易触发环境异常校验，建议保持语言与系统区域一致。`,
-      detail: `navigator.language=${nav.raw} · Intl.locale=${intl.raw}`,
-    };
-  }
-  if (nav.region && intl.region && nav.region !== intl.region) {
-    return {
-      status: "warn",
-      shortValue: `${nav.raw} / ${intl.raw}`,
-      reason: `语言与区域地区后缀略有差异（${nav.raw} vs ${intl.raw}），建议在系统或安全舱中统一地区设置。`,
-      detail: `navigator.language=${nav.raw} · Intl.locale=${intl.raw}`,
-    };
-  }
-  return {
-    status: "ok",
-    shortValue: nav.raw === intl.raw ? `${nav.raw} 一致` : `${nav.raw} / ${intl.raw}`,
-    reason: "",
-    detail: `浏览器语言（${nav.raw}）与区域格式（${intl.raw}）一致`,
-  };
-}
+export {
+  compareLanguageAndLocale,
+  getLocalBrowserLanguage,
+  getLocalBrowserLocale,
+  getLocalBrowserTimeZone,
+};
 
 function readOptionalBool(obj, keys) {
   if (!obj || typeof obj !== "object") return undefined;
@@ -118,7 +29,7 @@ function readOptionalBool(obj, keys) {
 }
 
 // Normalizes /api/ext/exit-profile response while preserving forward-compatible
-// DNS / IPv6 leak fields if/when the router reports them explicitly.
+// DNS / IPv6 guard fields if/when the router reports them explicitly.
 export function normalizeSelfCheckProfile(rawProfile, extStatus = null) {
   const base = normalizeExitProfile(rawProfile);
   if (!base) return null;
@@ -140,13 +51,13 @@ export function normalizeSelfCheckProfile(rawProfile, extStatus = null) {
   const ready =
     explicitReady !== undefined ? explicitReady : Boolean(base.bound && base.online && !base.drifted);
 
-  // Explicit DNS leak / guard fields (optional; falls back to ready && online + guard status).
+  // Explicit DNS guard fields (optional; falls back to ready && online + guard status).
   const dnsLeak = readOptionalBool(src, ["dns_leak", "dnsLeaked", "dns_leaked"]);
   const dnsProtected =
     readOptionalBool(src, ["dns_protected", "dns_guard_ok", "dns_no_leak", "dnsNoLeak"]) ??
     readOptionalBool(st, ["dns_protected", "dns_guard_ok"]);
 
-  // Explicit IPv6 leak / fail-closed fields (optional; falls back to ready && online).
+  // Explicit IPv6 guard / fail-closed fields (optional; falls back to ready && online).
   const ipv6Leak = readOptionalBool(src, ["ipv6_leak", "ipv6Leaked", "ipv6_leaked"]);
   const ipv6FailClosed =
     readOptionalBool(src, ["ipv6_fail_closed", "ipv6FailClosed", "ipv6_blocked", "ipv6_protected", "ipv6_no_leak"]) ??
@@ -180,7 +91,7 @@ function evaluateExitIpItem(pairing, profile) {
     return {
       key: "exit_ip",
       index: 1,
-      label: "固定出口 IP 与归属地",
+      label: "指定固定出口 IP 与归属地",
       status: "error",
       shortValue: "未配对路由器",
       reason: "尚未连接路由器，请先完成配对后再执行体检。",
@@ -192,7 +103,7 @@ function evaluateExitIpItem(pairing, profile) {
     return {
       key: "exit_ip",
       index: 1,
-      label: "固定出口 IP 与归属地",
+      label: "指定固定出口 IP 与归属地",
       status: "error",
       shortValue: "画像获取失败",
       reason: "无法从路由器读取 /api/ext/exit-profile，请检查局域网连接。",
@@ -208,10 +119,10 @@ function evaluateExitIpItem(pairing, profile) {
     return {
       key: "exit_ip",
       index: 1,
-      label: "固定出口 IP 与归属地",
+      label: "指定固定出口 IP 与归属地",
       status: "error",
       shortValue: "出口 IP 漂移",
-      reason: "检测到固定住宅出口 IP 发生漂移，请先在路由器后台核验线路状态。",
+      reason: "检测到指定固定出口 IP 发生漂移，请先在路由器后台核验线路状态。",
       detail: ipAndLoc || "出口已触发防漂移告警",
       actionable: null,
     };
@@ -220,11 +131,11 @@ function evaluateExitIpItem(pairing, profile) {
     return {
       key: "exit_ip",
       index: 1,
-      label: "固定出口 IP 与归属地",
+      label: "指定固定出口 IP 与归属地",
       status: "error",
       shortValue: "未绑定出口",
-      reason: "当前设备尚未绑定固定住宅出口线路，请在路由器“我的设备”中分配。",
-      detail: "设备未绑定固定出口",
+      reason: "当前设备尚未绑定指定固定出口线路，请在路由器“我的设备”中分配。",
+      detail: "设备未绑定指定固定出口",
       actionable: null,
     };
   }
@@ -232,10 +143,10 @@ function evaluateExitIpItem(pairing, profile) {
     return {
       key: "exit_ip",
       index: 1,
-      label: "固定出口 IP 与归属地",
+      label: "指定固定出口 IP 与归属地",
       status: "error",
       shortValue: "出口离线",
-      reason: `固定出口${profile.slotLabel ? `（${profile.slotLabel}）` : ""}当前离线或不可达，请检查路由器线路。`,
+      reason: `指定固定出口${profile.slotLabel ? `（${profile.slotLabel}）` : ""}当前离线或不可达，请检查路由器线路。`,
       detail: ipAndLoc || "出口离线",
       actionable: null,
     };
@@ -244,16 +155,16 @@ function evaluateExitIpItem(pairing, profile) {
     const shortVal = profile.exitIp
       ? `${profile.exitIp}${loc ? ` · ${loc}` : ""}`
       : loc
-        ? `${loc} · 固定住宅`
-        : "固定住宅在线";
+        ? `${loc} · 指定固定出口`
+        : "指定固定出口在线";
     return {
       key: "exit_ip",
       index: 1,
-      label: "固定出口 IP 与归属地",
+      label: "指定固定出口 IP 与归属地",
       status: "ok",
       shortValue: shortVal,
       reason: "",
-      detail: `固定住宅出口在线：${ipAndLoc || profile.slotLabel || "已就绪"}`,
+      detail: `指定固定出口在线：${ipAndLoc || profile.slotLabel || "已就绪"}`,
       actionable: null,
     };
   }
@@ -261,21 +172,21 @@ function evaluateExitIpItem(pairing, profile) {
     return {
       key: "exit_ip",
       index: 1,
-      label: "固定出口 IP 与归属地",
+      label: "指定固定出口 IP 与归属地",
       status: "warn",
-      shortValue: profile.exitIp ? `${profile.exitIp} · 检测中` : "住宅出口未就绪",
-      reason: "固定住宅出口已在线但路由器尚未标记完全就绪，建议稍候片刻再点「重新体检」。",
-      detail: ipAndLoc || profile.slotLabel || "固定住宅出口未就绪",
+      shortValue: profile.exitIp ? `${profile.exitIp} · 检测中` : "指定出口未就绪",
+      reason: "指定固定出口已在线但路由器尚未标记完全就绪，建议稍候片刻再点「重新体检」。",
+      detail: ipAndLoc || profile.slotLabel || "指定固定出口未就绪",
       actionable: null,
     };
   }
   return {
     key: "exit_ip",
     index: 1,
-    label: "固定出口 IP 与归属地",
+    label: "指定固定出口 IP 与归属地",
     status: "warn",
-    shortValue: profile.exitIp ? `${profile.exitIp} · 非住宅` : "非固定住宅出口",
-    reason: "当前出口在线但未标记为固定住宅属性，高风控 AI 账号建议绑定固定住宅 IP。",
+    shortValue: profile.exitIp ? `${profile.exitIp} · 常规出口` : "默认出口",
+    reason: "当前出口在线但未标记为专用固定出口属性，核心业务工作区建议绑定指定固定出口。",
     detail: ipAndLoc || profile.slotLabel || "常规在线出口",
     actionable: null,
   };
@@ -286,10 +197,10 @@ function evaluateDnsItem(pairing, profile, inspectResult) {
     return {
       key: "dns_leak",
       index: 2,
-      label: "DNS 无国内泄露",
+      label: "DNS 加密接管",
       status: "error",
       shortValue: "无法核验",
-      reason: "未获取到路由器防泄露状态，请确认路由器在线且已配对。",
+      reason: "未获取到路由器 DNS 防护状态，请确认路由器在线且已配对。",
       detail: "等待路由器出口画像",
       actionable: null,
     };
@@ -303,11 +214,11 @@ function evaluateDnsItem(pairing, profile, inspectResult) {
     return {
       key: "dns_leak",
       index: 2,
-      label: "DNS 无国内泄露",
+      label: "DNS 加密接管",
       status: "error",
       shortValue: "存在泄露风险",
-      reason: "路由器报告 DNS 可能未完全接管，存在国内 DNS 泄露风险，请检查路由器网络防护设置。",
-      detail: "检测到 DNS 泄露告警",
+      reason: "路由器报告 DNS 可能未完全接管，存在 DNS 解析泄露风险，请检查路由器网络防护设置。",
+      detail: "检测到 DNS 接管异常告警",
       actionable: null,
     };
   }
@@ -315,11 +226,11 @@ function evaluateDnsItem(pairing, profile, inspectResult) {
     return {
       key: "dns_leak",
       index: 2,
-      label: "DNS 无国内泄露",
+      label: "DNS 加密接管",
       status: "ok",
-      shortValue: "无泄露 · 已接管",
+      shortValue: "DNS 加密接管正常",
       reason: "",
-      detail: "路由器已确认 DNS 正常接管，无国内泄露",
+      detail: "路由器已确认 DNS 加密接管正常，无解析泄露",
       actionable: null,
     };
   }
@@ -327,22 +238,22 @@ function evaluateDnsItem(pairing, profile, inspectResult) {
     return {
       key: "dns_leak",
       index: 2,
-      label: "DNS 无国内泄露",
+      label: "DNS 加密接管",
       status: "ok",
-      shortValue: "路由接管 · 无泄露",
+      shortValue: "路由接管 · 正常",
       reason: "",
-      detail: "固定出口在线且由路由器统一接管 DNS 解析，无国内泄露",
+      detail: "指定固定出口在线且由路由器统一接管 DNS 解析，DNS 加密接管正常",
       actionable: null,
     };
   }
   return {
     key: "dns_leak",
     index: 2,
-    label: "DNS 无国内泄露",
+    label: "DNS 加密接管",
     status: "warn",
     shortValue: "出口未就绪",
-    reason: "固定出口当前未就绪，暂无法确认 DNS 是否全程经由安全出口解析。",
-    detail: "等待固定出口恢复就绪",
+    reason: "指定固定出口当前未就绪，暂无法确认 DNS 是否全程经由安全策略解析。",
+    detail: "等待指定固定出口恢复就绪",
     actionable: null,
   };
 }
@@ -402,8 +313,8 @@ function evaluateIpv6Item(pairing, profile) {
     label: "IPv6 零泄露",
     status: "warn",
     shortValue: "出口未就绪",
-    reason: "固定出口未就绪，请先恢复出口连接以确认 IPv6 Fail-Closed 防护。",
-    detail: "等待固定出口恢复就绪",
+    reason: "指定固定出口未就绪，请先恢复出口连接以确认 IPv6 Fail-Closed 防护。",
+    detail: "等待指定固定出口恢复就绪",
     actionable: null,
   };
 }
@@ -460,8 +371,32 @@ function evaluateTimezoneItem(profile, browserTimeZone) {
   };
 }
 
-function evaluateLanguageItem(browserLanguage, browserLocale) {
+function evaluateLanguageItem(browserLanguage, browserLocale, profile = null) {
   const res = compareLanguageAndLocale(browserLanguage, browserLocale);
+  if (
+    res.status === "ok" &&
+    profile &&
+    (profile.recommendedLanguages || (Array.isArray(profile.languageTags) && profile.languageTags.length > 0))
+  ) {
+    const exitLang = evaluateLanguageConsistency(profile.countryCode || "", browserLanguage, {
+      recommendedLanguages: profile.recommendedLanguages || "",
+      languageTags: profile.languageTags || [],
+      exitProfile: profile,
+    });
+    if (exitLang.status === "mismatch") {
+      const target = exitLang.recommendedPrimary || profile.countryCode || "出口地区";
+      return {
+        key: "language_locale",
+        index: 5,
+        label: "语言与 Locale 一致性",
+        status: "warn",
+        shortValue: `${exitLang.language} ≠ 推荐 ${target}`,
+        reason: `当前浏览器语言（${exitLang.language}）与出口推荐语言（${target}）不一致，建议统一为出口地区语言以保持环境一致。`,
+        detail: `浏览器语言：${exitLang.language} · 出口推荐语言：${profile.recommendedLanguages || target}`,
+        actionable: null,
+      };
+    }
+  }
   return {
     key: "language_locale",
     index: 5,
@@ -542,7 +477,7 @@ function evaluateWebRTCItem(webrtcPolicyState, webrtcProbeResult) {
   };
 }
 
-// Evaluates all 6 environment purity items and produces a concise traffic-light summary.
+// Evaluates all 6 environment consistency items and produces a concise traffic-light summary.
 export function evaluateEnvSelfCheck({
   pairing = null,
   rawProfile = null,
@@ -561,7 +496,7 @@ export function evaluateEnvSelfCheck({
     evaluateDnsItem(pairing, profile, inspectResult),
     evaluateIpv6Item(pairing, profile),
     evaluateTimezoneItem(profile, browserTimeZone),
-    evaluateLanguageItem(browserLanguage, browserLocale),
+    evaluateLanguageItem(browserLanguage, browserLocale, profile),
     evaluateWebRTCItem(webrtcPolicyState, webrtcProbeResult),
   ];
 

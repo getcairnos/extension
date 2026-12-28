@@ -4,7 +4,7 @@
 
 import { findHighRiskGroup, normalizeDomain } from "./preflight-guard.js";
 
-const UNSAFE_SWITCH_EXIT_RE = /(?:切换|更换|换一个|轮换).*(?:落地|出口|美国|节点|线路|IP)/i;
+const UNSAFE_SWITCH_EXIT_RE = /(?:切换|更换|换一个|轮换).*(?:出口|节点|线路|IP)/i;
 
 // normalizeReceiptModel extracts a crisp, narrow-panel-safe display model from a router WhiteBoxActionReceipt.
 export function normalizeReceiptModel(receipt, explicitRollbackSnapshotId = "") {
@@ -80,10 +80,13 @@ export function isUnsafeExitSwitchProposal(action, { isHighRisk = false, isLocke
 }
 
 // filterSafeSuggestedActions keeps only safe, actionable Sidepanel repair suggestions.
-export function filterSafeSuggestedActions(actions, { host = "", isHighRisk = false, isLocked = false } = {}) {
+export function filterSafeSuggestedActions(
+  actions,
+  { host = "", isHighRisk = false, isLocked = false, routerGroups = null } = {},
+) {
   if (!Array.isArray(actions) || actions.length === 0) return [];
   const domain = normalizeDomain(host);
-  const highRisk = Boolean(isHighRisk || (domain && findHighRiskGroup(domain)));
+  const highRisk = Boolean(isHighRisk || (domain && findHighRiskGroup(domain, routerGroups)));
   const seen = new Set();
   const out = [];
 
@@ -113,19 +116,20 @@ export function filterSafeSuggestedActions(actions, { host = "", isHighRisk = fa
   return out;
 }
 
-// buildContextualRepairProposal returns a safe one-click residential lock proposal when the user
-// is diagnosing an UNLOCKED high-risk overseas domain and no receipt/plan was already returned.
+// buildContextualRepairProposal returns a safe one-click fixed-exit lock proposal when the user
+// is diagnosing an UNLOCKED protected domain and no receipt/plan was already returned.
 export function buildContextualRepairProposal({
   host = "",
   inspect = null,
   replyText = "",
   hasReceipt = false,
   hasPendingPlan = false,
+  routerGroups = null,
 } = {}) {
   if (hasReceipt || hasPendingPlan) return null;
   const domain = normalizeDomain(host);
   if (!domain) return null;
-  const grp = findHighRiskGroup(domain);
+  const grp = findHighRiskGroup(domain, routerGroups);
   if (!grp) return null;
 
   const slot = (inspect && inspect.slot) || null;
@@ -133,9 +137,9 @@ export function buildContextualRepairProposal({
   if (inspect && client.managed === false) return null;
   if (slot && slot.pinned === true) return null;
 
-  // Only suggest when the reply actually discusses risk, locking, IP, or access issues.
+  // Only suggest when the reply actually discusses policy, locking, IP, or access issues.
   const text = String(replyText || "");
-  if (!/(?:锁定|住宅|风控|403|验证|地区|分流|出口|DNS|诊断|异常)/i.test(text)) {
+  if (!/(?:锁定|固定出口|策略|403|验证|地区|分流|出口|DNS|诊断|异常)/i.test(text)) {
     return null;
   }
 
@@ -144,8 +148,8 @@ export function buildContextualRepairProposal({
     domain,
     serviceGroup: grp.name || "",
     extraDomains: Array.isArray(grp.domains) ? [...grp.domains] : [],
-    title: `可将 ${domain} 锁定至固定海外住宅 IP`,
-    summary: `将 ${domain} 及其关联域名固定到海外住宅线路，避免出口变化触发风控（支持随时撤回）。`,
+    title: `可将 ${domain} 绑定至指定固定业务出口`,
+    summary: `将 ${domain} 及其关联域名固定到指定业务出口线路，保持网络出口一致（支持随时撤回）。`,
     actionLabel: "立即修复",
   };
 }

@@ -1,3 +1,4 @@
+import { applyBrandingToDocument, loadCachedBranding } from "../lib/branding.js";
 import { jumpURL } from "../lib/host.js";
 import {
   GUARD_ALLOW_ONCE_KEY,
@@ -44,6 +45,17 @@ async function init() {
   const params = new URLSearchParams(window.location.search);
   const token = params.get("k") || "";
   state.pairing = await loadPairing();
+  const origin = (state.pairing && state.pairing.routerOrigin) || "";
+  const cachedBrand = await loadCachedBranding(chrome.storage.local, { expectedOrigin: origin }).catch(() => null);
+  if (cachedBrand) applyBrandingToDocument(cachedBrand);
+  if (origin && chrome.runtime && typeof chrome.runtime.sendMessage === "function") {
+    chrome.runtime
+      .sendMessage({ type: "branding-sync", routerOrigin: origin })
+      .then((res) => {
+        if (res && res.ok && res.branding) applyBrandingToDocument(res.branding);
+      })
+      .catch(() => {});
+  }
 
   if (token) {
     const got = await chrome.storage.session.get(token);
@@ -64,14 +76,14 @@ async function init() {
   const pf = state.preflight || {};
   const reasonCode = pf.reason_code || "";
   $("guardTitle").textContent = reasonTitleForPreflight(reasonCode);
-  const defaultMsg = reasonCode === "ai_region_unsupported"
-    ? "当前出口位于 AI 服务不支持地区，已发包前严格拦截以防风控，请锁定到固定海外住宅 IP。"
-    : "为避免账号风控，已暂停向目标站点发包，请先确认出口状态。";
+  const defaultMsg = reasonCode === "ai_region_unsupported" || reasonCode === "region_policy_mismatch"
+    ? "当前出口与路由器策略一致性校验不通过，已暂停打开页面，请核对或绑定指定固定出口。"
+    : "为保持网络环境一致，已暂停访问目标站点，请先确认当前出口配置。";
   $("guardMessage").textContent = pf.message || defaultMsg;
   $("targetDomain").textContent = state.domain || "-";
 
   if (pf.service_group) {
-    $("serviceGroupBadge").textContent = `高风控服务组：${pf.service_group}`;
+    $("serviceGroupBadge").textContent = `受保护服务组：${pf.service_group}`;
     $("serviceGroupBadge").hidden = false;
   }
 
@@ -109,7 +121,7 @@ async function init() {
     $("lockAndOpenBtn").hidden = true;
     $("lockOptionRow").hidden = true;
   } else if (!pf.suggested_residential) {
-    $("lockAndOpenBtn").textContent = "去路由器添加海外住宅线路";
+    $("lockAndOpenBtn").textContent = "去路由器配置固定业务出口";
   }
 }
 

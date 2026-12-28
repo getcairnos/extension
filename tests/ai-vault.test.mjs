@@ -51,14 +51,32 @@ function makeMemoryStorage() {
 
 // ---------- 1. Zero-Injection Architecture & Static Regression Guard ----------
 
-test("Zero-Injection runtime gate blocks all page injection in Vault mode (100% invisible on AI sites)", () => {
-  assert.equal(isOverseasAiMainSite("https://claude.ai/chat/123"), true);
-  assert.equal(isOverseasAiMainSite("https://chatgpt.com/"), true);
-  assert.equal(isOverseasAiMainSite("https://gemini.google.com/app"), true);
-  assert.equal(isOverseasAiMainSite("https://www.baidu.com/"), false);
-  assert.equal(isOverseasAiSite("https://oaistatic.com/assets/app.js"), true);
+test("Zero-Injection runtime gate blocks all page injection in Vault mode and uses router protected-list only (zero hardcoded fallback)", () => {
+  const routerGroups = [
+    {
+      id: "team_workspace",
+      name: "Team Workspace",
+      primary: "workspace.example.org",
+      is_ai_platform: true,
+      main_domains: ["workspace.example.org"],
+      domains: ["workspace.example.org", "cdn.workspace.example.org"],
+    },
+  ];
 
-  const blockedAi = shouldBlockPageInjection({ vaultEnabled: true, urlOrHost: "https://claude.ai/new" });
+  // Unpaired / empty routerGroups -> zero hardcoded domain matches
+  assert.equal(isOverseasAiMainSite("https://workspace.example.org/chat/123"), false);
+  assert.equal(isOverseasAiSite("https://cdn.workspace.example.org/app.js"), false);
+
+  // With router-served groups -> matches cleanly
+  assert.equal(isOverseasAiMainSite("https://workspace.example.org/chat/123", routerGroups), true);
+  assert.equal(isOverseasAiMainSite("https://other.example.net/", routerGroups), false);
+  assert.equal(isOverseasAiSite("https://cdn.workspace.example.org/app.js", routerGroups), true);
+
+  const blockedAi = shouldBlockPageInjection({
+    vaultEnabled: true,
+    urlOrHost: "https://workspace.example.org/new",
+    routerGroups,
+  });
   assert.equal(blockedAi.blocked, true);
   assert.equal(blockedAi.reason, "vault_zero_injection_ai_site");
 
@@ -66,7 +84,11 @@ test("Zero-Injection runtime gate blocks all page injection in Vault mode (100% 
   assert.equal(blockedOther.blocked, true);
   assert.equal(blockedOther.reason, "vault_zero_injection_mode");
 
-  const allowedDaily = shouldBlockPageInjection({ vaultEnabled: false, urlOrHost: "https://claude.ai/new" });
+  const allowedDaily = shouldBlockPageInjection({
+    vaultEnabled: false,
+    urlOrHost: "https://workspace.example.org/new",
+    routerGroups,
+  });
   assert.equal(allowedDaily.blocked, false);
 });
 
@@ -130,16 +152,39 @@ test("normalizeVaultSettings strips legacy strictWhitelistOnly and customAllowDo
 
 // ---------- 3. chrome.management Third-Party Extension Scanner & One-Click Disable ----------
 
-test("scanThirdPartyExtensions skips self/themes, flags high-risk extensions, and supports one-click disable", async () => {
+test("scanThirdPartyExtensions uses pure declarative permission dimensions, respects optional management permission, and supports one-click disable", async () => {
   const disabledIds = [];
   const fakeMgmt = {
     async getAll() {
       return [
         { id: "self-id", name: "AI浏览器助手", type: "extension", enabled: true },
         { id: "theme-1", name: "Dark Theme", type: "theme", enabled: true },
-        { id: "ext-normal", name: "JSON Viewer", type: "extension", enabled: true, mayDisable: true },
-        { id: "ext-trans", name: "沉浸式翻译 Immersive Translate", type: "extension", enabled: true, mayDisable: true },
-        { id: "ext-proxy", name: "SwitchyOmega", type: "extension", enabled: false, mayDisable: true, permissions: ["proxy"] },
+        { id: "ext-normal", name: "JSON Viewer", type: "extension", enabled: true, mayDisable: true, permissions: ["storage"] },
+        {
+          id: "ext-broad",
+          name: "Page Reader",
+          type: "extension",
+          enabled: true,
+          mayDisable: true,
+          permissions: ["scripting"],
+          hostPermissions: ["<all_urls>"],
+        },
+        {
+          id: "ext-webrequest",
+          name: "Header Inspector",
+          type: "extension",
+          enabled: true,
+          mayDisable: true,
+          permissions: ["webRequest"],
+        },
+        {
+          id: "ext-netcfg",
+          name: "Network Profile Manager",
+          type: "extension",
+          enabled: false,
+          mayDisable: true,
+          permissions: ["proxy"],
+        },
       ];
     },
     async setEnabled(id, enabled) {
@@ -147,18 +192,29 @@ test("scanThirdPartyExtensions skips self/themes, flags high-risk extensions, an
     },
   };
 
-  assert.equal(classifyThirdPartyExtension({ id: "self-id", type: "extension" }, "self-id"), null);
-  const scan = await scanThirdPartyExtensions(fakeMgmt, "self-id");
-  assert.equal(scan.granted, true);
-  assert.equal(scan.extensions.length, 3);
-  assert.equal(scan.enabledCount, 2);
-  assert.equal(scan.highRiskEnabledCount, 1);
-  assert.equal(scan.extensions[0].id, "ext-trans");
-  assert.equal(scan.extensions[0].riskLevel, "high");
+  // Optional management permission not yet granted -> graceful degradation without throwing
+  const deniedScan = await scanThirdPartyExtensions(fakeMgmt, "self-id", {
+    permissionsApi: { contains: async () => false },
+  });
+  assert.equal(deniedScan.granted, false);
+  assert.deepEqual(deniedScan.extensions, []);
 
-  const dis = await disableThirdPartyExtension("ext-trans", fakeMgmt);
+  assert.equal(classifyThirdPartyExtension({ id: "self-id", type: "extension" }, "self-id"), null);
+  const scan = await scanThirdPartyExtensions(fakeMgmt, "self-id", {
+    permissionsApi: { contains: async () => true },
+  });
+  assert.equal(scan.granted, true);
+  assert.equal(scan.extensions.length, 4);
+  assert.equal(scan.enabledCount, 3);
+  assert.equal(scan.highRiskEnabledCount, 2);
+  assert.equal(scan.extensions.find((e) => e.id === "ext-normal")?.riskLevel, "medium");
+  assert.equal(scan.extensions.find((e) => e.id === "ext-broad")?.riskLevel, "high");
+  assert.equal(scan.extensions.find((e) => e.id === "ext-webrequest")?.riskLevel, "high");
+  assert.equal(scan.extensions.find((e) => e.id === "ext-netcfg")?.riskLevel, "high");
+
+  const dis = await disableThirdPartyExtension("ext-broad", fakeMgmt);
   assert.equal(dis.ok, true);
-  assert.deepEqual(disabledIds, ["ext-trans"]);
+  assert.deepEqual(disabledIds, ["ext-broad"]);
 });
 
 // ---------- 4. ExitProfile Consumption & Traffic-Light Badge ----------
@@ -167,21 +223,21 @@ test("evaluateVaultHealth & vaultBadgeFor enforce green vs red conditions strict
   assert.equal(areTimezonesEquivalent("US/Pacific", "America/Los_Angeles"), true);
   assert.equal(areTimezonesEquivalent("Asia/Shanghai", "America/Los_Angeles"), false);
 
-  const pairing = { routerOrigin: "http://192.168.101.203", token: "tok" };
+  const pairing = { routerOrigin: "http://192.168.123.1", token: "tok" };
   const goodProfile = normalizeExitProfile({
     ok: true,
     exit_profile: {
       country_code: "US",
       iana_timezone: "America/Los_Angeles",
       exit_ip: "198.51.100.10",
-      slot_id: "us-res-1",
-      slot_label: "美西静态住宅",
+      slot_id: "us-fixed-1",
+      slot_label: "US-West-01",
       online: true,
       is_residential: true,
       drifted: false,
     },
   });
-  assert.match(formatExitProfileSummary(goodProfile), /US · America\/Los_Angeles · 固定住宅在线/);
+  assert.match(formatExitProfileSummary(goodProfile), /US · America\/Los_Angeles · 指定固定出口在线/);
 
   const green = evaluateVaultHealth({
     pairing,
@@ -319,7 +375,7 @@ test("fetchExitProfile calls /api/ext/exit-profile and falls back to /api/ext/st
     storage: {
       local: {
         async get() {
-          return { pairing: { routerOrigin: "http://192.168.101.203", token: "tok-1" } };
+          return { pairing: { routerOrigin: "http://192.168.123.1", token: "tok-1" } };
         },
       },
     },
@@ -356,17 +412,37 @@ test("fetchExitProfile calls /api/ext/exit-profile and falls back to /api/ext/st
 
 // ---------- 5. Daily Browser Reverse Guide & Storage Persistence ----------
 
-test("shouldShowDailyReverseGuide triggers non-injecting badge only in daily mode on AI sites and respects mute/off", async () => {
+test("shouldShowDailyReverseGuide triggers non-injecting badge only in daily mode on router-configured sites and respects mute/off", async () => {
   const store = makeMemoryStorage();
-  const sess = makeMemoryStorage();
+  const routerGroups = [
+    {
+      id: "team_ai",
+      name: "Team AI",
+      primary: "app.team-ai.example.org",
+      is_ai_platform: true,
+      main_domains: ["app.team-ai.example.org", "console.team-ai.example.org"],
+      domains: ["app.team-ai.example.org", "console.team-ai.example.org"],
+    },
+  ];
 
   const initial = await loadVaultSettings(store);
   assert.equal(initial.enabled, false);
   assert.equal(initial.dailyReverseGuide, true);
 
-  const g1 = shouldShowDailyReverseGuide({ settings: initial, urlOrHost: "https://claude.ai/chat/abc", now: 1000 });
+  // Without routerGroups -> never triggers
+  assert.equal(
+    shouldShowDailyReverseGuide({ settings: initial, urlOrHost: "https://app.team-ai.example.org/chat/abc", now: 1000 }).show,
+    false,
+  );
+
+  const g1 = shouldShowDailyReverseGuide({
+    settings: initial,
+    urlOrHost: "https://app.team-ai.example.org/chat/abc",
+    routerGroups,
+    now: 1000,
+  });
   assert.equal(g1.show, true);
-  assert.equal(g1.host, "claude.ai");
+  assert.equal(g1.host, "app.team-ai.example.org");
   assert.equal(g1.badge.text, "!");
   assert.notEqual(g1.badge.text, "舱");
 
@@ -377,17 +453,29 @@ test("shouldShowDailyReverseGuide triggers non-injecting badge only in daily mod
     assert.doesNotMatch(code, /flashBadge\([^)]*["']舱["']/, `${rel} must not flashBadge "舱"`);
   }
 
-  // Non-AI site does not trigger
-  assert.equal(shouldShowDailyReverseGuide({ settings: initial, urlOrHost: "https://example.com", now: 1000 }).show, false);
+  // Non-protected site does not trigger
+  assert.equal(
+    shouldShowDailyReverseGuide({ settings: initial, urlOrHost: "https://example.com", routerGroups, now: 1000 }).show,
+    false,
+  );
 
   // Muted -> suppressed until expiry
   const muted = await saveVaultSettings({ dailyReverseGuideMuteUntil: 5000 }, store);
-  assert.equal(shouldShowDailyReverseGuide({ settings: muted, urlOrHost: "https://chatgpt.com/", now: 2000 }).show, false);
-  assert.equal(shouldShowDailyReverseGuide({ settings: muted, urlOrHost: "https://chatgpt.com/", now: 6000 }).show, true);
+  assert.equal(
+    shouldShowDailyReverseGuide({ settings: muted, urlOrHost: "https://console.team-ai.example.org/", routerGroups, now: 2000 }).show,
+    false,
+  );
+  assert.equal(
+    shouldShowDailyReverseGuide({ settings: muted, urlOrHost: "https://console.team-ai.example.org/", routerGroups, now: 6000 }).show,
+    true,
+  );
 
   // Vault enabled -> never shows daily reverse guide
   const vaultOn = await saveVaultSettings({ enabled: true }, store);
-  assert.equal(shouldShowDailyReverseGuide({ settings: vaultOn, urlOrHost: "https://claude.ai/", now: 6000 }).show, false);
+  assert.equal(
+    shouldShowDailyReverseGuide({ settings: vaultOn, urlOrHost: "https://app.team-ai.example.org/", routerGroups, now: 6000 }).show,
+    false,
+  );
 });
 
 // ---------- 6. Anti-Pitfall Guardrails (Incognito & Clear Browser Data, ADR-061 #3) ----------
@@ -408,7 +496,7 @@ test("isClearBrowserDataUrl & isIncognitoVaultRisk accurately detect vault pitfa
 
   for (const u of [
     "",
-    "https://claude.ai/settings/clearBrowserData",
+    "https://app.example.org/settings/clearBrowserData",
     "http://settings/clearBrowserData",
     "chrome://settings/appearance",
     "chrome://extensions/",
@@ -578,14 +666,14 @@ test("buildVaultChecklistItems renders neutral loading state when enabled with h
   assert.equal(loadingItems[0].text, "检测中…");
 });
 
-test("buildVaultChecklistItems always produces strictly 3 core anti-ban items even if legacy strictWhitelistOnly=true", () => {
+test("buildVaultChecklistItems always produces strictly 3 core guardrail items even if legacy strictWhitelistOnly=true", () => {
   // Always 3/3 all-green when healthy, even if an old Profile still had strictWhitelistOnly: true
   const allGreen = buildVaultChecklistItems({
     settings: { enabled: true, strictWhitelistOnly: true },
     health: {
       status: "green",
       headline: "安全舱就绪",
-      detail: "US · America/Los_Angeles · 固定住宅在线",
+      detail: "US · America/Los_Angeles · 指定固定出口在线",
       checks: { exitOnline: true, noDrift: true, tzAligned: true, extClean: true },
     },
     extScan: { granted: true, enabledCount: 0 },

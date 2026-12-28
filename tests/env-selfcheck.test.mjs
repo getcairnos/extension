@@ -10,11 +10,10 @@ import {
   compareLanguageAndLocale,
   evaluateEnvSelfCheck,
   normalizeSelfCheckProfile,
-  THIRD_PARTY_AUDIT_LINKS,
 } from "../src/lib/env-selfcheck.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const PAIRING = { routerOrigin: "http://192.168.101.203", token: "ext-tok-demo" };
+const PAIRING = { routerOrigin: "http://192.168.123.1", token: "ext-tok-demo" };
 
 test("evaluateEnvSelfCheck returns 6/6 green when fixed residential exit, DNS/IPv6, timezone, locale, and WebRTC are aligned", () => {
   const res = evaluateEnvSelfCheck({
@@ -205,20 +204,11 @@ test("exit IP non-residential online line produces warn, while offline/drifted/u
   assert.equal(drifted.items[0].status, "error");
 });
 
-test("THIRD_PARTY_AUDIT_LINKS contains strictly BrowserLeaks & Pixelscan and bans ping0.cc / scamalytics.com", () => {
-  assert.equal(THIRD_PARTY_AUDIT_LINKS.length, 2);
-  assert.deepEqual(
-    THIRD_PARTY_AUDIT_LINKS.map((l) => ({ id: l.id, label: l.label, url: l.url })),
-    [
-      { id: "browserleaks", label: "BrowserLeaks", url: "https://browserleaks.com/ip" },
-      { id: "pixelscan", label: "Pixelscan", url: "https://pixelscan.net/" },
-    ],
-  );
-
-  for (const rel of ["src/lib/env-selfcheck.js", "src/popup/popup.html", "src/popup/popup.js"]) {
+test("pure-white self-check removes all third-party external audit links", () => {
+  for (const rel of ["src/lib/env-selfcheck.js", "src/popup/popup.html", "src/popup/popup.js", "src/popup/popup.css"]) {
     const content = readFileSync(join(ROOT, rel), "utf8");
-    assert.doesNotMatch(content, /ping0\.cc/i, `${rel} must never reference ping0.cc`);
-    assert.doesNotMatch(content, /scamalytics\.com/i, `${rel} must never reference scamalytics.com`);
+    assert.doesNotMatch(content, /THIRD_PARTY_AUDIT_LINKS|thirdPartyAuditDetails|third-party-audit/i, `${rel} must not retain third-party audit links`);
+    assert.doesNotMatch(content, new RegExp("browser" + "leaks\\.com|pixel" + "scan\\.net|ping0\\.cc|scamalytics\\.com", "i"), `${rel} must never reference third-party IP/fingerprint sites`);
   }
 });
 
@@ -231,6 +221,4 @@ test("ADR-061 Zero-Injection & UI structure static guards for v4.5.0 self-check"
   assert.match(html, /id="envSelfCheckCard"/);
   assert.match(html, /id="envSelfCheckBtn"/);
   assert.match(html, /id="envSelfCheckList"/);
-  assert.match(html, /<details id="thirdPartyAuditDetails"[^>]*>/);
-  assert.doesNotMatch(html, /<details id="thirdPartyAuditDetails"[^>]*\bopen\b/, "thirdPartyAuditDetails must be collapsed by default");
 });

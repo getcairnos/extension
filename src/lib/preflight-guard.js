@@ -1,99 +1,39 @@
-// Pure pre-flight anti-ban guard helpers (zero network / DOM side effects, unit-testable).
-// Bare hostnames only (no URLs) so manifest-guard stays strictly green.
+// Pure pre-flight policy consistency guard helpers (zero network / DOM side effects, unit-testable).
+// Dynamic protected domain matching lives in Single Source of Truth ./ai-sites-catalog.js.
 
-export const GUARD_PROTECTED_CACHE_KEY = "guard_protected_list_v1";
-export const GUARD_ALLOW_ONCE_KEY = "guard_allow_once_v1";
-export const GUARD_PREF_KEY = "guard_preflight_pref_v1";
-export const GUARD_DIAG_RESULT_KEY = "guard_last_diag_v1";
+import {
+  DEFAULT_HIGH_RISK_DOMAINS,
+  DEFAULT_HIGH_RISK_GROUPS,
+  domainMatchesPattern,
+  extractRouterProtectedGroups,
+  findGroupById,
+  findHighRiskGroup,
+  isProtectedDomain,
+  mergeRouterProtectedGroups,
+  normalizeDomain,
+} from "./ai-sites-catalog.js";
+import {
+  GUARD_ALLOW_ONCE_KEY,
+  GUARD_DIAG_RESULT_KEY,
+  GUARD_PREF_KEY,
+  GUARD_PROTECTED_CACHE_KEY,
+} from "./storage-keys.js";
 
-export const DEFAULT_HIGH_RISK_GROUPS = [
-  {
-    id: "claude",
-    name: "Claude",
-    domains: ["claude.ai", "anthropic.com", "claude.com"],
-  },
-  {
-    id: "openai",
-    name: "ChatGPT / OpenAI",
-    domains: ["chatgpt.com", "openai.com", "oaistatic.com", "oaiusercontent.com", "auth0.openai.com"],
-  },
-  {
-    id: "gemini",
-    name: "Gemini / Google AI",
-    domains: ["gemini.google.com", "aistudio.google.com", "accounts.google.com", "googleapis.com", "gstatic.com"],
-  },
-  {
-    id: "discord",
-    name: "Discord",
-    domains: ["discord.com", "discordapp.com", "discordapp.net", "discord.gg", "click.discord.com", "discord.media"],
-  },
-  {
-    id: "paypal",
-    name: "PayPal",
-    domains: ["paypal.com", "paypalobjects.com"],
-  },
-  {
-    id: "x_twitter",
-    name: "X / Twitter",
-    domains: ["x.com", "twitter.com", "twimg.com", "t.co", "abs.twimg.com", "pbs.twimg.com"],
-  },
-  {
-    id: "stripe",
-    name: "Stripe",
-    domains: ["stripe.com", "dashboard.stripe.com", "js.stripe.com", "m.stripe.network", "stripecdn.com"],
-  },
-  {
-    id: "meta",
-    name: "Meta / Instagram / Facebook",
-    domains: [
-      "instagram.com",
-      "cdninstagram.com",
-      "facebook.com",
-      "fbcdn.net",
-      "meta.com",
-      "business.facebook.com",
-      "graph.facebook.com",
-    ],
-  },
-];
-
-export const DEFAULT_HIGH_RISK_DOMAINS = Array.from(
-  new Set(DEFAULT_HIGH_RISK_GROUPS.flatMap((g) => g.domains)),
-);
-
-export function normalizeDomain(host) {
-  return String(host || "").trim().toLowerCase().replace(/\.$/, "");
-}
-
-export function domainMatchesPattern(host, pattern) {
-  const h = normalizeDomain(host);
-  const p = normalizeDomain(pattern);
-  if (!h || !p) return false;
-  return h === p || h.endsWith("." + p);
-}
-
-export function findHighRiskGroup(host) {
-  const h = normalizeDomain(host);
-  if (!h) return null;
-  for (const g of DEFAULT_HIGH_RISK_GROUPS) {
-    if (g.domains.some((d) => domainMatchesPattern(h, d))) {
-      return g;
-    }
-  }
-  return null;
-}
-
-export function isProtectedDomain(host, lockedDomains = [], extraHighRiskDomains = []) {
-  const h = normalizeDomain(host);
-  if (!h) return false;
-  for (const d of lockedDomains || []) {
-    if (domainMatchesPattern(h, d)) return true;
-  }
-  for (const d of extraHighRiskDomains || []) {
-    if (domainMatchesPattern(h, d)) return true;
-  }
-  return DEFAULT_HIGH_RISK_DOMAINS.some((d) => domainMatchesPattern(h, d));
-}
+export {
+  DEFAULT_HIGH_RISK_DOMAINS,
+  DEFAULT_HIGH_RISK_GROUPS,
+  domainMatchesPattern,
+  extractRouterProtectedGroups,
+  findGroupById,
+  findHighRiskGroup,
+  GUARD_ALLOW_ONCE_KEY,
+  GUARD_DIAG_RESULT_KEY,
+  GUARD_PREF_KEY,
+  GUARD_PROTECTED_CACHE_KEY,
+  isProtectedDomain,
+  mergeRouterProtectedGroups,
+  normalizeDomain,
+};
 
 export function shouldInterceptPreflight(preflight, { strictHighRisk = true } = {}) {
   if (!preflight || preflight.ok !== true) return false;
@@ -101,7 +41,7 @@ export function shouldInterceptPreflight(preflight, { strictHighRisk = true } = 
   if (strictHighRisk && preflight.action === "warn") {
     return (
       preflight.reason_code === "high_risk_unprotected" ||
-      preflight.reason_code === "route_mismatch_airport"
+      preflight.reason_code === "route_policy_mismatch"
     );
   }
   return false;
@@ -110,21 +50,22 @@ export function shouldInterceptPreflight(preflight, { strictHighRisk = true } = 
 export function reasonTitleForPreflight(reasonCode) {
   switch (reasonCode) {
     case "ip_drifted":
-      return "固定住宅出口 IP 已漂移";
+      return "指定固定出口 IP 已漂移";
     case "residential_down":
-      return "固定住宅线路不可用（已阻止回退）";
+      return "指定固定出口线路不可用（已阻止回退）";
     case "ai_region_unsupported":
-      return "出口位于 AI 服务不支持地区";
-    case "route_mismatch_airport":
-      return "即将误走共享中转节点";
+    case "region_policy_mismatch":
+      return "当前出口与路由器策略不一致";
+    case "route_policy_mismatch":
+      return "当前路由策略偏差（未命中指定出口）";
     case "high_risk_unprotected":
-      return "高风控网站尚未锁定固定住宅 IP";
+      return "受保护站点尚未绑定指定固定出口";
     case "related_domain_split":
       return "关联域名分流不一致";
     case "policy_blocked":
       return "已被路由器安全策略拦截";
     default:
-      return "检测到潜在出口风控风险";
+      return "检测到路由策略一致性异常";
   }
 }
 

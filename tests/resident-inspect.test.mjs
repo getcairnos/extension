@@ -43,10 +43,10 @@ const READ = { op: "read" };
 
 // --- Site profiles ---
 
-test("site profiles: one https origin each, readable and forbidden prefixes, only usage data paths", () => {
+test("site profiles: pure-white domestic baseline keeps only DeepSeek with readable/forbidden prefixes", () => {
   assert.deepEqual(
     RESIDENT_SITES.map((s) => s.origin),
-    ["https://platform.deepseek.com", "https://platform.claude.com", "https://one.google.com", "https://aistudio.google.com"],
+    ["https://platform.deepseek.com"],
   );
   for (const s of RESIDENT_SITES) {
     assert.ok(Object.isFrozen(s) && Object.isFrozen(s.readPrefixes) && Object.isFrozen(s.forbiddenPrefixes));
@@ -59,7 +59,6 @@ test("site profiles: one https origin each, readable and forbidden prefixes, onl
     }
   }
   assert.deepEqual([...DS_SITE.dataPaths], ["/api/v0/usage/"]);
-  for (const s of RESIDENT_SITES.filter((x) => x.origin !== DS)) assert.deepEqual([...s.dataPaths], []);
 });
 
 test("site paths: forbidden prefixes win, login and other origins are classified", () => {
@@ -70,17 +69,15 @@ test("site paths: forbidden prefixes win, login and other origins are classified
   assert.equal(classifyInspectUrl(DS_SITE, "https://platform.deepseek.com/sign_in"), "login");
   assert.equal(classifyInspectUrl(DS_SITE, "https://evil.example/usage"), "off");
   assert.equal(classifyInspectUrl(DS_SITE, "about:blank"), "pending");
-  const g1 = getResidentSite("https://one.google.com");
-  assert.equal(classifyInspectUrl(g1, "https://accounts.google.com/signin"), "login");
   assert.equal(getResidentSite("https://platform.deepseek.com/"), DS_SITE);
   assert.equal(getResidentSite("https://example.com"), null);
 });
 
 test("tool definition lists only known authorized sites", () => {
-  const def = inspectToolDef(["https://platform.claude.com", "https://evil.example", "https://platform.deepseek.com/"]);
+  const def = inspectToolDef(["https://unknown.example", "https://evil.example", "https://platform.deepseek.com/"]);
   assert.equal(def.name, RESIDENT_INSPECT_TOOL_NAME);
   assert.equal(RESIDENT_INSPECT_TOOL_NAME, "resident.inspect_site");
-  assert.deepEqual(def.authorized_sites, ["https://platform.deepseek.com", "https://platform.claude.com"]);
+  assert.deepEqual(def.authorized_sites, ["https://platform.deepseek.com"]);
   assert.deepEqual(def.input_schema.properties.origin.enum, def.authorized_sites);
   assert.deepEqual(def.input_schema.required, ["origin", "start_path", "actions"]);
 });
@@ -145,15 +142,17 @@ test("anything outside the closed vocabulary or over the limits rejects the whol
   }
 });
 
-test("router validation rules match: limits and patterns are the same numbers as #417", () => {
+test("router validation rules match when CAIRN_RESIDENT_INSPECT_GO is provided", () => {
+  const goPath = process.env.CAIRN_RESIDENT_INSPECT_GO || "";
   const go = (() => {
+    if (!goPath) return "";
     try {
-      return readFileSync(new URL("../../../internal/webui/ai_butler_resident_inspect.go", import.meta.url), "utf8");
+      return readFileSync(goPath, "utf8");
     } catch {
       return "";
     }
   })();
-  if (!go) return; // the router side lands separately (#417); the numbers below are its constants
+  if (!go) return; // router side is checked separately when CAIRN_RESIDENT_INSPECT_GO is set
   for (const [name, value] of [["residentInspectMaxSteps", 8], ["residentInspectMaxPages", 3], ["residentInspectMaxReads", 2], ["residentInspectMaxWaitMs", 10000], ["residentInspectMaxReadChars", 4000], ["residentInspectTargetLimit", 60]]) {
     assert.match(go, new RegExp(`${name}\\s*=\\s*${value}\\b`), name);
   }
@@ -339,11 +338,11 @@ test("click with no change and no data request: not_refreshed; unrelated request
   assert.equal((await runResidentInspect(args([SELECT_TODAY, READ]), b)).status, "ok");
 });
 
-test("a site without registered data paths only counts a visible change", async () => {
-  const cc = "https://platform.claude.com";
-  const b = fakeBrowser({ url: `${cc}/spending/cost`, text: "费用\nUS$1.44", acts: { "“最近 30 天”": { settle: { busy: false, quietMs: 5000, requests: ["/api/organizations/x/usage"] } } } });
-  const r = await runResidentInspect({ origin: cc, start_path: "/spending/cost", actions: [{ op: "select", target: { text: "最近 30 天" } }] }, b);
-  assert.equal(r.status, "not_refreshed");
+test("unknown site origin is rejected without opening a tab", async () => {
+  const b = fakeBrowser({ url: `${DS}/usage`, text: "用量" });
+  const r = await runResidentInspect({ origin: "https://unknown.example", start_path: "/usage", actions: [{ op: "read" }] }, b);
+  assert.equal(r.status, "not_authorized");
+  assert.equal(b.log.created.length, 0);
 });
 
 test("figures are read only after loading indicators clear and the DOM is quiet", async () => {

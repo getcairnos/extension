@@ -21,6 +21,12 @@ import {
   vaultBadgeFor,
 } from "./lib/ai-vault.js";
 import { HANDSHAKE_CACHE_KEY } from "./lib/client-handshake.js";
+import {
+  clearCachedBranding,
+  DEFAULT_BRANDING,
+  fetchRouterBranding,
+  loadCachedBranding,
+} from "./lib/branding.js";
 import { badgeFor, exitSummary } from "./lib/badge.js";
 import { detectPasswordFieldInPage, mountCairnCapsule } from "./lib/capsule-overlay.js";
 import { loadThemePref } from "./lib/theme-pref.js";
@@ -103,6 +109,7 @@ import {
   untrackMonitorTab,
 } from "./lib/monitor-runner.js";
 import {
+  extractRouterProtectedGroups,
   extractSanitizedPageErrorSignals,
   findHighRiskGroup,
   GUARD_ALLOW_ONCE_KEY,
@@ -139,6 +146,14 @@ import {
 import { runResidentInspect } from "./lib/resident-inspect.js";
 import { withKeepAlive } from "./lib/resident-keepalive.js";
 import {
+  CONSISTENCY_CACHE_PREFIX,
+  INSPECT_CACHE_PREFIX,
+  NOTIF_STORAGE_KEY,
+  PAIRING_STORAGE_KEY,
+  SLOW_TAB_PREFIX,
+} from "./lib/storage-keys.js";
+import { runLocalWebRTCProbeInPage } from "./lib/webrtc-probe.js";
+import {
   appendAccessLog,
   closeOrphanTabs,
   closeOwnedTabs,
@@ -150,10 +165,9 @@ import {
 } from "./lib/open-api.js";
 
 const CACHE_TTL_MS = 30 * 1000;
-const CACHE_PREFIX = "inspect:";
-const CONSISTENCY_PREFIX = "consistency:";
-const NOTIF_STORAGE_KEY = "notifications:latest";
-const SLOW_PREFIX = "slow:";
+const CACHE_PREFIX = INSPECT_CACHE_PREFIX;
+const CONSISTENCY_PREFIX = CONSISTENCY_CACHE_PREFIX;
+const SLOW_PREFIX = SLOW_TAB_PREFIX;
 const NOTIF_INTERVAL_MS = 30 * 1000;
 const SLOW_LOAD_THRESHOLD_MS = 8 * 1000;
 
@@ -431,6 +445,12 @@ async function mountCapsuleIfTriggered(tabId, host, result, consistency, trigger
   const payload = buildCapsulePayload(host, result, consistency, trigger);
   payload.theme = await loadThemePref();
   try {
+    const branding = await loadCachedBranding(chrome.storage.local);
+    if (branding && branding.brand_name) payload.brandName = branding.brand_name;
+  } catch {
+    /* keep default brandName */
+  }
+  try {
     const res = await guardedExecuteScript({
       target: { tabId },
       func: mountCairnCapsule,
@@ -474,7 +494,7 @@ async function maybeShowCapsuleForTab(tab, host, result, consistency, { allowDef
     return;
   }
 
-  // Modern SPA login pages (e.g. Claude / ChatGPT / Google) often mount input[type="password"]
+  // Modern SPA login pages often mount input[type="password"]
   // asynchronously after status === "complete". Schedule one lightweight deferred probe.
   if (allowDeferredRetry) {
     const tabId = tab.id;
@@ -523,7 +543,13 @@ async function refreshTab(tab, force = false, { evaluateCapsule = false } = {}) 
     return;
   }
   const host = pairing ? inspectableHost(tab.url, pairing.routerOrigin) : "";
-  const reverseGuide = shouldShowDailyReverseGuide({ settings: vaultSettings, urlOrHost: tab.url || host });
+  const protectedCache = pairing ? await syncGuardProtectedList(false).catch(() => null) : null;
+  const routerGroups = (protectedCache && protectedCache.groups) || null;
+  const reverseGuide = shouldShowDailyReverseGuide({
+    settings: vaultSettings,
+    urlOrHost: tab.url || host,
+    routerGroups,
+  });
   if (!host) {
     if (reverseGuide.show && reverseGuide.badge) {
       await flashBadge(tab.id, reverseGuide.badge.text, reverseGuide.badge.color, reverseGuide.badge.title);
@@ -660,9 +686,11 @@ async function startCodeFreePairInBackground({ candidates = [], rawName = "", ex
     }
   }
   if (!foundOrigin) {
+    const cachedBrand = await loadCachedBranding().catch(() => DEFAULT_BRANDING);
+    const brandName = (cachedBrand && cachedBrand.brand_name) || DEFAULT_BRANDING.brand_name;
     return {
       ok: false,
-      error: "未在常见网关探测到成蹊路由器，请在上方输入路由器实际管理页地址后重试",
+      error: `未在常见网关探测到${brandName}路由器，请在上方输入路由器实际管理页地址后重试`,
     };
   }
   await saveLastRouterOrigin(foundOrigin);
@@ -778,9 +806,9 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area === "local" && changes[RESIDENT_SETTINGS_KEY] && !(changes[RESIDENT_SETTINGS_KEY].newValue || {}).enabled) {
     closeOwnedTabs(chrome.storage.local, (id) => chrome.tabs.remove(id), Date.now(), "all").catch(() => {});
   }
-  if (area === "local" && changes.pairing) {
-    const oldP = changes.pairing.oldValue || null;
-    const newP = changes.pairing.newValue || null;
+  if (area === "local" && changes[PAIRING_STORAGE_KEY]) {
+    const oldP = changes[PAIRING_STORAGE_KEY].oldValue || null;
+    const newP = changes[PAIRING_STORAGE_KEY].newValue || null;
     const roleChanged = (oldP && oldP.role) !== (newP && newP.role);
     const credChanged = !oldP || !newP
       || oldP.token !== newP.token
@@ -790,6 +818,9 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
       registerContextMenus(newP && newP.role ? newP.role : "admin");
     }
     if (!credChanged) return;
+    if (!newP || (oldP && oldP.routerOrigin !== newP.routerOrigin)) {
+      await clearCachedBranding().catch(() => {});
+    }
     if (newP) {
       await clearPendingPair(chrome.storage.local).catch(() => {});
       await stopPendingPairPolling();
@@ -804,7 +835,10 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
     await pollNotifications(true);
     await refreshAllTabs(true);
     startExtBusLoop();
-    if (newP) syncRouterHandshake(true).catch(() => {});
+    if (newP) {
+      syncRouterHandshake(true).catch(() => {});
+      syncRouterBranding({ force: true, routerOrigin: newP.routerOrigin }).catch(() => {});
+    }
   }
   if (area === "local" && changes[NOTIF_PREF_KEY]) {
     await refreshActive(false);
@@ -952,14 +986,47 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     })();
     return true;
   }
+  if (msg.type === "route-card-probe-webrtc") {
+    (async () => {
+      const policyState = await readWebRTCProtectionState().catch(() => null);
+      if (policyState && policyState.protected) {
+        sendResponse({ ok: true, webrtcStatus: resolveEffectiveWebRTCStatus(null, policyState) });
+        return;
+      }
+      const tab = sender && sender.tab ? sender.tab : null;
+      let probeRes = null;
+      if (tab && typeof tab.id === "number" && chrome.scripting && chrome.scripting.executeScript) {
+        try {
+          const injected = await guardedExecuteScript(
+            {
+              target: { tabId: tab.id },
+              func: runLocalWebRTCProbeInPage,
+              args: [150],
+            },
+            tab.url || "",
+          );
+          probeRes = (injected && injected[0] && injected[0].result) || null;
+        } catch {
+          probeRes = null;
+        }
+      }
+      sendResponse({
+        ok: true,
+        webrtcStatus: probeRes ? resolveEffectiveWebRTCStatus(probeRes, policyState) : null,
+      });
+    })();
+    return true;
+  }
   if (msg.type === "route-card-copy-diag") {
     (async () => {
       const pairing = await loadPairing();
       const tab = sender && sender.tab ? sender.tab : null;
       const host = normalizeDomain(msg.domain || "") ||
         (tab ? inspectableHost(tab.url || "", pairing ? pairing.routerOrigin : "") : "");
-      const grp = host ? findHighRiskGroup(host) : null;
-      const [preflightRes, inspectRes, telemetry] = await Promise.all([
+      const protectedCache = pairing ? await syncGuardProtectedList(false).catch(() => null) : null;
+      const routerGroups = (protectedCache && protectedCache.groups) || null;
+      const grp = host ? findHighRiskGroup(host, routerGroups) : null;
+      const [preflightRes, inspectRes, exitProfile, telemetry] = await Promise.all([
         pairing && host
           ? guardPreflight(host, {
               relatedDomains: grp ? grp.domains : [],
@@ -968,6 +1035,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             }).catch(() => null)
           : Promise.resolve(null),
         pairing && host ? cachedInspect(host, false).catch(() => null) : Promise.resolve(null),
+        pairing ? syncVaultExitProfile(false).catch(() => null) : Promise.resolve(null),
         tab && typeof tab.id === "number"
           ? collectSanitizedTabTelemetry(tab.id).catch(() => ({ failedRequests: [], errorSignals: [] }))
           : Promise.resolve({ failedRequests: [], errorSignals: [] }),
@@ -976,6 +1044,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         host,
         preflight: preflightRes,
         inspectResult: inspectRes,
+        exitProfile,
+        routerGroups,
         failedRequests: telemetry.failedRequests,
         errorSignals: telemetry.errorSignals,
         paired: Boolean(pairing),
@@ -1285,16 +1355,22 @@ async function fetchRouteDetailsCardData(host, { pairing = null, force = true, n
     pairing !== null ? Promise.resolve(pairing) : loadPairing(),
     loadThemePref(),
   ]);
+  const cachedBrand = await loadCachedBranding(chrome.storage.local, {
+    expectedOrigin: activePairing ? activePairing.routerOrigin : "",
+  }).catch(() => DEFAULT_BRANDING);
+  const brandName = (cachedBrand && cachedBrand.brand_name) || DEFAULT_BRANDING.brand_name;
   if (!activePairing) {
-    return { ...buildRouteDetailsCardData({ host, paired: false, notice, noticeTone }), theme };
+    return { ...buildRouteDetailsCardData({ host, paired: false, brandName, notice, noticeTone }), theme };
   }
   const domain = normalizeDomain(host);
   if (!domain) {
-    return { ...buildRouteDetailsCardData({ host: "", paired: true, notice, noticeTone }), theme };
+    return { ...buildRouteDetailsCardData({ host: "", paired: true, brandName, notice, noticeTone }), theme };
   }
-  const grp = findHighRiskGroup(domain);
+  const protectedCache = await syncGuardProtectedList(false).catch(() => null);
+  const routerGroups = (protectedCache && protectedCache.groups) || null;
+  const grp = findHighRiskGroup(domain, routerGroups);
   let errorMessage = "";
-  const [preflight, inspectRes, protectedCache, webrtcPolicy] = await Promise.all([
+  const [preflight, inspectRes, exitProfile, webrtcPolicy] = await Promise.all([
     guardPreflight(domain, {
       relatedDomains: grp ? grp.domains : [],
       highRiskHint: !!grp,
@@ -1307,7 +1383,7 @@ async function fetchRouteDetailsCardData(host, { pairing = null, force = true, n
       if (!errorMessage && err && err.message) errorMessage = err.message;
       return null;
     }),
-    syncGuardProtectedList(false).catch(() => null),
+    syncVaultExitProfile(false).catch(() => null),
     readWebRTCProtectionState().catch(() => null),
   ]);
   const offline = !preflight && !inspectRes;
@@ -1322,7 +1398,10 @@ async function fetchRouteDetailsCardData(host, { pairing = null, force = true, n
       errorMessage,
       preflight,
       inspectResult: inspectRes,
+      exitProfile,
       lockedDomains: (protectedCache && protectedCache.lockedDomains) || [],
+      routerGroups,
+      brandName,
       browserTimeZone: getLocalBrowserTimeZone(),
       browserLanguage: getLocalBrowserLanguage(),
       webrtcStatus,
@@ -1355,15 +1434,16 @@ async function runContextRouteDetailsCard(tab, host, pairing) {
 }
 
 async function performSafeResidentialLock(host) {
-  const grp = findHighRiskGroup(host);
-  const [preflight, inspectRes, protectedCache] = await Promise.all([
+  const protectedCache = await syncGuardProtectedList(false).catch(() => null);
+  const routerGroups = (protectedCache && protectedCache.groups) || null;
+  const grp = findHighRiskGroup(host, routerGroups);
+  const [preflight, inspectRes] = await Promise.all([
     guardPreflight(host, {
       relatedDomains: grp ? grp.domains : [],
       highRiskHint: !!grp,
       serviceGroup: grp ? grp.name : "",
     }).catch(() => null),
     cachedInspect(host, false).catch(() => null),
-    syncGuardProtectedList(false).catch(() => null),
   ]);
 
   const decision = evaluateSafeResidentialLock({
@@ -1371,6 +1451,7 @@ async function performSafeResidentialLock(host) {
     preflight,
     inspectResult: inspectRes,
     lockedDomains: (protectedCache && protectedCache.lockedDomains) || [],
+    routerGroups,
   });
 
   if (decision.action === "already_locked") {
@@ -1379,7 +1460,7 @@ async function performSafeResidentialLock(host) {
       ok: true,
       alreadyLocked: true,
       tone,
-      title: "该站已锁定固定海外住宅 IP",
+      title: "该站已绑定指定固定业务出口",
       detail: decision.message,
     };
   }
@@ -1389,7 +1470,7 @@ async function performSafeResidentialLock(host) {
       ok: false,
       tone: "warn",
       title: "当前页面不支持锁定",
-      error: decision.message || "仅支持对公网 HTTP/HTTPS 网站执行住宅 IP 锁定。",
+      error: decision.message || "仅支持对公网 HTTP/HTTPS 网站执行固定出口绑定。",
     };
   }
 
@@ -1403,7 +1484,7 @@ async function performSafeResidentialLock(host) {
       unlock: false,
     });
     const count = Array.isArray(res && res.locked_domains) ? res.locked_domains.length : 1;
-    const slotLabel = String((res && (res.target_slot_label || res.target_outbound)) || decision.suggestedLabel || "固定海外住宅线路").trim();
+    const slotLabel = String((res && (res.target_slot_label || res.target_outbound)) || decision.suggestedLabel || "指定固定业务出口").trim();
     const detail = count > 1
       ? `已将 ${decision.domain} 及关联域名共 ${count} 项锁定至“${slotLabel}”，变更已记录并支持快照撤回。`
       : `已将 ${decision.domain} 锁定至“${slotLabel}”，变更已记录并支持快照撤回。`;
@@ -1412,15 +1493,15 @@ async function performSafeResidentialLock(host) {
       ok: true,
       alreadyLocked: false,
       tone: "ok",
-      title: "已锁定到海外住宅 IP",
+      title: "已绑定指定固定业务出口",
       detail,
     };
   } catch (err) {
     return {
       ok: false,
       tone: "error",
-      title: "未能锁定海外住宅 IP",
-      error: (err && err.message) || "锁定失败，请确认路由器已配置可用的海外住宅线路",
+      title: "未能绑定指定固定业务出口",
+      error: (err && err.message) || "绑定失败，请确认路由器已配置可用的固定业务出口线路",
     };
   }
 }
@@ -1447,15 +1528,17 @@ async function runContextSafeResidentialLock(tab, host) {
   await flashBadge(tab.id, "!", res.tone === "warn" ? "#d97706" : "#c62828", res.error);
   await notifyTabToast(tab.id, {
     tone: res.tone || "error",
-    title: res.title || "未能锁定海外住宅 IP",
+    title: res.title || "未能绑定指定固定业务出口",
     detail: res.error,
     durationMs: 5200,
   });
 }
 
 async function runContextCopySanitizedDiag(tab, host, pairing) {
-  const grp = host ? findHighRiskGroup(host) : null;
-  const [preflightRes, inspectRes, telemetry] = await Promise.all([
+  const protectedCache = pairing ? await syncGuardProtectedList(false).catch(() => null) : null;
+  const routerGroups = (protectedCache && protectedCache.groups) || null;
+  const grp = host ? findHighRiskGroup(host, routerGroups) : null;
+  const [preflightRes, inspectRes, exitProfile, telemetry] = await Promise.all([
     pairing && host
       ? guardPreflight(host, {
           relatedDomains: grp ? grp.domains : [],
@@ -1464,6 +1547,7 @@ async function runContextCopySanitizedDiag(tab, host, pairing) {
         }).catch(() => null)
       : Promise.resolve(null),
     pairing && host ? cachedInspect(host, false).catch(() => null) : Promise.resolve(null),
+    pairing ? syncVaultExitProfile(false).catch(() => null) : Promise.resolve(null),
     tab && typeof tab.id === "number"
       ? collectSanitizedTabTelemetry(tab.id).catch(() => ({ failedRequests: [], errorSignals: [] }))
       : Promise.resolve({ failedRequests: [], errorSignals: [] }),
@@ -1473,6 +1557,8 @@ async function runContextCopySanitizedDiag(tab, host, pairing) {
     host,
     preflight: preflightRes,
     inspectResult: inspectRes,
+    exitProfile,
+    routerGroups,
     failedRequests: telemetry.failedRequests,
     errorSignals: telemetry.errorSignals,
     paired: Boolean(pairing),
@@ -1531,8 +1617,11 @@ async function autoBootstrapZeroTouch() {
   if (!pairing) {
     const res = await tryAutoInheritLocalPairing().catch(() => null);
     if (res && res.ok && res.pairing) {
+      syncRouterBranding({ force: false, routerOrigin: res.pairing.routerOrigin }).catch(() => {});
       await syncVaultShieldState({ forceProfile: true }).catch(() => {});
     }
+  } else if (pairing.routerOrigin) {
+    syncRouterBranding({ force: false, routerOrigin: pairing.routerOrigin }).catch(() => {});
   }
 }
 
@@ -1590,7 +1679,7 @@ if (chrome.contextMenus && chrome.contextMenus.onClicked) {
         await notifyTabToast(tab.id, {
           tone: "warn",
           title: "当前页面无需此操作",
-          detail: "仅支持对公网 HTTP/HTTPS 网站执行页面诊断或住宅 IP 锁定。",
+          detail: "仅支持对公网 HTTP/HTTPS 网站执行页面诊断或固定出口绑定。",
         });
       }
       return;
@@ -1607,7 +1696,7 @@ if (chrome.contextMenus && chrome.contextMenus.onClicked) {
         await notifyTabToast(tab.id, {
           tone: "warn",
           title: "当前为普通成员授权，仅管理员可执行此修改",
-          detail: "如需锁定固定住宅 IP，请联系管理员操作。",
+          detail: "如需绑定指定固定出口，请联系管理员操作。",
         });
         return;
       }
@@ -2059,7 +2148,7 @@ closeLeftoverMonitorTabs(chrome.storage.session, (id) => chrome.tabs.remove(id))
 // Open API tasks wait for this, so a tab opened by a new task is never taken for an orphan.
 const openApiOrphansClosed = closeOrphanTabs(chrome.storage.local, chrome.storage.session, (id) => chrome.tabs.get(id).catch(() => null), (id) => chrome.tabs.remove(id)).catch(() => {});
 
-// ---------- Pre-flight Anti-Ban Guard & Right-Click AI Page Diagnose ----------
+// ---------- Pre-flight Route Policy Guard & Right-Click AI Page Diagnose ----------
 
 async function syncGuardProtectedList(force = false) {
   const pairing = await loadPairing();
@@ -2075,6 +2164,7 @@ async function syncGuardProtectedList(force = false) {
       ts: Date.now(),
       lockedDomains: Array.isArray(res.locked_domains) ? res.locked_domains : [],
       highRiskDomains: Array.isArray(res.high_risk_domains) ? res.high_risk_domains : [],
+      groups: extractRouterProtectedGroups(res),
     };
     await chrome.storage.session.set({ [GUARD_PROTECTED_CACHE_KEY]: payload });
     return payload;
@@ -2095,7 +2185,8 @@ async function maybeRunPreflightGuard(tabId, rawUrl) {
   const protectedCache = await syncGuardProtectedList(false);
   const locked = (protectedCache && protectedCache.lockedDomains) || [];
   const highRisk = (protectedCache && protectedCache.highRiskDomains) || [];
-  if (!isProtectedDomain(host, locked, highRisk)) {
+  const routerGroups = (protectedCache && protectedCache.groups) || null;
+  if (!isProtectedDomain(host, locked, highRisk, routerGroups)) {
     return false;
   }
 
@@ -2114,7 +2205,7 @@ async function maybeRunPreflightGuard(tabId, rawUrl) {
   }, 2500);
 
   try {
-    const grp = findHighRiskGroup(host);
+    const grp = findHighRiskGroup(host, routerGroups);
     const pf = await guardPreflight(host, {
       relatedDomains: grp ? grp.domains : [],
       highRiskHint: !!grp,
@@ -2391,7 +2482,9 @@ async function syncVaultExitProfile(force = false) {
 
 async function refreshVaultExtensionScan() {
   try {
-    const scan = await scanThirdPartyExtensions(chrome.management, chrome.runtime.id);
+    const scan = await scanThirdPartyExtensions(chrome.management, chrome.runtime.id, {
+      permissionsApi: chrome.permissions,
+    });
     await chrome.storage.session
       .set({ [AI_VAULT_EXT_SCAN_CACHE_KEY]: { ts: Date.now(), ...scan } })
       .catch(() => {});
@@ -2514,8 +2607,40 @@ if (chrome.permissions && chrome.permissions.onRemoved) {
   });
 }
 
+// Syncs OEM branding strictly in the MV3 Service Worker ONLY when host permission for the paired
+// router origin is granted (bypassing CORS cleanly so legacy routers never emit foreground CORS errors).
+async function syncRouterBranding({ force = false, routerOrigin = "" } = {}) {
+  const pairing = await loadPairing().catch(() => null);
+  const origin = String(routerOrigin || (pairing && pairing.routerOrigin) || "").trim();
+  if (!origin) {
+    await clearCachedBranding().catch(() => {});
+    return { ...DEFAULT_BRANDING };
+  }
+  let hasHostPerm = true;
+  if (chrome.permissions && typeof chrome.permissions.contains === "function") {
+    try {
+      const cleanOrigin = new URL(origin).origin;
+      hasHostPerm = await chrome.permissions.contains({ origins: [`${cleanOrigin}/*`] });
+    } catch {
+      hasHostPerm = false;
+    }
+  }
+  if (!hasHostPerm) {
+    return loadCachedBranding(chrome.storage.local, { expectedOrigin: origin }).catch(() => ({ ...DEFAULT_BRANDING }));
+  }
+  return fetchRouterBranding(origin, { force }).catch(() =>
+    loadCachedBranding(chrome.storage.local, { expectedOrigin: origin }).catch(() => ({ ...DEFAULT_BRANDING })),
+  );
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || !sender || sender.id !== chrome.runtime.id) return false;
+  if (msg.type === "branding-sync") {
+    syncRouterBranding({ force: Boolean(msg.force), routerOrigin: msg.routerOrigin || "" })
+      .then((branding) => sendResponse({ ok: true, branding }))
+      .catch(() => sendResponse({ ok: false, branding: { ...DEFAULT_BRANDING } }));
+    return true;
+  }
   if (msg.type === "vault-sync") {
     syncVaultShieldState({ forceProfile: Boolean(msg.forceProfile) })
       .then((res) => sendResponse(res))

@@ -1,34 +1,53 @@
 #!/usr/bin/env node
-// Guard & auto-bump script for clients/browser-assistant/manifest.json version.
+// Guard & auto-bump script for browser extension manifest.json version.
 // Zero external dependencies; works on Windows, Linux, and macOS.
 //
 // Usage:
-//   node clients/browser-assistant/scripts/check-or-bump-version.mjs [--check | --auto-bump] [--base <ref>] [--cwd <dir>] [--json]
+//   node scripts/check-or-bump-version.mjs [--check | --auto-bump] [--base <ref>] [--cwd <dir>] [--json]
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const EXT_PREFIX = "clients/browser-assistant/";
-export const MANIFEST_REL = "clients/browser-assistant/manifest.json";
-export const PACKAGE_REL = "clients/browser-assistant/package.json";
+export const EXT_PREFIX = "";
+export const MANIFEST_REL = "manifest.json";
+export const PACKAGE_REL = "package.json";
+const LEGACY_MONOREPO_PREFIX = "clients/browser-assistant/";
 
-export function isRuntimeFile(repoRelPath) {
+const RUNTIME_ROOT_DIRS = new Set(["src", "icons", "rules", "_locales"]);
+
+export function isRuntimeFile(repoRelPath, extPrefix = EXT_PREFIX) {
   const norm = String(repoRelPath || "").replaceAll("\\", "/").replace(/^\.\//, "");
-  if (!norm.startsWith(EXT_PREFIX)) return false;
-  const sub = norm.slice(EXT_PREFIX.length);
+  let sub = norm;
+  if (extPrefix) {
+    if (!norm.startsWith(extPrefix)) return false;
+    sub = norm.slice(extPrefix.length);
+  } else if (norm.startsWith(LEGACY_MONOREPO_PREFIX)) {
+    sub = norm.slice(LEGACY_MONOREPO_PREFIX.length);
+  }
   if (!sub) return false;
-  if (sub.startsWith("tests/") || sub.startsWith("scripts/") || sub.startsWith("dist/") || sub.startsWith("node_modules/")) {
+  if (
+    sub.startsWith("tests/") ||
+    sub.startsWith("scripts/") ||
+    sub.startsWith("dist/") ||
+    sub.startsWith("node_modules/") ||
+    sub.startsWith(".git/") ||
+    sub.startsWith(".github/")
+  ) {
     return false;
   }
-  if (sub === "package.json" || sub === "package-lock.json") {
+  if (sub === "package.json" || sub === "package-lock.json" || sub === "latest.json") {
     return false;
   }
-  if (/\.md$/i.test(sub)) {
+  if (/\.md$/i.test(sub) || /\.test\.[cm]?js$/i.test(sub)) {
     return false;
   }
-  return true;
+  if (sub === "manifest.json") {
+    return true;
+  }
+  const top = sub.split("/")[0];
+  return RUNTIME_ROOT_DIRS.has(top);
 }
 
 export function parseVersion(versionStr) {
@@ -113,6 +132,39 @@ export function resolveBaseRef(repoRoot, explicitBase) {
   return null;
 }
 
+function resolveExtensionLayout(repoRoot, compareCommit) {
+  const rootHasWorktree = existsSync(join(repoRoot, MANIFEST_REL));
+  const rootBaseRaw = runGit(repoRoot, ["show", `${compareCommit}:${MANIFEST_REL}`], { allowFail: true });
+  if (rootHasWorktree || rootBaseRaw !== null) {
+    return {
+      extPrefix: EXT_PREFIX,
+      manifestRel: MANIFEST_REL,
+      packageRel: PACKAGE_REL,
+      pathspec: null,
+      baseManifestRaw: rootBaseRaw,
+    };
+  }
+  const legacyManifestRel = `${LEGACY_MONOREPO_PREFIX}manifest.json`;
+  const legacyPackageRel = `${LEGACY_MONOREPO_PREFIX}package.json`;
+  const legacyBaseRaw = runGit(repoRoot, ["show", `${compareCommit}:${legacyManifestRel}`], { allowFail: true });
+  if (existsSync(join(repoRoot, legacyManifestRel)) || legacyBaseRaw !== null) {
+    return {
+      extPrefix: LEGACY_MONOREPO_PREFIX,
+      manifestRel: legacyManifestRel,
+      packageRel: legacyPackageRel,
+      pathspec: LEGACY_MONOREPO_PREFIX.slice(0, -1),
+      baseManifestRaw: legacyBaseRaw,
+    };
+  }
+  return {
+    extPrefix: EXT_PREFIX,
+    manifestRel: MANIFEST_REL,
+    packageRel: PACKAGE_REL,
+    pathspec: null,
+    baseManifestRaw: null,
+  };
+}
+
 export function evaluateExtensionVersion({ repoRoot, baseRef, autoBump = false }) {
   const resolvedBase = resolveBaseRef(repoRoot, baseRef);
   if (!resolvedBase) {
@@ -130,7 +182,8 @@ export function evaluateExtensionVersion({ repoRoot, baseRef, autoBump = false }
     ? mergeBaseRaw.trim()
     : runGit(repoRoot, ["rev-parse", `${resolvedBase}^{commit}`]).trim();
 
-  const baseManifestRaw = runGit(repoRoot, ["show", `${compareCommit}:${MANIFEST_REL}`], { allowFail: true });
+  const layout = resolveExtensionLayout(repoRoot, compareCommit);
+  const baseManifestRaw = layout.baseManifestRaw;
   if (baseManifestRaw === null) {
     return {
       ok: true,
@@ -146,7 +199,7 @@ export function evaluateExtensionVersion({ repoRoot, baseRef, autoBump = false }
   const baseVersion = baseManifest.version;
   parseVersion(baseVersion);
 
-  const manifestAbs = join(repoRoot, MANIFEST_REL);
+  const manifestAbs = join(repoRoot, layout.manifestRel);
   if (!existsSync(manifestAbs)) {
     return {
       ok: false,
@@ -164,21 +217,24 @@ export function evaluateExtensionVersion({ repoRoot, baseRef, autoBump = false }
   const currentVersion = currentManifest.version;
   parseVersion(currentVersion);
 
-  const diffOut = runGit(repoRoot, ["diff", "--name-only", compareCommit, "--", EXT_PREFIX.slice(0, -1)]);
-  const untrackedOut = runGit(repoRoot, [
-    "ls-files",
-    "--others",
-    "--exclude-standard",
-    "--",
-    EXT_PREFIX.slice(0, -1),
-  ]);
+  const diffArgs = layout.pathspec
+    ? ["diff", "--name-only", compareCommit, "--", layout.pathspec]
+    : ["diff", "--name-only", compareCommit];
+  const untrackedArgs = layout.pathspec
+    ? ["ls-files", "--others", "--exclude-standard", "--", layout.pathspec]
+    : ["ls-files", "--others", "--exclude-standard"];
+
+  const diffOut = runGit(repoRoot, diffArgs);
+  const untrackedOut = runGit(repoRoot, untrackedArgs);
 
   const allChanged = new Set(
     [...diffOut.split(/\r?\n/), ...untrackedOut.split(/\r?\n/)]
       .map((s) => s.trim())
       .filter(Boolean),
   );
-  const changedRuntimeFiles = [...allChanged].filter(isRuntimeFile).sort();
+  const changedRuntimeFiles = [...allChanged]
+    .filter((p) => isRuntimeFile(p, layout.extPrefix))
+    .sort();
 
   if (changedRuntimeFiles.length === 0) {
     return {
@@ -226,16 +282,16 @@ export function evaluateExtensionVersion({ repoRoot, baseRef, autoBump = false }
 
   const nextManifestRaw = replaceJsonVersion(currentManifestRaw, newVersion);
   writeFileSync(manifestAbs, nextManifestRaw, "utf8");
-  updatedFiles.push(MANIFEST_REL);
+  updatedFiles.push(layout.manifestRel);
 
-  const packageAbs = join(repoRoot, PACKAGE_REL);
+  const packageAbs = join(repoRoot, layout.packageRel);
   if (existsSync(packageAbs)) {
     const pkgRaw = readFileSync(packageAbs, "utf8");
     const pkgParsed = JSON.parse(pkgRaw);
     if (typeof pkgParsed.version === "string") {
       const nextPkgRaw = replaceJsonVersion(pkgRaw, newVersion);
       writeFileSync(packageAbs, nextPkgRaw, "utf8");
-      updatedFiles.push(PACKAGE_REL);
+      updatedFiles.push(layout.packageRel);
     }
   }
 
@@ -292,7 +348,7 @@ function main() {
   const opts = parseCliArgs(process.argv.slice(2));
   if (opts.help) {
     console.log(
-      "Usage: node clients/browser-assistant/scripts/check-or-bump-version.mjs [--check | --auto-bump] [--base <ref>] [--cwd <dir>] [--json]",
+      "Usage: node scripts/check-or-bump-version.mjs [--check | --auto-bump] [--base <ref>] [--cwd <dir>] [--json]",
     );
     process.exit(0);
   }
@@ -328,14 +384,14 @@ function main() {
   }
 
   console.error(
-    `[ext-version] FAIL: clients/browser-assistant runtime files changed relative to ${res.baseRef}, but manifest.json version was not bumped (base=${res.baseVersion}, current=${res.currentVersion}).`,
+    `[ext-version] FAIL: extension runtime files changed relative to ${res.baseRef}, but manifest.json version was not bumped (base=${res.baseVersion}, current=${res.currentVersion}).`,
   );
   console.error("Changed runtime files:");
   for (const f of res.changedRuntimeFiles) {
     console.error(`  - ${f}`);
   }
   console.error(
-    `Fix: run "node clients/browser-assistant/scripts/check-or-bump-version.mjs --auto-bump" (bumps to ${res.suggestedVersion}) or bump clients/browser-assistant/manifest.json manually.`,
+    `Fix: run "node scripts/check-or-bump-version.mjs --auto-bump" (bumps to ${res.suggestedVersion}) or bump manifest.json manually.`,
   );
   process.exit(1);
 }

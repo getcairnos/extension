@@ -32,10 +32,6 @@ import {
 } from "../src/lib/resident-templates.js";
 
 const DS = getResidentTemplate("deepseek_usage_today");
-const CC = getResidentTemplate("anthropic_console_cost");
-const CR = getResidentTemplate("anthropic_console_credits");
-const G1 = getResidentTemplate("google_one_ai_credits");
-const AS = getResidentTemplate("google_aistudio_spend");
 
 // Page text shapes as read on 2026-12-18 (figures changed, names removed).
 const DS_HEAD = "用量信息\nAPI keys\n项目\n充值\n账单\n测试用户\n用量信息\n所有日期均按 MDT / CST 时间显示。\n充值余额\n余额预警已开启 \n去设置\n¥14.18\nCNY\n去充值\n累计消费金额\n¥260.58\nCNY\n";
@@ -48,14 +44,6 @@ const DS_CLICKS = {
   时间维度: { text: DS_DROPDOWN },
   今天: { text: DS_TODAY },
 };
-
-const CLAUDE_SIDE = "Claude Console\n搜索 Console…\n文档\n\n额度余额\nUS$198.56\n\n支出与用量\n概览\n费用\n账单\n支出限额\nAPI 使用情况\n缓存分析\n\n测试用户\nTest Org\n\n";
-const CC_MTD = `${CLAUDE_SIDE}费用\n您组织的用量费用随时间的变化情况。\n范围\n本月至今\n\nAPI 密钥\n全部\n模型\n全部\n\n总费用 \n\nUS$1.44\nToken 总费用\nUS$0.00\n网页搜索总费用\nUS$0.00\n每日费用`;
-const CC_30D = CC_MTD.replace("本月至今", "最近 30 天");
-const CR_PAGE = `${CLAUDE_SIDE}账单\n额度余额\n购买的额度可用于 API、Claude Code 和 Playground。促销额度可能适用于特定模型和产品\nUS$0.00\n可用促销抵扣金 US$198.55\n购买额度\n促销额度\n名称\t剩余余额\nAPI credit (Ultra)\t\nUS$198.55 / US$200.00`;
-const CONSOLE_LOGIN = "Claude Console\n开发者文档\n基于 Claude Platform 构建\n使用 Google 继续\n或\n使用电子邮箱继续\n继续操作即表示您同意";
-const G1_PAGE = "One\nhelp_outline\nsettings\n设置\nAI 点数活动记录\nAI 点数可让您在达到方案用量限额时继续使用 AI 模型和功能。\n详细了解 AI 点数的消耗方式\nAI 点数\n120\nadd\n添加\n您的近期活动\n近期无活动";
-const AS_PAGE = "Gemini API 支出\n第 1 层级\n项目\nTestProject\n每月支出上限实验性\n设置支出上限\nUS$105.90\n/\n-\n每月第一天重置。\n28 天\n所有 API 密钥\n所有模型\n您的总费用\nNovember 21 - December 18, 2026\n费用\n$105.90\n-\n节省的费用\n$100.00\n=\n总费用\n$5.90\n";
 
 // A scripted browser tab. `timeline` patches the tab after N ms; `clicks` maps a control's text
 // to the change clicking it makes (missing key = control not on the page).
@@ -122,10 +110,10 @@ function fakeBrowser({ url, text = "", title = "", loadingMs = 0, timeline = [],
 
 const byKey = (r) => Object.fromEntries(r.values.map((v) => [v.key, v.value]));
 
-test("whitelist: each template stays on one https origin, with safe view-only steps", () => {
+test("whitelist: pure-white domestic baseline keeps only DeepSeek template on one https origin, with safe view-only steps", () => {
   assert.deepEqual(
     RESIDENT_TEMPLATES.map((t) => t.id),
-    ["deepseek_usage_today", "anthropic_console_cost", "anthropic_console_credits", "google_one_ai_credits", "google_aistudio_spend"],
+    ["deepseek_usage_today"],
   );
   for (const t of RESIDENT_TEMPLATES) {
     assert.match(t.origin, /^https:\/\/[a-z0-9.-]+$/);
@@ -167,10 +155,10 @@ test("template not allowed on this computer is refused without opening a tab", a
 });
 
 test("extra args cannot change what is opened or clicked", async () => {
-  const b = fakeBrowser({ url: CC.url, text: CC_MTD });
-  await runResidentTemplate({ template_id: CC.id, url: "https://203.0.113.5/", steps: [{ text: "去充值" }], script: "x" }, b);
-  assert.deepEqual(b.log.created, [CC.url]);
-  assert.deepEqual(b.log.clicks, []);
+  const b = fakeBrowser({ url: DS.url, text: DS_TODAY, clicks: DS_CLICKS });
+  await runResidentTemplate({ template_id: DS.id, url: "https://203.0.113.5/", steps: [{ text: "去充值" }], script: "x" }, b);
+  assert.deepEqual(b.log.created, [DS.url]);
+  assert.ok(!b.log.clicks.includes("去充值"));
 });
 
 test("DeepSeek: clears the remembered filter, picks 今天 and reads today's figures", async () => {
@@ -232,88 +220,33 @@ test("a view with the wrong range or filters is not read", async () => {
   const r = await runResidentTemplate({ template_id: DS.id }, b);
   assert.equal(r.status, "page_changed");
   assert.deepEqual(r.values, []);
-
-  const c = fakeBrowser({ url: CC.url, text: CC_30D });
-  const rc = await runResidentTemplate({ template_id: CC.id }, c);
-  assert.equal(rc.status, "page_changed");
-  assert.match(rc.note, /范围或筛选/);
-});
-
-test("Claude console cost: month-to-date total from the URL range, no clicks", async () => {
-  const b = fakeBrowser({ url: CC.url, text: CC_MTD });
-  const r = await runResidentTemplate({ template_id: CC.id }, b);
-  assert.equal(r.status, "ok", r.note);
-  assert.deepEqual(byKey(r), { cost_month: 1.44, token_cost_month: 0 });
-  assert.deepEqual(b.log.clicks, []);
-  assert.ok(CC.url.endsWith("/spending/cost?range=mtd"));
-});
-
-test("Claude console credits: side-bar total, purchased and promotional credit", async () => {
-  const b = fakeBrowser({ url: CR.url, text: CR_PAGE });
-  const r = await runResidentTemplate({ template_id: CR.id }, b);
-  assert.equal(r.status, "ok", r.note);
-  assert.deepEqual(byKey(r), { credit_balance: 198.56, credit_purchased: 0, credit_promo: 198.55 });
-});
-
-test("waits for late parts of the page instead of returning the side bar alone", async () => {
-  const b = fakeBrowser({ url: CR.url, text: CLAUDE_SIDE, timeline: [{ at: 4000, patch: { text: CR_PAGE } }] });
-  const r = await runResidentTemplate({ template_id: CR.id }, b);
-  assert.equal(r.status, "ok", r.note);
-  assert.deepEqual(byKey(r), { credit_balance: 198.56, credit_purchased: 0, credit_promo: 198.55 });
-
-  const p = fakeBrowser({ url: CR.url, text: CLAUDE_SIDE });
-  const start = p.now();
-  const rp = await runResidentTemplate({ template_id: CR.id }, p);
-  assert.equal(rp.status, "ok");
-  assert.deepEqual(byKey(rp), { credit_balance: 198.56 });
-  assert.match(rp.note, /未读到：credit_purchased、credit_promo/);
-  assert.ok(p.now() - start < RESIDENT_MAX_RUN_MS);
-});
-
-test("Google One AI credits and AI Studio spend parse", async () => {
-  const g = await runResidentTemplate({ template_id: G1.id }, fakeBrowser({ url: G1.url, text: G1_PAGE }));
-  assert.equal(g.status, "ok", g.note);
-  assert.deepEqual(byKey(g), { ai_credits: 120 });
-  const a = await runResidentTemplate(
-    { template_id: AS.id },
-    fakeBrowser({ url: "https://aistudio.google.com/spend?project=test-project", text: AS_PAGE }),
-  );
-  assert.equal(a.status, "ok", a.note);
-  assert.deepEqual(byKey(a), { spend_month: 105.9, cost_28d: 105.9, saved_28d: 100, net_28d: 5.9 });
 });
 
 test("waits for the page to render before acting", async () => {
   const b = fakeBrowser({
-    url: CC.url,
-    text: "Claude Console\n加载中",
+    url: DS.url,
+    text: "DeepSeek 开放平台\n加载中",
     loadingMs: 2500,
-    timeline: [{ at: 5000, patch: { text: CC_MTD } }],
+    timeline: [{ at: 5000, patch: { text: DS_DEFAULT } }],
+    clicks: DS_CLICKS,
   });
-  const r = await runResidentTemplate({ template_id: CC.id }, b);
+  const r = await runResidentTemplate({ template_id: DS.id }, b);
   assert.equal(r.status, "ok", r.note);
   assert.deepEqual(b.log.removed, [7]);
 });
 
-test("redirect to a sign-in path or sign-in site reports need_login without reading", async () => {
-  for (const [tpl, url] of [
-    [DS, "https://platform.deepseek.com/sign_in?redirect=%2Fusage"],
-    [G1, "https://accounts.google.com/v3/signin/identifier?continue=x"],
-    [AS, "https://accounts.google.com/ServiceLogin"],
-  ]) {
-    const b = fakeBrowser({ url });
-    const r = await runResidentTemplate({ template_id: tpl.id }, b);
-    assert.equal(r.status, "need_login", url);
-    assert.equal(b.log.reads, 0, url);
-    assert.ok(!r.note.includes("?"), "note keeps no query string");
-    assert.deepEqual(b.log.removed, [7]);
-  }
+test("redirect to a sign-in path reports need_login without reading", async () => {
+  const b = fakeBrowser({ url: "https://platform.deepseek.com/sign_in?redirect=%2Fusage" });
+  const r = await runResidentTemplate({ template_id: DS.id }, b);
+  assert.equal(r.status, "need_login");
+  assert.equal(b.log.reads, 0);
+  assert.ok(!r.note.includes("?"), "note keeps no query string");
+  assert.deepEqual(b.log.removed, [7]);
 });
 
 test("sign-in page rendered in place reports need_login and clicks nothing", async () => {
-  const b = fakeBrowser({ url: DS.url, text: CONSOLE_LOGIN, clicks: DS_CLICKS });
-  const r0 = await runResidentTemplate({ template_id: CC.id }, fakeBrowser({ url: CC.url, text: CONSOLE_LOGIN }));
-  assert.equal(r0.status, "need_login");
-  const r = await runResidentTemplate({ template_id: DS.id }, fakeBrowser({ url: DS.url, text: "验证码登录\n密码登录" }));
+  const b = fakeBrowser({ url: DS.url, text: "验证码登录\n密码登录", clicks: DS_CLICKS });
+  const r = await runResidentTemplate({ template_id: DS.id }, b);
   assert.equal(r.status, "need_login");
   assert.deepEqual(b.log.clicks, []);
 });
@@ -341,19 +274,18 @@ test("URL outside the whitelist is not read and reports page_changed", async () 
     assert.equal(b.log.reads, 0, url);
     assert.deepEqual(b.log.removed, [7], url);
   }
-  assert.equal(classifyResidentUrl(AS, "https://aistudio.google.com/api-keys"), "off", "the key list page is never read");
 });
 
 test("navigation between the URL check and the read is caught", async () => {
-  const b = fakeBrowser({ url: CC.url, readHref: "https://platform.claude.com/settings/keys", text: "sk-ant-xxxx" });
-  const r = await runResidentTemplate({ template_id: CC.id }, b);
+  const b = fakeBrowser({ url: DS.url, readHref: "https://platform.deepseek.com/api_keys", text: "sk-proj-xxxx" });
+  const r = await runResidentTemplate({ template_id: DS.id }, b);
   assert.equal(r.status, "page_changed");
-  assert.ok(!JSON.stringify(r).includes("sk-ant"));
+  assert.ok(!JSON.stringify(r).includes("sk-proj"));
 });
 
 test("rendered page without the figures reports page_changed, never ok", async () => {
-  const b = fakeBrowser({ url: G1.url, text: "AI 点数活动记录\nAI 点数\n新版页面" });
-  const r = await runResidentTemplate({ template_id: G1.id }, b);
+  const b = fakeBrowser({ url: DS.url, text: "累计消费金额\n新版页面", clicks: {} });
+  const r = await runResidentTemplate({ template_id: DS.id }, b);
   assert.equal(r.status, "page_changed");
   assert.deepEqual(r.values, []);
   assert.deepEqual(b.log.removed, [7]);
@@ -452,23 +384,19 @@ test("result text fields are capped", () => {
 test("parse rules: line-anchored labels, separators and unit suffixes", () => {
   const { values } = parseResidentFields(DS, "累计消费金额\n¥9.00\n消费金额\n¥1,000.5\nAPI 请求次数\n2.5万\n次\nTokens\n12K");
   assert.deepEqual(Object.fromEntries(values.map((v) => [v.key, v.value])), { cost_today: 1000.5, requests_today: 25000, tokens_today: 12000, cost_total: 9 });
-  const en = evaluateResidentPage(CC, "Cost\nRange\nMonth to date\nTotal cost\n$1,234.50\nToken cost\n$1,200.00");
-  assert.equal(en.status, "ok");
-  assert.deepEqual(Object.fromEntries(en.values.map((v) => [v.key, v.value])), { cost_month: 1234.5, token_cost_month: 1200 });
 });
 
 test("tool definition carries only authorized, known template ids", () => {
-  const def = residentToolDef(["anthropic_console_cost", "nope", "deepseek_usage_today", "deepseek_usage_today"]);
+  const def = residentToolDef(["unknown_tpl", "nope", "deepseek_usage_today", "deepseek_usage_today"]);
   assert.equal(def.name, RESIDENT_TOOL_NAME);
-  assert.deepEqual(def.authorized_templates, ["deepseek_usage_today", "anthropic_console_cost"]);
+  assert.deepEqual(def.authorized_templates, ["deepseek_usage_today"]);
   assert.deepEqual(def.input_schema.properties.template_id.enum, def.authorized_templates);
   assert.deepEqual(residentToolDef([]).authorized_templates, []);
 });
 
-test("revoking one Claude console template keeps the host permission the other still needs", () => {
-  assert.deepEqual(originsToRelease("anthropic_console_cost", ["anthropic_console_cost", "anthropic_console_credits"]), []);
-  assert.deepEqual(originsToRelease("anthropic_console_cost", ["anthropic_console_cost"]), ["https://platform.claude.com/*"]);
-  assert.deepEqual(originsToRelease("google_one_ai_credits", ["google_one_ai_credits", "google_aistudio_spend"]), ["https://one.google.com/*"]);
+test("revoking DeepSeek template releases its host permission when unused by inspect_sites", () => {
+  assert.deepEqual(originsToRelease("deepseek_usage_today", ["deepseek_usage_today"], ["https://platform.deepseek.com"]), []);
+  assert.deepEqual(originsToRelease("deepseek_usage_today", ["deepseek_usage_today"], []), ["https://platform.deepseek.com/*"]);
 });
 
 test("settings default to off and drop unknown ids", () => {
@@ -477,12 +405,12 @@ test("settings default to off and drop unknown ids", () => {
     normalizeResidentSettings({
       enabled: "yes",
       authorized: ["x", "deepseek_usage_today"],
-      inspect_sites: ["https://evil.example", "https://platform.deepseek.com/", "HTTPS://PLATFORM.CLAUDE.COM"],
+      inspect_sites: ["https://evil.example", "https://platform.deepseek.com/", "https://unknown.example"],
     }),
     {
       enabled: false,
       authorized: ["deepseek_usage_today"],
-      inspect_sites: ["https://platform.deepseek.com", "https://platform.claude.com"],
+      inspect_sites: ["https://platform.deepseek.com"],
     },
   );
 });
@@ -722,14 +650,10 @@ test("a finished request on a registered data path lets unchanged figures count 
   assert.equal(r.steps[2].settle.requests, 2);
 });
 
-test("data requests count only on the template's registered paths; templates without paths never count", () => {
+test("data requests count only on the template's registered paths", () => {
   assert.equal(dataRequestsSeen(DS, ["/api/v0/usage/by_api_key/amount", "/api/v0/users/current", "/gator/list"]), 1);
   assert.equal(dataRequestsSeen(DS, ["/api/v0/usage"]), 0);
   assert.equal(dataRequestsSeen(DS, null), 0);
-  for (const t of [CC, CR, G1, AS]) {
-    assert.deepEqual([...t.dataPaths], []);
-    assert.equal(dataRequestsSeen(t, ["/api/anything", "/spending/cost"]), 0);
-  }
   for (const t of RESIDENT_TEMPLATES) for (const d of t.dataPaths) assert.match(d, /^\/[a-z0-9_/-]+\/$/);
 });
 

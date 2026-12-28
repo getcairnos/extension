@@ -1,3 +1,4 @@
+import { applyBrandingToDocument, loadCachedBranding } from "../lib/branding.js";
 import { jumpURL } from "../lib/host.js";
 import { GUARD_DIAG_RESULT_KEY } from "../lib/preflight-guard.js";
 import { guardLock, loadPairing, undoChange } from "../lib/router-api.js";
@@ -22,6 +23,17 @@ function showError(msg) {
 
 async function init() {
   state.pairing = await loadPairing();
+  const origin = (state.pairing && state.pairing.routerOrigin) || "";
+  const cachedBrand = await loadCachedBranding(chrome.storage.local, { expectedOrigin: origin }).catch(() => null);
+  if (cachedBrand) applyBrandingToDocument(cachedBrand);
+  if (origin && chrome.runtime && typeof chrome.runtime.sendMessage === "function") {
+    chrome.runtime
+      .sendMessage({ type: "branding-sync", routerOrigin: origin })
+      .then((res) => {
+        if (res && res.ok && res.branding) applyBrandingToDocument(res.branding);
+      })
+      .catch(() => {});
+  }
   const got = await chrome.storage.session.get(GUARD_DIAG_RESULT_KEY);
   const payload = got && got[GUARD_DIAG_RESULT_KEY];
   if (!payload || !payload.result) {

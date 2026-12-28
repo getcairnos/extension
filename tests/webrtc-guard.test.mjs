@@ -153,7 +153,7 @@ test("resolveEffectiveWebRTCStatus flips leaked pill to green protected pill onc
   assert.match(warnStatus.title, /点击开启/);
 
   const warnCard = buildRouteDetailsCardData({
-    host: "claude.ai",
+    host: "app.example.org",
     paired: true,
     inspectResult: { ok: true, decision: "slot", slot: { label: "US-1", exit_country: "US" } },
     webrtcStatus: warnStatus,
@@ -169,7 +169,7 @@ test("resolveEffectiveWebRTCStatus flips leaked pill to green protected pill onc
   assert.equal(okStatus.actionable, false);
 
   const okCard = buildRouteDetailsCardData({
-    host: "claude.ai",
+    host: "app.example.org",
     paired: true,
     inspectResult: { ok: true, decision: "slot", slot: { label: "US-1", exit_country: "US" } },
     webrtcStatus: okStatus,

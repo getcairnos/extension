@@ -13,11 +13,11 @@
 <body>
   <main class="wrap">
     <header class="page-head">
-      <span class="brand-logo-pic">
+      <span class="brand-logo-pic" data-brand-logo-slot>
         <img class="brand-logo brand-logo-light" src="../../icons/cairn-icon-light.svg" alt="" width="28" height="28">
         <img class="brand-logo brand-logo-dark" src="../../icons/cairn-icon-dark.svg" alt="" width="28" height="28">
       </span>
-      <h1>AI浏览器助手 · 设置</h1>
+      <h1><span data-brand-name>成蹊</span> <span class="badge" data-brand-os-badge>OS</span> · AI浏览器助手设置</h1>
     </header>
 
     <!-- Local device pairing info, self-rename & unpair -->
@@ -49,7 +49,12 @@
           <p id="renameSelfError" class="error" role="alert" hidden></p>
         </div>
       </div>
-      <p id="pairingUnpairedHint" class="hint" hidden>当前尚未与局域网成蹊路由器配对，请点击浏览器工具栏“AI浏览器助手”图标完成免码授权。</p>
+      <div id="pairingUnpairedHint" hidden>
+        <p class="hint">当前尚未与局域网 <span data-brand-name>成蹊</span> 路由器配对（默认地址 <code data-brand-lan-domain>cairn.lan</code>），配对表单统一位于工具栏“AI浏览器助手”主面板。</p>
+        <div class="tpl-actions" style="margin-top:6px;">
+          <button id="optOpenPairBtn" type="button" class="primary">前往主面板配对</button>
+        </div>
+      </div>
       <div id="optInheritPairBox" class="perm-box" hidden>
         <p id="optInheritPairDesc" class="hint">检测到本机电脑助手已连接路由器，点一下即可免输码继承配对。</p>
         <div class="tpl-actions">
@@ -125,7 +130,7 @@
           <span id="autoCapsuleText">已开启</span>
         </label>
       </div>
-      <p class="hint">登录页 / 风控站 / IP 变更自动浮出出口提示，帮助在输入账号或触发风控前及时核对当前落地 IP。</p>
+      <p class="hint">登录页 / 受保护站点 / 出口 IP 变更时自动浮出出口提示，帮助及时核对当前出口网络状态。</p>
       <div id="capsulePermBox" class="perm-box" hidden>
         <p class="hint">开启页面角落自动浮层需授予网页提示权限（仅在本地浏览器生效，不上传浏览记录）。</p>
         <div class="tpl-actions">
@@ -144,9 +149,21 @@
           <span id="webrtcGuardText">未开启</span>
         </label>
       </div>
-      <p class="hint">开启后通过 Chrome 标准隐私策略（<code>disable_non_proxied_udp</code>）禁止 WebRTC 绕过代理泄露本机真实 IP，防止海外风控站识别本地地址。点击开启时按需申请浏览器隐私设置权限，随时可关闭还原。</p>
+      <p class="hint">开启后通过 Chrome 标准隐私策略（<code>disable_non_proxied_udp</code>）限制 WebRTC 非受控 UDP 通信，避免暴露本机内网及本地网络地址，保护局域网终端隐私。点击开启时按需申请浏览器隐私设置权限，随时可关闭还原。</p>
       <p id="webrtcGuardStatus" class="status" hidden aria-live="polite"></p>
       <p id="webrtcGuardError" class="error" role="alert" hidden></p>
+    </section>
+
+    <!-- AI Sidepanel DLP Read-Only Status (SSOT lives in router native-ai-dlp plugin, ADR-008) -->
+    <section id="dlpStatusSection" class="card" aria-labelledby="dlpStatusTitle">
+      <div class="row-between">
+        <h2 id="dlpStatusTitle">AI 侧栏对话隐私防护（DLP）</h2>
+        <span id="dlpStatusBadge" class="badge">检测中</span>
+      </div>
+      <p id="dlpStatusDetail" class="hint">作用范围：AI 侧栏对话隐私防护。检测模式、敏感词与拦截策略统一由路由器 AI 防泄露插件（native-ai-dlp）管理。</p>
+      <div id="dlpRouterLinkRow" class="tpl-actions" style="margin-top:8px;" hidden>
+        <button id="openRouterDlpBtn" type="button">前往路由器配置 DLP</button>
+      </div>
     </section>
 
     <!-- AI Vault Shield: daily browser reverse guide (ADR-061) -->
@@ -158,7 +175,7 @@
           <span id="vaultReverseGuideText">已开启</span>
         </label>
       </div>
-      <p class="hint">安全舱主开关位于工具栏弹窗。开启后，在日常浏览器误开海外 AI 主站时通过非注入式角标与弹窗提醒切换至专用安全舱（绝不向网页注入 DOM）。</p>
+      <p class="hint">安全舱主开关位于工具栏弹窗。开启后，在日常浏览器访问路由器下发的受保护工作区站点时，通过非注入式角标与弹窗提醒切换至专用安全舱（绝不向网页注入 DOM）。</p>
     </section>
 
     <section class="card" aria-labelledby="residentTitle">
@@ -222,6 +239,43 @@
       <h2 id="openApiLogTitle">外部程序访问记录</h2>
       <p id="openApiSummary" class="hint"></p>
       <ol id="openApiLog" class="access-log"></ol>
+    </section>
+
+    <!-- About & OEM Branding Support (GET /api/branding dynamic inheritance) -->
+    <section id="aboutBrandingSection" class="card" aria-labelledby="aboutBrandingTitle">
+      <div class="row-between">
+        <h2 id="aboutBrandingTitle">关于与技术支持</h2>
+        <span class="badge" data-brand-os-badge>OS</span>
+      </div>
+      <p class="tpl-name"><span data-brand-full>成蹊 CairnOS</span></p>
+      <p class="hint" data-brand-slogan>稳定、高效的团队 AI 办公网络底座</p>
+      <p class="hint" data-brand-about>专为 AI 办公与团队协作打造的智能路由系统</p>
+      <div class="tpl-list">
+        <div class="tpl">
+          <div class="tpl-main">
+            <span class="tpl-name">默认局域网域名</span>
+            <span class="tpl-meta" data-brand-lan-domain>cairn.lan</span>
+          </div>
+        </div>
+        <div class="tpl" data-brand-support-wechat-row hidden>
+          <div class="tpl-main">
+            <span class="tpl-name">技术支持微信</span>
+            <span class="tpl-meta" data-brand-support-wechat></span>
+          </div>
+        </div>
+        <div class="tpl" data-brand-support-url-row>
+          <div class="tpl-main">
+            <span class="tpl-name">官方网站与支持</span>
+            <a class="tpl-meta" data-brand-support-url href="https://cairnos.net/" target="_blank" rel="noopener noreferrer">https://cairnos.net/</a>
+          </div>
+        </div>
+        <div class="tpl" data-brand-support-qr-row hidden>
+          <div class="tpl-main">
+            <span class="tpl-name">扫码联系技术支持</span>
+            <img data-brand-support-qr alt="技术支持二维码" width="120" height="120" hidden>
+          </div>
+        </div>
+      </div>
     </section>
   </main>
 </body>

@@ -1,7 +1,9 @@
 // Pure-White Feature Toggle for Cairn Browser Assistant (v4.3.0).
 // Manages the on-demand toggle for the built-in web-monitor module persisted in chrome.storage.local.
 
-export const FEATURE_HUB_STORAGE_KEY = "cairn:feature_hub:v1";
+import { FEATURE_HUB_STORAGE_KEY } from "./storage-keys.js";
+
+export { FEATURE_HUB_STORAGE_KEY };
 
 export const FEATURE_MODULES = Object.freeze([
   Object.freeze({

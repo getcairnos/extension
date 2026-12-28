@@ -1,145 +1,65 @@
-# AI浏览器助手（Cairn AI Assistant）浏览器扩展
+# AI浏览器助手（CairnOS Browser Assistant）
 
-Chromium 内核浏览器（Chrome / Edge）的 Manifest V3 扩展，配合局域网内的成蹊 AI 路由器使用，提供两项能力：
+Chromium 内核浏览器（Chrome / Edge）Manifest V3 配套扩展，配合局域网内的 **成蹊 CairnOS** 路由器使用，提供本地网络出口可视化、浏览器环境一致性自检、零页面注入工作区护盾、发包前可逆脱敏（DLP）、网页异常诊断与定时监控能力。
 
-- **工具栏角标**：实时显示当前标签页的出口。
-- **Popup**：把当前域名指定到某条出口线路或前置高速通道。
+## 核心能力
 
-所有规则都写入路由器的“按域名多出口分流”（`ConfigState.DomainSlotRules`，管理页 `#domainSlotRulesCard`），每次修改都返回白盒回执，并可以撤回。
-
-后端接口见 `internal/webui/ext_*.go`，契约来自 Issue #180；开放接口标准的后续步骤见 Issue #202。
-
-## 唯一来源
-
-- 本目录是AI浏览器助手扩展的**唯一来源**。路由器 AI 服务（ai-service）“下载扩展包”里打包的就是本目录的内容，不再有第二份扩展代码。
-- 旧的 `browser-ai-assistant`（2.x）不再维护，不再接收修改；已装 2.x 的用户请改装本扩展。
+- **实时出口状态与策略一致性核验**：工具栏角标与主面板实时展示当前标签页在局域网路由器上的出口状态、DNS 加密接管、IPv6 防护与环境一致性核验结果；所有受保护站点规则均由已配对路由器动态下发（零硬编码站点列表）。
+- **零页面注入工作区护盾（AI 安全舱）**：开启安全舱模式后，严格禁止任何脚本/DOM 注入，提供出口与时区对齐核验、按需扩展权限维度洁净度巡检及防误操作提醒。
+- **6 项浏览器环境一致性一键体检**：纯只读核验指定固定出口、DNS 加密接管、IPv6 策略、系统时区对齐、浏览器语言与区域格式一致性，以及 Chrome 原生 WebRTC 防泄露策略（`disable_non_proxied_udp`）。
+- **发包前可逆脱敏（DLP）与 AI 侧边栏助诊**：在侧边栏对话发送前于本地自动遮蔽 API Key、私钥、卡号、手机号与自定义敏感词，支持流式还原与脱敏网页异常诊断。
+- **网页变更监控**：支持通用当前页模板、DeepSeek 状态页及路由器动态下发的扩展监控模板，所有写操作均返回白盒回执并支持快照撤回。
+- **OEM 白牌动态继承**：配对路由器后自动读取匿名 `GET /api/branding` 接口，动态继承品牌名称、角标、安全净化后的 SVG Logo、口号、局域网域名、技术支持信息与主题强调色；未配对时自动回落默认「成蹊 CairnOS」预设。
 
 ## 安装（开发者模式）
 
-1. 打开 `chrome://extensions`（Edge 为 `edge://extensions`），开启“开发者模式”。
-2. 点“加载已解压的扩展程序”，选择本目录 `clients/browser-assistant/`。
-3. 扩展 ID 固定为 `njekkogjoepclckgldbhpmfijgnaabab`。它由 `manifest.json` 里的公钥 `key` 决定，路由器的跨域白名单只放行这个来源。
+1. 打开 `chrome://extensions`（Edge 为 `edge://extensions`），开启右上角「开发者模式」。
+2. 点击「加载已解压的扩展程序」，选择本仓库根目录（或解压后的发布目录）。
+3. 本扩展采用固定公钥标识（离线开发/分发包），Chrome Web Store 上架包通过 `npm run pack -- --cws` 在临时构建目录自动剥离 `key` 字段生成。
 
-## 配对
+## 配对方式
 
-1. 在路由器管理页打开“设置 → 密码与升级 → 访问与安全 → 浏览器助手配对”，点“生成配对码”。配对码 60 秒内有效，只能用一次。
-2. 点击工具栏图标，填写路由器地址和配对码，点“确认配对”。
-3. 浏览器会询问是否允许访问该路由器地址。允许后，扩展用配对码换取访问凭证。
-   - 凭证只保存在 `chrome.storage.local`，只通过请求头 `X-Ext-Token` 发送。
-   - 路由器只保存凭证的摘要，凭证只在配对时的局域网 IP 上有效。
-4. 吊销：在同一张卡片的列表中点“吊销”，扩展立即失效。扩展里的“解除本机配对”只清除本地凭证。
+1. **一键免输码继承配对**：若本机已运行电脑助手并连接局域网路由器，打开主面板点击「一键免输码继承配对」即可在电脑托盘确认签发独立分账令牌。
+2. **局域网免码快速授权**：留空路由器地址（默认探测 `cairn.lan`、`192.168.123.1` 等常见局域网网关）发起申请，在路由器管理页批准即可完成。
+3. **8 位配对码手动配对**：在路由器管理页生成一次性配对码并填入扩展配对表单。
+   - 访问凭证仅存储在 `chrome.storage.local`，仅通过 `X-Ext-Token` 请求头发送至您明确授权的局域网路由器。
+   - 吊销后扩展立即失效，扩展内的「解除配对」仅清除本地凭证。
 
-## 角标
+## 权限说明（最小权限原则）
 
-| 角标 | 含义 | 底色 |
-| --- | --- | --- |
-| `US` / `JP` …（出口国家代码，没有国家代码时取线路名缩写） | 经出口线路 | 青蓝 |
-| `速` | 前置高速通道 | 紫 |
-| `直` | 本地直连 | 绿 |
-| `停` / `!` | 已拦截、路由器暂停，或出口防漂移熔断 | 红 |
-| `?` | 本机尚未配置线路 | 灰 |
-| 无 | 浏览器内部页、本地文件、局域网地址，或尚未配对 | — |
+| 权限类型 | 权限项 | 用途 |
+| :--- | :--- | :--- |
+| 必需权限 | `storage` | 保存局域网路由器配对信息、外观主题、OEM 品牌缓存与短期查询缓存 |
+| 必需权限 | `tabs` | 读取当前标签页域名以展示路由器出口状态，或在用户点击时打开诊断/管理页面 |
+| 必需权限 | `sidePanel` | 提供浏览器侧边栏面板承载仪表盘与 AI 诊断对话 |
+| 必需权限 | `scripting` | 仅在用户主动触发诊断、监控试跑或常驻只读模板时执行本地打包脚本（安全舱模式严格零注入） |
+| 必需权限 | `contextMenus` | 提供右键快捷菜单（查看分流详情、固定出口绑定、异常诊断、复制脱敏排障信息） |
+| 必需权限 | `activeTab` | 用户主动触发操作时对当前活动标签页提供临时作用域访问 |
+| 必需权限 | `alarms` | 驱动 MV3 Service Worker 定时同步路由器通知与用户配置的网页监控任务 |
+| 必需权限 | `notifications` | 在路由器报告出口异常或安全舱防误操作触发时发送本地桌面提醒 |
+| 可选权限（按需申请） | `privacy` | 仅在用户主动开启「WebRTC 防泄露」时申请，用于配置 Chrome 原生 `webRTCIPHandlingPolicy` |
+| 可选权限（按需申请） | `management` | 仅在用户主动开启「第三方插件权限维度洁净度检测」时申请，用于按扩展权限维度检查冲突插件 |
+| 可选主机权限（按需申请） | `http://*/*`, `https://*/*` | 安装时不授予任何网站权限；仅在配对时按需申请所填路由器来源，或在用户显式授权监控/常驻站点时申请对应来源 |
 
-同一域名的查询结果缓存 30 秒（`chrome.storage.session`），并发的相同请求会合并成一次。
+## 常驻只读模式与开放接口
 
-## 权限
+- **常驻只读模板**：默认关闭；开启后仅允许按用户逐项授权的内置白名单模板（当前内置 DeepSeek 开放平台用量模板）在后台标签页执行只读查看与读取，严格禁止充值、编辑、删除、提交、导出、退出登录等任何写操作，不读取 Cookie、localStorage 或密码。
+- **局域网开放接口**：受同一常驻模式总开关控制，仅在用户显式维护的允许站点列表内提供只读浏览与访问日志审计（保留最近 200 条记录，不记录页面正文）。
 
-| 权限 | 用途 |
-| --- | --- |
-| `storage` | 保存配对信息与短期查询缓存 |
-| `tabs` | 读取当前标签页的网址，以便按域名查询出口 |
-| 可选主机权限 | 配对时只申请所填路由器地址这一个来源，不申请全站访问 |
+## 测试、合规门禁与双轨打包
 
-安装时不请求任何网站权限：manifest 没有 `host_permissions`，只有 `optional_host_permissions`。扩展没有内容脚本、没有侧边栏，不读取网页内容。后续只读浏览工具（Issue #202 PR-C）需要 `scripting` 时再加，并按站点单独申请主机权限。
+```bash
+# 1. 运行全量自动化单测（含安全门禁、OEM 白牌 XSS 过滤与权限校验）
+npm test
 
-## 本机 AI 用量（今天）
+# 2. 运行双轨纯白合规与版本一致性校验
+node scripts/ci-check.mjs --channel domestic
+node scripts/ci-check.mjs --channel international
 
-Popup 顶部的“本机 AI 用量（今天）”卡片显示本机今天经路由器 AI 服务发出的调用：花费（人民币和美元）、请求数、提示词缓存命中率、缓存省下的钱，并注明“来源：路由器账本 · 更新于 HH:MM”。
+# 3. 双轨打包发布产物（默认输出至 dist/，可指定 --out <目录>）
+node scripts/pack-release.mjs --channel domestic
+node scripts/pack-release.mjs --channel international
 
-- 数据来自主程序 `GET /api/ext/ai-usage`（`X-Ext-Token` 鉴权）。主程序经回环地址读 ai-service 账本，只取扩展凭证绑定的那台设备（配对时的局域网 IP），不返回其它设备、全局预算、上游 Key 或余额。
-- 提示词缓存命中率按 token 计算：`cache_read / (cache_read + cache_write + input_uncached)`。
-- 路由器未装 AI 服务、AI 服务没启动或本机今天没有调用时，卡片显示原因，不显示 0。
-- 放在 Popup 而不是侧边栏：每次点图标都会拉一次最新数字，不需要后台轮询，也不占侧边栏的对话空间。
-- “在路由器上查看明细”打开路由器管理页的 AI 服务页面。全部设备的用量只有管理员能在管理页看。
-
-## 安装包预填路由器地址
-
-从路由器 AI 服务下载的扩展包可能带一个 `default-config.json`。扩展只读其中的 `routerUrl`，用来预填配对页（Popup 和侧边栏）的路由器地址，仍然需要在路由器上批准或输入配对码。
-
-- 不读取、不保存任何令牌：文件里即使出现令牌或 Key 类字段也会被忽略。
-- 没有这个文件，或文件内容无效时，行为与以前相同。
-- 之前配对过的路由器地址优先于 `default-config.json`。
-
-## 常驻模式（Issue #403）
-
-给 24 小时开机的电脑用：路由器派只读查询，这台电脑在后台标签页打开官方后台页面、读出数字交回路由器。
-
-- 入口：扩展“选项”页（popup 底部“常驻模式设置”）。开关默认关；打开后才向 `/api/ext/bus/register` 登记 `resident.read_template`，工具定义里带 `authorized_templates`。
-- 模板白名单写死在 `src/lib/resident-templates.js`，路由器只能传 `template_id`；每个模板要在选项页单独点“允许”，同时申请该站点的可选主机权限，撤销时一并移除（另一个已允许模板还用到的站点权限保留）。
-- 执行：开不激活的标签页，等页面加载出来；模板写了查看步骤的，就按步骤点查看类控件（如时间范围“今天”），每点一下都核对页面变成预期的样子；再确认页面显示的范围和筛选条件对，只读 `document.body.innerText` 按模板正则取数。最长 60 秒，结束一定关标签页；服务进程中途被回收时，下次启动会关掉残留的标签页。
-- 只看不改（阿城 12-18 特批）：点击步骤只能写死在模板里，路由器只能传模板 id；另有禁点词兜底（充值、购买、删除、创建、编辑、保存、提交、确定、导出、设置、登出等），链接和提交按钮也不点；不输入文字，不读 Cookie、localStorage 和密码。
-- 执行期间每 20 秒保活一次：调 `POST /api/ext/bus/heartbeat`（`client_id` 为登记时的那个）刷新主程序的 LastSeen，同时让 MV3 后台进程不被回收；主程序还没有这条路由（回 404）时，改用同样的工具表重新登记来刷新 LastSeen，不影响正在执行的任务；保活出错一律忽略，执行结束（成功、出错、超时）都会清掉定时器。
-- 点击后不靠固定等待：标了 `data` 的步骤（如 DeepSeek 的“今天”）点完后，要同时满足四条才读数：出现预期文字；页面上没有加载态（`aria-busy`、`progressbar`、骨架屏和加载类名）；DOM 已静默 600 毫秒；数字比点击前有变化，或者模板登记的数据接口（DeepSeek 为 `/api/v0/usage/`）在点击后发出并完成了请求。轮询、埋点、心跳等其他路径的请求不算；没登记接口的模板只能靠数字变化。页面一打开就已经是目标视图的，不要求变化。8 秒内确认不了，回 `not_refreshed`（数据可能未刷新），不回数字。读数前还要求相隔 1 秒的两次读取一致。
-- 结果里带 `steps`：每一步的目标（脱敏后截到 60 字以内）、结果（`ok` / `skipped` / `not_found` / `refused` / `not_refreshed` / `page_changed`），数据步骤另带 `settle`（数字是否变化、数据请求数、用时）。
-- 碰到登录页、人机验证或白名单外网址，回 `need_login` / `need_human` / `page_changed`，不重试、不自动登录。回传的 `raw`、`note` 各限 200 字。
-- 本机只记最近一次任务的模板、状态和时间（popup、侧边栏显示“常驻模式已开 · 最近一次任务”），读数只交给路由器。
-
-| 模板 id | 页面 | 读数 | 点击 |
-| --- | --- | --- | --- |
-| `deepseek_usage_today` | DeepSeek 开放平台用量页 | 今日消费、请求次数、Tokens，累计消费 | 清除筛选条件 → 时间维度 → 今天 |
-| `anthropic_console_cost` | Claude 控制台费用页（`?range=mtd`） | 本月至今总费用、Token 费用 | 无 |
-| `anthropic_console_credits` | Claude 控制台账单页 | 额度余额、购买额度、可用促销抵扣金 | 无 |
-| `google_one_ai_credits` | Google One AI 点数活动记录 | AI 点数余额 | 无 |
-| `google_aistudio_spend` | Google AI Studio 支出页 | 本月支出、近 28 天费用/节省/净费用 | 无 |
-
-### 交互查看（Issue #415）
-
-`resident.inspect_site`：在已授权站点内，按封闭动作只读查看官方后台页面。和模板共用同一个执行引擎（`src/lib/resident-engine.js`：后台标签页、Origin 与登录守卫、加载判定、一定关页）。
-
-- **授权**：在同一个选项页，按站点点“允许交互查看”（申请该站点的可选权限，默认都不允许，随时可撤销）。总开关仍然是“常驻模式”。至少允许一个站点时，才登记 `resident.inspect_site`，工具定义里带 `authorized_sites`。
-- **站点档案**（`src/lib/resident-templates.js` 的 `RESIDENT_SITES`）：写死 Origin、可读路径前缀、禁区前缀、登录路径与登录站点、数据接口路径。新增站点只能靠扩展发版。
-
-| 站点 | 可读路径 | 禁区（节选） | 数据接口 |
-| --- | --- | --- | --- |
-| DeepSeek 开放平台 | `/usage`、`/transactions` | `/api_keys`、`/top_up`、`/settings` | `/api/v0/usage/` |
-| Claude 控制台 | `/spending`、`/usage` | `/settings`、`/api-keys`、`/spending/limits` | 无 |
-| Google One | `/ai` | `/settings`、`/plans`、`/payment` | 无 |
-| Google AI Studio | `/spend`、`/usage`、`/rate-limit` | `/api-keys`、`/billing`、`/settings` | 无 |
-
-- **入参**：`origin`、`start_path`、`actions`（另可带 `run_id`）。和主程序 #417 的 `parseResidentInspectArgs` 用同一套校验，未知字段或超限都会整单拒绝（`bad_request`）。
-  - 动作只有 5 种：`navigate {path}`、`click {target}`、`select {target}`、`wait {for: {text|gone}, max_ms ≤ 10000}`、`read {region: {heading|selector}, max_chars ≤ 4000}`。
-  - 限额：每次最多 8 步、3 个页面（含起始页）、2 次 `read`、60 秒。
-  - `target` 用 `role`+`name`（`match` 为 `exact` 或 `prefix`）、`text` 或受限 CSS `selector` 定位，可加 `near_heading` 限定区块。必须恰好命中 1 个可见元素，0 个回 `not_found`，多个回 `ambiguous`。
-- **只读守卫**（`src/lib/resident-page.js`，注入到页面的隔离环境）：默认拒绝。
-  - 先查属性和语义：禁用、可编辑、submit/reset、表单内按钮、开关类、下载、新窗口、跨域链接、写操作路径链接、禁区或可读范围外的链接。
-  - 再查文字：可见文字、`aria-label`、`title`、`data-testid` 合并后过危险词表（模板的禁点词，加上限额、密钥、邀请、secret、limit、新建或删除 key 等）。
-  - 只放行 tab、option、成组的 radio、带 `aria-expanded`/`aria-haspopup` 的展开或下拉、`summary`、分页、日期与筛选控件、弹层里的选项，以及可读范围内的同站链接。
-  - 拒绝时给原因码，如 `danger_text`、`in_form`、`write_href`、`not_view_control`。
-  - 不输入文字、不提交表单；唯一改值的是不在表单里的原生 `<select>` 选项。
-- **刷新确认**：每次点击或选择后，要求没有加载态、DOM 静默 600 毫秒，并且页面文字有变化或站点档案登记的数据接口在点击后有请求完成。8 秒内确认不了就回 `not_refreshed`，不回页面文字。
-- **回传**：`status`（模板的 7 种之外另有 `not_refreshed`、`refused`、`bad_request`）、`origin`、`final_path`、`read_at`、`steps`、`content_trust: "untrusted_page_text"`、`note`。
-  - `steps` 每步带 `op`、`target`（脱敏后截到 60 字以内）、`result`（`ok` / `refused` / `not_found` / `ambiguous` / `not_refreshed` / `skipped`）、`reason`、`settle`。
-  - 只有成功时才带 `page`：`title`、`headings`（≤ 20）、`text`（≤ 4000 字）、`truncated`、`redactions`。页面里标了 `data-sensitive` 或卡号自动填充的区块整块隐藏；回传前去掉 API Key、Bearer 令牌、卡号（Luhn）、手机号、邮箱用户名。主程序会再脱敏一次，并按不可信数据交给 AI。
-
-## 作用范围
-
-- AI浏览器助手只能修改**本机**的规则（`scope=device`）。
-- 作用于全部纳管设备的规则只能由管理员在管理页修改。
-- 撤回只能撤回本扩展自己做的修改，并且只还原“按域名多出口分流”规则。
-
-## 测试
-
-```sh
-cd clients/browser-assistant && npm test
+# 4. 生成 Chrome Web Store 上架包（自动剥离 manifest.key）
+node scripts/pack-release.mjs --cws
 ```
-
-覆盖的内容：
-- 固定扩展 ID、显示名与最小权限（安装时无网站权限、无内容脚本、无侧边栏）。
-- 扩展内不出现第三方 AI 网站域名，也不调用已删除的旧接口。
-- 网址筛选。
-- 路由器地址解析。
-- 管理页跳转深链。
-- 角标映射。
-- 本机 AI 用量卡片的文案与状态（无数据时显示原因而不是 0），以及 `default-config.json` 只取路由器地址、忽略令牌。
-- 常驻模式：未授权拒绝、白名单外网址拒绝、登录页与人机验证识别、解析正确、标签页一定会关、回传长度上限（`tests/resident.test.mjs`）。
-- 交互查看：参数校验与主程序一致、站点档案与路径边界、只读守卫逐条拒绝与放行（用 DeepSeek 用量页的真实控件结构做夹具）、定位恰好 1 个、刷新确认只认登记接口、脱敏与限长、未授权不开页、一定关页（`tests/resident-inspect.test.mjs`）。

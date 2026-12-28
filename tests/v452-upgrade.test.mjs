@@ -48,14 +48,14 @@ test("v4.5.2 sidepanel behavior, default collapsed monitor card, pure-white labe
   assert.ok(COMMON_ROUTER_ORIGINS.includes("http://192.168.123.1"), "COMMON_ROUTER_ORIGINS must include 192.168.123.1");
 
   const check = evaluateEnvSelfCheck({ pairing: null, rawProfile: null });
-  assert.equal(check.items[0].label, "固定出口 IP 与归属地");
+  assert.equal(check.items[0].label, "指定固定出口 IP 与归属地");
   const checkNonRes = evaluateEnvSelfCheck({
     pairing: { routerOrigin: "http://192.168.123.1", token: "t" },
     rawProfile: { bound: true, online: true, fixed_residential: false, exit_ip: "1.2.3.4" },
   });
-  assert.equal(checkNonRes.items[0].label, "固定出口 IP 与归属地");
+  assert.equal(checkNonRes.items[0].label, "指定固定出口 IP 与归属地");
   const selfcheckSrc = readFileSync(join(ROOT, "src/lib/env-selfcheck.js"), "utf8");
-  assert.doesNotMatch(selfcheckSrc, /出口 IP 与住宅属性/);
+  assert.match(selfcheckSrc, /指定固定出口 IP 与归属地/);
   // Zero redundant grant button + Informed Opt-Out confirmation dialogs
   assert.doesNotMatch(popupHtml, /id="vaultPermHint"/);
   const popupJs = readFileSync(join(ROOT, "src/popup/popup.js"), "utf8");
@@ -185,7 +185,7 @@ test("v4.5.5 trySilentReinheritOn401 self-heals on 401, deduplicates concurrent 
   const [r1, r2, r3] = await Promise.all([
     trySilentReinheritOn401({
       failedToken: "old-revoked-token",
-      failedOrigin: "http://192.168.101.203",
+      failedOrigin: "http://192.168.123.1",
       now: 100_000,
       storage: sess,
       tryAutoInheritFn: async () => {
@@ -193,28 +193,28 @@ test("v4.5.5 trySilentReinheritOn401 self-heals on 401, deduplicates concurrent 
         await Promise.resolve();
         return {
           ok: true,
-          pairing: { routerOrigin: "http://192.168.101.203", token: "fresh-token-1" },
+          pairing: { routerOrigin: "http://192.168.123.1", token: "fresh-token-1" },
         };
       },
     }),
     trySilentReinheritOn401({
       failedToken: "old-revoked-token",
-      failedOrigin: "http://192.168.101.203",
+      failedOrigin: "http://192.168.123.1",
       now: 100_001,
       storage: sess,
       tryAutoInheritFn: async () => {
         inheritCalls += 1;
-        return { ok: true, pairing: { routerOrigin: "http://192.168.101.203", token: "should-not-run" } };
+        return { ok: true, pairing: { routerOrigin: "http://192.168.123.1", token: "should-not-run" } };
       },
     }),
     trySilentReinheritOn401({
       failedToken: "old-revoked-token",
-      failedOrigin: "http://192.168.101.203",
+      failedOrigin: "http://192.168.123.1",
       now: 100_002,
       storage: sess,
       tryAutoInheritFn: async () => {
         inheritCalls += 1;
-        return { ok: true, pairing: { routerOrigin: "http://192.168.101.203", token: "should-not-run" } };
+        return { ok: true, pairing: { routerOrigin: "http://192.168.123.1", token: "should-not-run" } };
       },
     }),
   ]);
@@ -228,12 +228,12 @@ test("v4.5.5 trySilentReinheritOn401 self-heals on 401, deduplicates concurrent 
   // 2. Immediate follow-up 401 within cooldown MUST NOT loop
   const throttled = await trySilentReinheritOn401({
     failedToken: "fresh-token-1",
-    failedOrigin: "http://192.168.101.203",
+    failedOrigin: "http://192.168.123.1",
     now: 100_000 + 5_000,
     storage: sess,
     tryAutoInheritFn: async () => {
       inheritCalls += 1;
-      return { ok: true, pairing: { routerOrigin: "http://192.168.101.203", token: "loop-token" } };
+      return { ok: true, pairing: { routerOrigin: "http://192.168.123.1", token: "loop-token" } };
     },
   });
   assert.equal(throttled.ok, false);
@@ -243,12 +243,12 @@ test("v4.5.5 trySilentReinheritOn401 self-heals on 401, deduplicates concurrent 
   // 3. After cooldown expires, returning the exact same failed token is rejected (no infinite retry)
   const sameTok = await trySilentReinheritOn401({
     failedToken: "fresh-token-1",
-    failedOrigin: "http://192.168.101.203",
+    failedOrigin: "http://192.168.123.1",
     now: 100_000 + REINHERIT_401_COOLDOWN_MS + 1,
     storage: sess,
     tryAutoInheritFn: async () => {
       inheritCalls += 1;
-      return { ok: true, pairing: { routerOrigin: "http://192.168.101.203", token: "fresh-token-1" } };
+      return { ok: true, pairing: { routerOrigin: "http://192.168.123.1", token: "fresh-token-1" } };
     },
   });
   assert.equal(sameTok.ok, false);
@@ -258,7 +258,7 @@ test("v4.5.5 trySilentReinheritOn401 self-heals on 401, deduplicates concurrent 
   // 4. When desktop helper is offline, returns unavailable cleanly
   const offline = await trySilentReinheritOn401({
     failedToken: "fresh-token-1",
-    failedOrigin: "http://192.168.101.203",
+    failedOrigin: "http://192.168.123.1",
     now: 100_000 + REINHERIT_401_COOLDOWN_MS * 2 + 2,
     storage: sess,
     tryAutoInheritFn: async () => ({ ok: false, reason: "unavailable" }),
@@ -270,16 +270,16 @@ test("v4.5.5 trySilentReinheritOn401 self-heals on 401, deduplicates concurrent 
 
 test("v4.5.5 resolveHeaderStatusView prevents split-brain green pill when pairing is invalid or unpaired", () => {
   const connected = resolveHeaderStatusView({
-    pairing: { routerOrigin: "http://192.168.101.203", token: "tok" },
+    pairing: { routerOrigin: "http://192.168.123.1", token: "tok" },
     authState: "connected",
   });
   assert.equal(connected.visible, true);
   assert.equal(connected.tone, "ok");
   assert.equal(connected.text, "已连接");
-  assert.match(connected.title, /192\.168\.101\.203/);
+  assert.match(connected.title, /192\.168\.123\.1/);
 
   const invalid = resolveHeaderStatusView({
-    pairing: { routerOrigin: "http://192.168.101.203", token: "revoked" },
+    pairing: { routerOrigin: "http://192.168.123.1", token: "revoked" },
     authState: "invalid",
   });
   assert.equal(invalid.visible, true);

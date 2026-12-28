@@ -129,7 +129,7 @@ test("router plugin linkage APIs detect status, install/start, and handle 401/40
   };
 
   try {
-    const cfg = { routerOrigin: "http://192.168.103.1", token: "test-token" };
+    const cfg = { routerOrigin: "http://192.168.123.1", token: "test-token" };
     const st = await checkRouterPluginStatus("native-web-monitor", cfg);
     assert.equal(st.ok, true);
     assert.equal(st.installed, true);

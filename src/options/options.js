@@ -5,6 +5,11 @@ import {
   loadVaultSettings,
   saveVaultSettings,
 } from "../lib/ai-vault.js";
+import {
+  applyBrandingToDocument,
+  BRANDING_CACHE_KEY,
+  loadCachedBranding,
+} from "../lib/branding.js";
 import { loadAutoCapsulePref, saveAutoCapsulePref } from "../lib/exit-history.js";
 import { loadThemePref, normalizeThemePref, saveThemePref, THEME_PREF_KEY } from "../lib/theme-pref.js";
 import { loadOpenApiSettings, sitePermissionOrigins } from "../lib/open-api.js";
@@ -25,6 +30,13 @@ import {
   saveAiModelPrefs,
 } from "../lib/ai-bus.js";
 import {
+  formatDlpGuardPillState,
+  loadLocalDlpPolicy,
+  mergeDlpPolicies,
+} from "../lib/ai-dlp.js";
+import { jumpURL } from "../lib/host.js";
+import {
+  fetchAiDlpPolicy,
   fetchExtStatus,
   fetchRouterModels,
   forgetPairing,
@@ -35,6 +47,7 @@ import {
   renameSelfPairing,
   savePairing,
 } from "../lib/router-api.js";
+import { DLP_POLICY_KEY, PAIRING_STORAGE_KEY } from "../lib/storage-keys.js";
 import { executeInheritPairing, probeLocalDesktopPairing } from "../lib/local-pairing.js";
 import { formatReadableError, formatReadableText } from "../lib/readable-text.js";
 import {
@@ -99,12 +112,14 @@ async function refreshPairingRoleFromRouter() {
     if (!st || !st.role) return;
     const nextRole = normalizePairingRole(st.role);
     if (normalizePairingRole(currentPairing.role) !== nextRole || (st.name && st.name !== currentPairing.name)) {
+      const roleChanged = normalizePairingRole(currentPairing.role) !== nextRole;
       currentPairing = {
         ...currentPairing,
         role: nextRole,
         name: st.name || currentPairing.name,
       };
       await savePairing(currentPairing);
+      if (roleChanged) syncDlpStatusUI();
     }
     renderRoleBadge(currentPairing);
   } catch {
@@ -275,23 +290,18 @@ $("forgetBtn").addEventListener("click", async () => {
   await forgetPairing();
   await chrome.runtime.sendMessage({ type: "cancel-code-free-pair" }).catch(() => {});
   await renderPairingSection();
+  await syncDlpStatusUI();
   setPairingStatus("已解除本机配对。若要让路由器上的配对记录也失效，请在管理页“终端配对与授权”中吊销。");
 });
 
 // ---------- AI model tier & cost-saving preferences (v4.2.3) ----------
 
 const FALLBACK_FAST_MODELS = [
-  { id: "gpt-4o-mini", label: "gpt-4o-mini（建议极速）" },
-  { id: "gemini-2.5-flash", label: "gemini-2.5-flash（建议极速）" },
-  { id: "qwen-turbo", label: "qwen-turbo（建议极速）" },
-  { id: "deepseek-chat", label: "deepseek-chat（建议极速）" },
+  { id: "cairn-fast", label: "cairn-fast（自动极速档）" },
 ];
 
 const FALLBACK_STRONG_MODELS = [
-  { id: "claude-sonnet-4", label: "claude-sonnet-4（建议强力）" },
-  { id: "gpt-4.1", label: "gpt-4.1（建议强力）" },
-  { id: "gemini-2.5-pro", label: "gemini-2.5-pro（建议强力）" },
-  { id: "deepseek-reasoner", label: "deepseek-reasoner（建议强力）" },
+  { id: "cairn-strong", label: "cairn-strong（自动强力档）" },
 ];
 
 let routerModelList = [];
@@ -532,7 +542,7 @@ async function syncCapsulePrefUI() {
   $("capsulePermBox").hidden = !pref.enabled || grantedAll;
   const statusEl = $("capsulePermStatus");
   if (pref.enabled && grantedAll) {
-    statusEl.textContent = "已授权页面提示：访问登录页、重点风控站或出口 IP 变化时自动浮出胶囊。";
+    statusEl.textContent = "已授权页面提示：访问登录页、受保护站点或出口 IP 变化时自动浮出胶囊。";
     statusEl.hidden = false;
   } else if (!pref.enabled) {
     statusEl.textContent = "自动浮层提示已暂停（仍可在弹窗查看出口信息）。";
@@ -578,7 +588,7 @@ async function syncWebRTCGuardUI() {
     statusEl.textContent = "当前 WebRTC 策略正由其他扩展或系统策略控制，无法在此修改。";
     statusEl.hidden = false;
   } else {
-    statusEl.textContent = "未开启：部分海外网站可能通过 WebRTC 探测到局域网或真实 IP，建议开启。";
+    statusEl.textContent = "未开启：部分网页可能通过 WebRTC 探测到局域网或本地真实 IP，建议开启。";
     statusEl.hidden = false;
   }
 }
@@ -821,12 +831,75 @@ $("residentToggle").addEventListener("change", async (ev) => {
   await renderAll();
 });
 
+if ($("optOpenPairBtn")) {
+  $("optOpenPairBtn").addEventListener("click", () => {
+    if (typeof chrome !== "undefined" && chrome.runtime && typeof chrome.runtime.getURL === "function") {
+      const url = chrome.runtime.getURL("src/popup/popup.html");
+      if (chrome.tabs && typeof chrome.tabs.create === "function") {
+        chrome.tabs.create({ url });
+      }
+    }
+  });
+}
+
+async function syncDlpStatusUI() {
+  const badge = $("dlpStatusBadge");
+  const detail = $("dlpStatusDetail");
+  const linkRow = $("dlpRouterLinkRow");
+  if (!badge || !detail) return;
+
+  // Always read fresh pairing from storage (never stale currentPairing) to prevent race/ADR-024 leaks.
+  const pairing = await loadPairing().catch(() => null);
+  if (!pairing || !pairing.routerOrigin) {
+    badge.textContent = "未配对";
+    badge.className = "badge";
+    detail.textContent = "作用范围：AI 侧栏对话隐私防护。完成路由器配对后自动同步路由器 AI 防泄露插件（native-ai-dlp）策略。";
+    if (linkRow) linkRow.hidden = true;
+    return;
+  }
+
+  const localDlp = await loadLocalDlpPolicy().catch(() => null);
+  let remoteDlp = null;
+  try {
+    const fetched = await fetchAiDlpPolicy();
+    remoteDlp = fetched === null ? { legacyUnsupported: true } : fetched;
+  } catch {
+    remoteDlp = { syncError: true };
+  }
+  const merged = mergeDlpPolicies(remoteDlp, localDlp);
+  const view = formatDlpGuardPillState(merged);
+  badge.textContent = view.text;
+  badge.className = view.tone === "ok" ? "badge ok" : "badge";
+  detail.textContent = view.title;
+  if (linkRow) {
+    linkRow.hidden = isMemberRole(pairing);
+  }
+}
+
+if ($("openRouterDlpBtn")) {
+  $("openRouterDlpBtn").addEventListener("click", async () => {
+    const pairing = await loadPairing().catch(() => null);
+    if (!pairing || !pairing.routerOrigin || isMemberRole(pairing)) return;
+    const url = jumpURL(pairing.routerOrigin, {
+      target_tab: "plugins",
+      target_sub_tab: "installed",
+    });
+    if (url && chrome.tabs && typeof chrome.tabs.create === "function") {
+      chrome.tabs.create({ url });
+    }
+  });
+}
+
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && (changes[RESIDENT_SETTINGS_KEY] || changes[RESIDENT_LAST_KEY])) renderAll();
-  if (area === "local" && changes.pairing) {
+  if (area === "local" && changes[PAIRING_STORAGE_KEY]) {
     renderPairingSection();
     refreshRouterModelsList({ manual: false });
+    syncDlpStatusUI();
+    syncBrandingUI();
   }
+  if (area === "local" && changes[BRANDING_CACHE_KEY]) syncBrandingUI();
+  if (area === "local" && changes[DLP_POLICY_KEY]) syncDlpStatusUI();
   if (area === "local" && changes[WEBRTC_GUARD_PREF_KEY]) syncWebRTCGuardUI();
   if (area === "local" && changes[THEME_PREF_KEY]) syncThemePrefUI();
   if (area === "local" && changes[AI_MODEL_PREFS_KEY]) syncAiModelPrefsUI();
@@ -863,8 +936,23 @@ if ($("vaultReverseGuideToggle")) {
   });
 }
 
+async function syncBrandingUI() {
+  const pairing = await loadPairing().catch(() => null);
+  const origin = (pairing && pairing.routerOrigin) || "";
+  const cached = await loadCachedBranding(chrome.storage.local, { expectedOrigin: origin }).catch(() => null);
+  if (cached) applyBrandingToDocument(cached);
+  if (origin && chrome.runtime && typeof chrome.runtime.sendMessage === "function") {
+    const res = await chrome.runtime
+      .sendMessage({ type: "branding-sync", routerOrigin: origin })
+      .catch(() => null);
+    if (res && res.ok && res.branding) applyBrandingToDocument(res.branding);
+  }
+}
+
+syncBrandingUI();
 renderAll();
 renderPairingSection();
+syncDlpStatusUI();
 syncAiModelPrefsUI();
 refreshRouterModelsList({ manual: false });
 syncThemePrefUI();

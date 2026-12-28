@@ -44,7 +44,7 @@ test("popup lock bar hides write controls for member while showing read-only loc
   const memberUnlocked = formatLockBarState({
     viewMode: "overseas",
     managed: true,
-    host: "claude.ai",
+    host: "app.example.org",
     isLocked: false,
     role: "member",
   });
@@ -54,7 +54,7 @@ test("popup lock bar hides write controls for member while showing read-only loc
   const memberLocked = formatLockBarState({
     viewMode: "overseas",
     managed: true,
-    host: "claude.ai",
+    host: "app.example.org",
     isLocked: true,
     role: "member",
   });
@@ -67,13 +67,13 @@ test("popup lock bar hides write controls for member while showing read-only loc
   const adminUnlocked = formatLockBarState({
     viewMode: "overseas",
     managed: true,
-    host: "claude.ai",
+    host: "app.example.org",
     isLocked: false,
     role: "admin",
   });
   assert.equal(adminUnlocked.visible, true);
   assert.equal(Boolean(adminUnlocked.readOnly), false);
-  assert.equal(adminUnlocked.actionText, "锁定到海外住宅 IP");
+  assert.equal(adminUnlocked.actionText, "绑定指定固定业务出口");
 });
 
 test("context menu omits MENU_LOCK_RESIDENTIAL for member role while keeping read-only items", () => {

@@ -3,7 +3,7 @@
 const LOCAL_SUFFIXES = [".local", ".lan", ".home", ".internal", ".localhost", ".arpa"];
 
 export const COMMON_ROUTER_ORIGINS = [
-  "http://192.168.101.1",
+  "http://cairn.lan",
   "http://192.168.123.1",
   "http://192.168.1.1",
   "http://192.168.100.1",
@@ -54,7 +54,7 @@ export function normalizeRouterOrigin(raw) {
 }
 
 // candidateRouterOrigins returns a deduplicated ordered list of private-LAN router origins to probe.
-export function candidateRouterOrigins(preferredRaw = "", lastRaw = "") {
+export function candidateRouterOrigins(preferredRaw = "", lastRaw = "", lanDomain = "") {
   const out = [];
   const push = (raw) => {
     const o = normalizeRouterOrigin(raw);
@@ -62,6 +62,7 @@ export function candidateRouterOrigins(preferredRaw = "", lastRaw = "") {
   };
   push(preferredRaw);
   push(lastRaw);
+  if (lanDomain) push(lanDomain);
   for (const o of COMMON_ROUTER_ORIGINS) push(o);
   return out;
 }
@@ -98,7 +99,7 @@ export function buildDiagPrompt({ host = "", exitText = "", decision = "", signa
       timeout: "加载超时/打不开",
       blocked_403: "403 拒绝访问",
       rate_limit_429: "429 频控限流",
-      captcha: "频繁风控验证",
+      captcha: "频繁安全验证",
       region_mismatch: "地区限制/出口不对",
       user_report: "网页访问异常",
     };

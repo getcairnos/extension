@@ -4,7 +4,9 @@
 //   - "badge_only" : subtle badge only, suppress noisy alert text
 //   - "mute_1h"    : silent for 1 hour (auto-reverts to "normal" once muteUntil passes)
 
-export const NOTIF_PREF_KEY = "notifPrefs:v1";
+import { NOTIF_PREF_KEY } from "./storage-keys.js";
+
+export { NOTIF_PREF_KEY };
 export const MUTE_1H_MS = 60 * 60 * 1000;
 
 export const VALID_MUTE_MODES = new Set(["normal", "badge_only", "mute_1h"]);

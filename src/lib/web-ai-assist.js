@@ -75,6 +75,7 @@ export function buildWebAiDiagPrompt({
   routeSummary = "",
   l7Summary = "",
   routerDiagText = "",
+  brandName = "成蹊",
   extraSecrets = [],
 } = {}) {
   const cleanQuestion = redactSecrets(String(question || "").trim(), extraSecrets) || "帮我诊断并修复当前网页或网络异常";
@@ -105,7 +106,7 @@ export function buildWebAiDiagPrompt({
     `- 当前分流策略：${safeRoute || "未知"}`,
     `- 最近异常反馈：${safeL7 || "暂无"}`,
     "",
-    "【成蹊路由器诊断摘要（已脱敏）】",
+    `【${String(brandName || "").trim() || "成蹊"}路由器诊断摘要（已脱敏）】`,
     safeRouterDiag || "- 路由器尚未配对或未返回详细摘要",
     "",
     "请基于以上信息分析可能原因（DNS 解析、路由策略、网络连通性、TLS 证书或目标站点异常），并给出清晰、可落地的排查与修复步骤。",

@@ -69,12 +69,7 @@ const HUMAN_CHECK_TEXTS = [
 ];
 
 const MONEY_CNY = "¥\\s*(-?[\\d,]+(?:\\.\\d+)?)";
-const MONEY_USD = "(?:US)?\\$\\s*(-?[\\d,]+(?:\\.\\d+)?)";
 const COUNT = "^\\s*([\\d,]+(?:\\.\\d+)?)\\s*(万|亿|[KkMB])?";
-
-const CLAUDE_LOGIN_TEXTS = Object.freeze(["使用电子邮箱继续", "Continue with email", "使用 Google 继续", "Continue with Google"]);
-const GOOGLE_LOGIN_ORIGINS = Object.freeze(["https://accounts.google.com"]);
-const GOOGLE_LOGIN_TEXTS = Object.freeze(["使用您的 Google 账号", "Sign in with Google", "登录 Google", "Sign in to Google"]);
 
 // Template fields:
 //   origin              the only origin the tab may be read on
@@ -122,94 +117,6 @@ export const RESIDENT_TEMPLATES = Object.freeze([
       { key: "requests_today", label: "今日请求次数", unit: "次", anchor: "API 请求次数\\s*\\n", value: COUNT, window: 40 },
       { key: "tokens_today", label: "今日 Tokens", unit: "tokens", anchor: "(?:^|\\n)Tokens\\s*\\n", value: COUNT, window: 40 },
       { key: "cost_total", label: "累计消费", unit: "CNY", anchor: "累计消费金额\\s*\\n", value: MONEY_CNY, window: 40 },
-    ]),
-  }),
-  Object.freeze({
-    id: "anthropic_console_cost",
-    name: "Claude 控制台本月花费",
-    site: "Claude 控制台",
-    origin: "https://platform.claude.com",
-    permissionOrigins: Object.freeze(["https://platform.claude.com/*"]),
-    pathPrefixes: Object.freeze(["/spending/cost"]),
-    loginPathPrefixes: Object.freeze(["/login", "/sign-in", "/signin"]),
-    loginOrigins: Object.freeze([]),
-    dataPaths: Object.freeze([]),
-    // range=mtd selects 本月至今 without a click.
-    url: "https://platform.claude.com/spending/cost?range=mtd",
-    readyTexts: Object.freeze(["总费用", "Total cost"]),
-    steps: Object.freeze([]),
-    requiredTexts: Object.freeze(["(?:范围\\s*\\n\\s*本月至今|Month to date)"]),
-    loginTexts: CLAUDE_LOGIN_TEXTS,
-    humanTexts: Object.freeze(HUMAN_CHECK_TEXTS),
-    fields: Object.freeze([
-      { key: "cost_month", label: "本月至今总费用", unit: "USD", anchor: "(?:^|\\n)(?:总费用|Total cost)\\s*\\n", value: MONEY_USD, window: 40 },
-      { key: "token_cost_month", label: "本月 Token 费用", unit: "USD", anchor: "Token (?:总费用|cost)\\s*\\n", value: MONEY_USD, window: 40 },
-    ]),
-  }),
-  Object.freeze({
-    id: "anthropic_console_credits",
-    name: "Claude 控制台额度余额",
-    site: "Claude 控制台",
-    origin: "https://platform.claude.com",
-    permissionOrigins: Object.freeze(["https://platform.claude.com/*"]),
-    pathPrefixes: Object.freeze(["/spending/billing", "/settings/billing"]),
-    loginPathPrefixes: Object.freeze(["/login", "/sign-in", "/signin"]),
-    loginOrigins: Object.freeze([]),
-    url: "https://platform.claude.com/spending/billing",
-    dataPaths: Object.freeze([]),
-    readyTexts: Object.freeze(["额度余额", "Credit balance"]),
-    steps: Object.freeze([]),
-    requiredTexts: Object.freeze([]),
-    loginTexts: CLAUDE_LOGIN_TEXTS,
-    humanTexts: Object.freeze(HUMAN_CHECK_TEXTS),
-    fields: Object.freeze([
-      // The side bar shows the total; the billing card splits purchased and promotional credit.
-      { key: "credit_balance", label: "额度余额", unit: "USD", anchor: "(?:^|\\n)(?:额度余额|Credit balance)\\s*\\n(?=\\s*(?:US)?\\$)", value: MONEY_USD, window: 30 },
-      { key: "credit_purchased", label: "购买额度余额", unit: "USD", anchor: "(?:购买的额度可用于|Purchased credits)[^\\n]*\\n", value: MONEY_USD, window: 40 },
-      { key: "credit_promo", label: "可用促销抵扣金", unit: "USD", anchor: "(?:可用促销抵扣金|promotional credit)", value: MONEY_USD, window: 30 },
-    ]),
-  }),
-  Object.freeze({
-    id: "google_one_ai_credits",
-    name: "Google One AI 点数",
-    site: "Google One",
-    origin: "https://one.google.com",
-    permissionOrigins: Object.freeze(["https://one.google.com/*"]),
-    pathPrefixes: Object.freeze(["/ai/activity"]),
-    loginPathPrefixes: Object.freeze(["/about"]),
-    loginOrigins: GOOGLE_LOGIN_ORIGINS,
-    url: "https://one.google.com/ai/activity",
-    dataPaths: Object.freeze([]),
-    readyTexts: Object.freeze(["AI 点数", "AI credits"]),
-    steps: Object.freeze([]),
-    requiredTexts: Object.freeze([]),
-    loginTexts: GOOGLE_LOGIN_TEXTS,
-    humanTexts: Object.freeze(HUMAN_CHECK_TEXTS),
-    fields: Object.freeze([
-      { key: "ai_credits", label: "AI 点数余额", unit: "点", anchor: "(?:^|\\n)(?:AI 点数|AI credits)\\s*\\n", value: COUNT, window: 30 },
-    ]),
-  }),
-  Object.freeze({
-    id: "google_aistudio_spend",
-    name: "Google AI Studio 支出",
-    site: "Google AI Studio",
-    origin: "https://aistudio.google.com",
-    permissionOrigins: Object.freeze(["https://aistudio.google.com/*"]),
-    pathPrefixes: Object.freeze(["/spend"]),
-    loginPathPrefixes: Object.freeze(["/welcome"]),
-    loginOrigins: GOOGLE_LOGIN_ORIGINS,
-    url: "https://aistudio.google.com/spend",
-    dataPaths: Object.freeze([]),
-    readyTexts: Object.freeze(["总费用", "Total cost"]),
-    steps: Object.freeze([]),
-    requiredTexts: Object.freeze([]),
-    loginTexts: GOOGLE_LOGIN_TEXTS,
-    humanTexts: Object.freeze(HUMAN_CHECK_TEXTS),
-    fields: Object.freeze([
-      { key: "spend_month", label: "本月支出", unit: "USD", anchor: "(?:每月支出上限|Monthly spend cap)", value: MONEY_USD, window: 80 },
-      { key: "cost_28d", label: "近 28 天费用", unit: "USD", anchor: "(?:^|\\n)(?:费用|Cost)\\s*\\n", value: MONEY_USD, window: 30 },
-      { key: "saved_28d", label: "近 28 天节省", unit: "USD", anchor: "(?:节省的费用|Savings)\\s*\\n", value: MONEY_USD, window: 30 },
-      { key: "net_28d", label: "近 28 天净费用", unit: "USD", anchor: "(?:^|\\n)(?:总费用|Total cost)\\s*\\n", value: MONEY_USD, window: 30 },
     ]),
   }),
 ]);
@@ -464,21 +371,6 @@ export const RESIDENT_SITES = Object.freeze([
     forbiddenPrefixes: ["/api_keys", "/api-keys", "/top_up", "/topup", "/settings", "/billing/payment", "/profile"],
     // Only requests on these paths, sent and finished after a click, count as a data refresh.
     dataPaths: ["/api/v0/usage/"],
-  }),
-  siteFromTemplates("https://platform.claude.com", {
-    name: "Claude 控制台",
-    readPrefixes: ["/spending", "/usage"],
-    forbiddenPrefixes: ["/settings", "/api-keys", "/keys", "/spending/limits", "/billing/payment", "/workspaces"],
-  }),
-  siteFromTemplates("https://one.google.com", {
-    name: "Google One",
-    readPrefixes: ["/ai"],
-    forbiddenPrefixes: ["/settings", "/storage/management", "/plans", "/payment"],
-  }),
-  siteFromTemplates("https://aistudio.google.com", {
-    name: "Google AI Studio",
-    readPrefixes: ["/spend", "/usage", "/rate-limit"],
-    forbiddenPrefixes: ["/api-keys", "/apikey", "/billing", "/settings", "/prompts", "/app"],
   }),
 ]);
 

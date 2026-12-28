@@ -1889,16 +1889,20 @@ button.action-btn.warn-cta {
   gap: 8px;
 }
 .vault-mode-row {
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 .vault-mode-hint {
   font-size: var(--text-badge);
   color: var(--muted);
-  min-width: 0;
+  flex: 0 0 auto;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+.vault-mode-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 .vault-alert-strip {
   display: flex;
@@ -2161,54 +2165,13 @@ button.action-btn.warn-cta {
   color: var(--red-text);
 }
 
-.third-party-audit-fold {
-  padding: 0;
-  gap: 0;
-}
-.third-party-audit-body {
+.brand-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
   gap: 8px;
-  padding: 10px 12px;
-}
-.third-party-audit-note {
-  font-size: var(--text-badge);
-}
-.third-party-audit-list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-.third-party-audit-link {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-  padding: 7px 9px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--card-alt);
-  color: var(--text);
-  text-decoration: none;
-  cursor: pointer;
-  min-width: 0;
-  transition: border-color 0.14s ease, background-color 0.14s ease;
-}
-.third-party-audit-link:hover {
-  border-color: var(--primary-border);
-  background: var(--primary-soft);
-}
-.third-party-audit-name {
-  font-size: var(--text-body);
-  font-weight: 600;
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.third-party-audit-desc {
-  font-size: var(--text-badge);
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  padding: 6px 12px 2px;
+  font-size: 12px;
 }
 
 

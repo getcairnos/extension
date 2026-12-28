@@ -66,7 +66,7 @@ test("isRuntimeFile includes runtime assets and excludes tests, scripts, docs, a
   assert.equal(isRuntimeFile("clients/browser-assistant/scripts/check-or-bump-version.mjs"), false);
   assert.equal(isRuntimeFile("clients/browser-assistant/README.md"), false);
   assert.equal(isRuntimeFile("clients/browser-assistant/package.json"), false);
-  assert.equal(isRuntimeFile("internal/webui/server.go"), false);
+  assert.equal(isRuntimeFile("server/handler.go"), false);
 });
 
 test("compareVersions and bumpPatchVersion handle Chrome version strings accurately", () => {

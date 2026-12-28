@@ -6,7 +6,7 @@ test("renderMarkdown renders headings, bold, italic, inline code, and lists", ()
   const md = [
     "### 网络诊断结果",
     "",
-    "当前 **ChatGPT** 出口为 `US-01`，延迟 *145ms*。",
+    "当前 **CairnOS** 出口为 `US-01`，延迟 *145ms*。",
     "",
     "- DNS 解析正常",
     "- 本机无 VPN 冲突",
@@ -17,7 +17,7 @@ test("renderMarkdown renders headings, bold, italic, inline code, and lists", ()
 
   const html = renderMarkdown(md);
   assert.match(html, /<h3 class="md-h3">网络诊断结果<\/h3>/);
-  assert.match(html, /<strong>ChatGPT<\/strong>/);
+  assert.match(html, /<strong>CairnOS<\/strong>/);
   assert.match(html, /<code class="md-inline-code">US-01<\/code>/);
   assert.match(html, /<em>145ms<\/em>/);
   assert.match(html, /<ul class="md-list"><li>DNS 解析正常<\/li><li>本机无 VPN 冲突<\/li><\/ul>/);

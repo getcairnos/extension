@@ -2,8 +2,25 @@
 // card model, sanitized diagnostics formatting, and self-contained page helpers.
 
 import { exitSummary, tierLabel } from "./badge.js";
+import {
+  evaluateEnvConsistency,
+  evaluateLanguageConsistency,
+  evaluateTimezoneConsistency,
+  getLocalBrowserLanguage,
+  getLocalBrowserTimeZone,
+} from "./env-evaluator.js";
 import { formatIpTypeLabel } from "./exit-history.js";
 import { domainMatchesPattern, findHighRiskGroup, normalizeDomain } from "./preflight-guard.js";
+import { classifyWebRTCCandidates } from "./webrtc-probe.js";
+
+export {
+  classifyWebRTCCandidates,
+  evaluateEnvConsistency,
+  evaluateLanguageConsistency,
+  evaluateTimezoneConsistency,
+  getLocalBrowserLanguage,
+  getLocalBrowserTimeZone,
+};
 
 export const MENU_ROOT = "cairn-root";
 export const MENU_ROUTE_DETAILS = "cairn-route-details";
@@ -37,7 +54,7 @@ export function buildContextMenuSpecs({ role = "admin" } = {}) {
     items.push({
       id: MENU_LOCK_RESIDENTIAL,
       parentId: MENU_ROOT,
-      title: "锁定当前站到海外住宅 IP",
+      title: "绑定当前站到指定固定业务出口",
       contexts: [...DEFAULT_CONTEXTS],
     });
   }
@@ -77,6 +94,7 @@ export function evaluateSafeResidentialLock({
   preflight = null,
   inspectResult = null,
   lockedDomains = [],
+  routerGroups = null,
 } = {}) {
   const domain = normalizeDomain(host);
   if (!domain) {
@@ -105,11 +123,11 @@ export function evaluateSafeResidentialLock({
   );
 
   if (isLocked) {
-    let message = `该站已锁定固定海外住宅 IP${slotLabel ? `（${slotLabel}）` : ""}，无需重复操作`;
+    let message = `该站已绑定指定固定业务出口${slotLabel ? `（${slotLabel}）` : ""}，无需重复操作`;
     if (reasonCode === "ip_drifted") {
-      message = "该站已锁定固定海外住宅 IP（检测到出口 IP 漂移，为防账号风控不自动切线或解锁）";
+      message = "该站已绑定指定固定业务出口（检测到出口 IP 漂移，为保持环境一致不自动切线或解除）";
     } else if (reasonCode === "residential_down") {
-      message = "该站已锁定固定海外住宅 IP（当前住宅线路异常，为防账号风控不自动切线或解锁）";
+      message = "该站已绑定指定固定业务出口（当前固定出口线路异常，为保持环境一致不自动切线或解除）";
     }
     return {
       action: "already_locked",
@@ -121,7 +139,7 @@ export function evaluateSafeResidentialLock({
     };
   }
 
-  const grp = findHighRiskGroup(domain);
+  const grp = findHighRiskGroup(domain, routerGroups);
   const relatedSet = new Set();
   for (const d of (pf && Array.isArray(pf.related_domains) ? pf.related_domains : [])) {
     const n = normalizeDomain(d);
@@ -236,146 +254,13 @@ const CITY_NAMES_ZH = {
   vancouver: "温哥华",
 };
 
-const AI_UNSUPPORTED_COUNTRIES = new Set(["CN", "HK", "MO", "RU", "BY", "KP", "IR", "SY", "CU", "VE"]);
-
-// Common exit country codes mapped to IANA timezones or prefixes (trailing "/").
-const COUNTRY_TIMEZONES = {
-  US: [
-    "America/New_York",
-    "America/Chicago",
-    "America/Denver",
-    "America/Los_Angeles",
-    "America/Phoenix",
-    "America/Anchorage",
-    "America/Adak",
-    "America/Detroit",
-    "America/Boise",
-    "America/Indiana/",
-    "America/Kentucky/",
-    "America/North_Dakota/",
-    "America/Juneau",
-    "America/Sitka",
-    "America/Metlakatla",
-    "America/Yakutat",
-    "America/Nome",
-    "Pacific/Honolulu",
-    "US/",
-  ],
-  CA: [
-    "America/Toronto",
-    "America/Vancouver",
-    "America/Edmonton",
-    "America/Winnipeg",
-    "America/Halifax",
-    "America/St_Johns",
-    "America/Regina",
-    "America/Montreal",
-    "America/Whitehorse",
-    "America/Yellowknife",
-    "America/Iqaluit",
-    "America/Moncton",
-    "America/Dawson",
-    "Canada/",
-  ],
-  GB: ["Europe/London", "Europe/Belfast", "GB"],
-  UK: ["Europe/London", "Europe/Belfast", "GB"],
-  DE: ["Europe/Berlin", "Europe/Busingen"],
-  FR: ["Europe/Paris"],
-  NL: ["Europe/Amsterdam"],
-  JP: ["Asia/Tokyo", "Japan"],
-  SG: ["Asia/Singapore", "Singapore"],
-  HK: ["Asia/Hong_Kong", "Hongkong"],
-  TW: ["Asia/Taipei", "ROC"],
-  MO: ["Asia/Macau", "Asia/Macao"],
-  KR: ["Asia/Seoul", "ROK"],
-  AU: ["Australia/"],
-  NZ: ["Pacific/Auckland", "Pacific/Chatham", "NZ"],
-  CN: ["Asia/Shanghai", "Asia/Chongqing", "Asia/Harbin", "Asia/Urumqi", "PRC"],
-  IN: ["Asia/Kolkata", "Asia/Calcutta"],
-  MY: ["Asia/Kuala_Lumpur", "Asia/Kuching"],
-  TH: ["Asia/Bangkok"],
-  VN: ["Asia/Ho_Chi_Minh", "Asia/Saigon"],
-  PH: ["Asia/Manila"],
-  ID: ["Asia/Jakarta", "Asia/Makassar", "Asia/Jayapura", "Asia/Pontianak"],
-  CH: ["Europe/Zurich"],
-  SE: ["Europe/Stockholm"],
-  NO: ["Europe/Oslo"],
-  FI: ["Europe/Helsinki"],
-  DK: ["Europe/Copenhagen"],
-  IE: ["Europe/Dublin"],
-  IT: ["Europe/Rome"],
-  ES: ["Europe/Madrid", "Atlantic/Canary", "Africa/Ceuta"],
-  PT: ["Europe/Lisbon", "Atlantic/Madeira", "Atlantic/Azores"],
-  PL: ["Europe/Warsaw"],
-  AE: ["Asia/Dubai"],
-  TR: ["Europe/Istanbul", "Asia/Istanbul"],
-  BR: [
-    "America/Sao_Paulo",
-    "America/Fortaleza",
-    "America/Recife",
-    "America/Manaus",
-    "America/Belem",
-    "America/Bahia",
-    "Brazil/",
-  ],
-  MX: ["America/Mexico_City", "America/Cancun", "America/Monterrey", "America/Tijuana", "Mexico/"],
-  RU: ["Europe/Moscow", "Asia/Yekaterinburg", "Asia/Novosibirsk", "Asia/Vladivostok"],
-};
-
-// Common exit country codes mapped to expected primary BCP-47 language prefixes (lowercase).
-const COUNTRY_LANGUAGES = {
-  US: ["en"],
-  GB: ["en"],
-  UK: ["en"],
-  CA: ["en", "fr"],
-  AU: ["en"],
-  NZ: ["en"],
-  IE: ["en"],
-  JP: ["ja"],
-  DE: ["de"],
-  AT: ["de"],
-  CH: ["de", "fr", "it"],
-  FR: ["fr"],
-  BE: ["nl", "fr", "de"],
-  NL: ["nl"],
-  KR: ["ko"],
-  SG: ["en", "zh", "ms", "ta"],
-  HK: ["zh", "en"],
-  TW: ["zh", "en"],
-  MO: ["zh", "pt", "en"],
-  CN: ["zh"],
-  IN: ["en", "hi"],
-  MY: ["ms", "en", "zh"],
-  TH: ["th"],
-  VN: ["vi"],
-  PH: ["en", "tl", "fil"],
-  ID: ["id"],
-  SE: ["sv"],
-  NO: ["nb", "nn", "no"],
-  FI: ["fi", "sv"],
-  DK: ["da"],
-  IT: ["it"],
-  ES: ["es"],
-  PT: ["pt"],
-  PL: ["pl"],
-  CZ: ["cs"],
-  BR: ["pt"],
-  MX: ["es"],
-  AR: ["es"],
-  CL: ["es"],
-  AE: ["ar", "en"],
-  IL: ["he", "iw", "en"],
-  TR: ["tr"],
-  ZA: ["en", "af"],
-  RU: ["ru"],
-};
-
 const HIGH_RISK_REASON_CODES = new Set([
   "high_risk_unprotected",
-  "route_mismatch_airport",
+  "route_policy_mismatch",
   "ip_drifted",
   "residential_down",
   "ai_region_unsupported",
+  "region_policy_mismatch",
   "policy_blocked",
   "related_domain_split",
 ]);
@@ -431,15 +316,15 @@ export function formatGeoAndAttrText({
     t === "residential" ||
     t === "home" ||
     t === "native" ||
-    /住宅|residential|isp|native/i.test(rawLbl)
+    /residential|isp|native/i.test(rawLbl)
   ) {
-    attr = "原生住宅 · 低风险";
+    attr = "企业固定出口 · 稳定";
   } else if (
     t === "hosting" ||
     t === "datacenter" ||
-    /机房|idc|datacenter|hosting/i.test(rawLbl)
+    /idc|datacenter|hosting/i.test(rawLbl)
   ) {
-    attr = "机房 IP · 高风控注意";
+    attr = "数据中心节点";
   } else if (rawLbl) {
     attr = rawLbl;
   }
@@ -449,247 +334,6 @@ export function formatGeoAndAttrText({
   if (!cityRedundant) parts.push(cityZh);
   if (attr) parts.push(attr);
   return parts.length > 0 ? parts.join(" · ") : "待探测";
-}
-
-export function getLocalBrowserTimeZone() {
-  try {
-    return String(Intl.DateTimeFormat().resolvedOptions().timeZone || "").trim();
-  } catch {
-    return "";
-  }
-}
-
-export function getLocalBrowserLanguage() {
-  try {
-    if (typeof navigator !== "undefined") {
-      return String(navigator.language || (Array.isArray(navigator.languages) && navigator.languages[0]) || "").trim();
-    }
-    return "";
-  } catch {
-    return "";
-  }
-}
-
-export function evaluateTimezoneConsistency(countryCode = "", browserTimeZone = "") {
-  const cc = String(countryCode || "").trim().toUpperCase();
-  const tz = String(browserTimeZone || "").trim() || getLocalBrowserTimeZone();
-  if (!cc || !tz) {
-    return {
-      status: "unknown",
-      text: tz ? `时区 ${tz}` : "时区未知",
-      tone: "muted",
-      timeZone: tz,
-    };
-  }
-  const allowed = COUNTRY_TIMEZONES[cc];
-  if (!allowed) {
-    return {
-      status: "unknown",
-      text: `时区 ${tz}（${cc}）`,
-      tone: "muted",
-      timeZone: tz,
-    };
-  }
-  const matched = allowed.some((entry) => (entry.endsWith("/") ? tz.startsWith(entry) : tz === entry));
-  if (matched) {
-    return {
-      status: "match",
-      text: "时区一致",
-      tone: "ok",
-      timeZone: tz,
-    };
-  }
-  return {
-    status: "mismatch",
-    text: `时区 ${tz} ≠ ${cc}`,
-    tone: "warn",
-    timeZone: tz,
-  };
-}
-
-export function evaluateLanguageConsistency(countryCode = "", browserLanguage = "") {
-  const cc = String(countryCode || "").trim().toUpperCase();
-  const lang = String(browserLanguage || "").trim() || getLocalBrowserLanguage();
-  if (!cc || !lang) {
-    return {
-      status: "unknown",
-      text: lang ? `语言 ${lang}` : "语言未知",
-      tone: "muted",
-      language: lang,
-    };
-  }
-  const allowed = COUNTRY_LANGUAGES[cc];
-  if (!allowed) {
-    return {
-      status: "unknown",
-      text: `语言 ${lang}（${cc}）`,
-      tone: "muted",
-      language: lang,
-    };
-  }
-  const primary = lang.toLowerCase().split(/[-_]/)[0];
-  if (allowed.includes(primary)) {
-    return {
-      status: "match",
-      text: "语言一致",
-      tone: "ok",
-      language: lang,
-    };
-  }
-  return {
-    status: "mismatch",
-    text: `语言 ${lang} ≠ ${cc}`,
-    tone: "warn",
-    language: lang,
-  };
-}
-
-export function evaluateEnvConsistency(
-  countryCode = "",
-  { browserTimeZone = "", browserLanguage = "", isHighRisk = false } = {},
-) {
-  const cc = String(countryCode || "").trim().toUpperCase();
-  const tzEval = evaluateTimezoneConsistency(cc, browserTimeZone);
-  const langEval = evaluateLanguageConsistency(cc, browserLanguage);
-  const highRisk = Boolean(isHighRisk);
-
-  if (tzEval.status === "match" && langEval.status === "match") {
-    return {
-      status: "match",
-      text: "时区与语言一致",
-      tone: "ok",
-      advice: "",
-      timeZone: tzEval.timeZone,
-      language: langEval.language,
-    };
-  }
-  if (tzEval.status === "mismatch" && langEval.status === "mismatch") {
-    if (!highRisk) {
-      return {
-        status: "mismatch",
-        text: `时区 ${tzEval.timeZone} · 语言 ${langEval.language}（普通站无影响）`,
-        tone: "muted",
-        advice: "",
-        timeZone: tzEval.timeZone,
-        language: langEval.language,
-      };
-    }
-    return {
-      status: "mismatch",
-      text: `时区 ${tzEval.timeZone} · 语言 ${langEval.language} ≠ ${cc}`,
-      tone: "warn",
-      advice: "出口与系统时区差异较易触发风控，建议将系统时区对齐出口地区。",
-      timeZone: tzEval.timeZone,
-      language: langEval.language,
-    };
-  }
-  if (tzEval.status === "mismatch") {
-    if (!highRisk) {
-      return {
-        status: "mismatch",
-        text: `时区 ${tzEval.timeZone} ≠ ${cc}（普通站无影响）`,
-        tone: "muted",
-        advice: "",
-        timeZone: tzEval.timeZone,
-        language: langEval.language,
-      };
-    }
-    return {
-      status: "mismatch",
-      text: `时区 ${tzEval.timeZone} ≠ ${cc}`,
-      tone: "warn",
-      advice: "出口与系统时区差异较易触发风控，建议将系统时区对齐出口地区。",
-      timeZone: tzEval.timeZone,
-      language: langEval.language,
-    };
-  }
-  if (langEval.status === "mismatch") {
-    if (!highRisk) {
-      const isZh = String(langEval.language || "").toLowerCase().startsWith("zh");
-      return {
-        status: "mismatch",
-        text: isZh ? "中文界面（普通站无影响）" : `语言 ${langEval.language}（普通站无影响）`,
-        tone: "muted",
-        advice: "",
-        timeZone: tzEval.timeZone,
-        language: langEval.language,
-      };
-    }
-    return {
-      status: "mismatch",
-      text: `语言 ${langEval.language} ≠ ${cc}`,
-      tone: "info",
-      advice: "日常使用影响较小；若新注册账号、运营内容/卖家后台或触发验证，建议切换英文界面。",
-      timeZone: tzEval.timeZone,
-      language: langEval.language,
-    };
-  }
-  if (tzEval.status === "match") {
-    return {
-      status: "match",
-      text: "时区一致",
-      tone: "ok",
-      advice: "",
-      timeZone: tzEval.timeZone,
-      language: langEval.language,
-    };
-  }
-  if (langEval.status === "match") {
-    return {
-      status: "match",
-      text: "语言一致",
-      tone: "ok",
-      advice: "",
-      timeZone: tzEval.timeZone,
-      language: langEval.language,
-    };
-  }
-  const parts = [];
-  if (tzEval.timeZone) parts.push(`时区 ${tzEval.timeZone}`);
-  if (langEval.language) parts.push(`语言 ${langEval.language}`);
-  return {
-    status: "unknown",
-    text: parts.length ? `${parts.join(" · ")}${cc ? `（${cc}）` : ""}` : "环境未知",
-    tone: "muted",
-    advice: "",
-    timeZone: tzEval.timeZone,
-    language: langEval.language,
-  };
-}
-
-function isPlaintextWebRTCIp(addr) {
-  const a = String(addr || "").trim().toLowerCase();
-  if (!a || a.endsWith(".local")) return false;
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(a)) {
-    return a !== "0.0.0.0" && !a.startsWith("127.");
-  }
-  if (a.includes(":")) {
-    return a !== "::" && a !== "::1";
-  }
-  return false;
-}
-
-// classifyWebRTCCandidates evaluates local-only ICE candidates (iceServers: []) with zero STUN traffic.
-export function classifyWebRTCCandidates(candidates = [], { supported = true, error = false } = {}) {
-  if (!supported || error) {
-    return { status: "disabled", label: "WebRTC 已禁用", tone: "ok", leaked: false };
-  }
-  const list = Array.isArray(candidates) ? candidates : [];
-  for (const raw of list) {
-    const line = typeof raw === "string" ? raw : String((raw && raw.candidate) || "");
-    if (!line) continue;
-    const parts = line.trim().split(/\s+/);
-    if (parts.length >= 5 && (parts[0].startsWith("candidate:") || parts[0].startsWith("a=candidate:"))) {
-      if (isPlaintextWebRTCIp(parts[4])) {
-        return { status: "leaked", label: "WebRTC 暴露本地 IP", tone: "warn", leaked: true };
-      }
-    }
-    const raddrIdx = parts.indexOf("raddr");
-    if (raddrIdx > 0 && parts[raddrIdx + 1] && isPlaintextWebRTCIp(parts[raddrIdx + 1])) {
-      return { status: "leaked", label: "WebRTC 暴露本地 IP", tone: "warn", leaked: true };
-    }
-  }
-  return { status: "protected", label: "WebRTC 已防护", tone: "ok", leaked: false };
 }
 
 function normalizeWebRTCItem(
@@ -703,7 +347,7 @@ function normalizeWebRTCItem(
     }
     if (st === "protected") {
       const title = webrtcStatus.policyProtected
-        ? String(webrtcStatus.title || "已开启浏览器 WebRTC 防泄露（仅允许代理 UDP），未暴露本地 IP")
+        ? String(webrtcStatus.title || "已开启浏览器 WebRTC 防泄露（限制非受控 UDP），未暴露本地 IP")
         : "WebRTC 未暴露本地 IP";
       return { key: "webrtc", label: "WebRTC", title, tone: "ok" };
     }
@@ -800,24 +444,35 @@ function buildSecurityItems({
     ? { key: "ip", label: "IP漂移", title: "出口 IP 已与基准发生漂移", tone: "error" }
     : { key: "ip", label: "IP稳定", title: "出口 IP 与基准一致无漂移", tone: "ok" };
 
-  // 4. AI region support
-  const explicitAiOk =
-    typeof mp.ai_region_ok === "boolean"
-      ? mp.ai_region_ok
-      : slot && typeof slot.ai_region_ok === "boolean"
-        ? slot.ai_region_ok
-        : null;
-  const cc = String(country || "").trim().toUpperCase();
-  let aiItem = { key: "ai", label: "AI地区", title: "AI 地区支持状态待检测", tone: "muted" };
-  if (reasonCode === "ai_region_unsupported" || explicitAiOk === false || (explicitAiOk === null && cc && AI_UNSUPPORTED_COUNTRIES.has(cc))) {
-    aiItem = { key: "ai", label: "地区受限", title: "当前出口地区不支持主流 AI 服务", tone: "error" };
-  } else if (explicitAiOk === true || (explicitAiOk === null && cc && !AI_UNSUPPORTED_COUNTRIES.has(cc))) {
-    aiItem = { key: "ai", label: "AI地区", title: "出口地区支持 AI 服务", tone: "ok" };
+  // 4. Router-driven policy consistency check (zero hardcoded country lists)
+  const explicitPolicyOk =
+    typeof mp.policy_ok === "boolean"
+      ? mp.policy_ok
+      : typeof mp.ai_region_ok === "boolean"
+        ? mp.ai_region_ok
+        : slot && typeof slot.policy_ok === "boolean"
+          ? slot.policy_ok
+          : slot && typeof slot.ai_region_ok === "boolean"
+            ? slot.ai_region_ok
+            : null;
+  let policyItem = { key: "policy", label: "策略校验", title: "路由策略一致性状态待核验", tone: "muted" };
+  if (
+    reasonCode === "policy_blocked" ||
+    reasonCode === "route_policy_mismatch" ||
+    reasonCode === "region_policy_mismatch" ||
+    reasonCode === "ai_region_unsupported" ||
+    explicitPolicyOk === false
+  ) {
+    policyItem = { key: "policy", label: "策略偏差", title: "当前出口与路由器策略一致性校验不通过", tone: "error" };
+  } else if (explicitPolicyOk === true) {
+    policyItem = { key: "policy", label: "策略一致", title: "出口与路由器策略一致性校验通过", tone: "ok" };
   } else if (decision === "direct") {
-    aiItem = { key: "ai", label: "AI地区", title: "当前为直连模式", tone: "muted" };
+    policyItem = { key: "policy", label: "本地直连", title: "当前为本地直连模式", tone: "muted" };
+  } else if (country || decision === "slot") {
+    policyItem = { key: "policy", label: "策略一致", title: "已按路由器当前配置策略转发", tone: "ok" };
   }
 
-  return webrtcItem ? [dnsItem, webrtcItem, ipItem, aiItem] : [dnsItem, ipItem, aiItem];
+  return webrtcItem ? [dnsItem, webrtcItem, ipItem, policyItem] : [dnsItem, ipItem, policyItem];
 }
 
 // buildRouteDetailsCardData produces the strictly sanitized, plain-object view model
@@ -831,7 +486,10 @@ export function buildRouteDetailsCardData({
   errorMessage = "",
   preflight = null,
   inspectResult = null,
+  exitProfile = null,
   lockedDomains = [],
+  routerGroups = null,
+  brandName = "成蹊",
   browserTimeZone = "",
   browserLanguage = "",
   webrtcStatus = null,
@@ -840,6 +498,7 @@ export function buildRouteDetailsCardData({
 } = {}) {
   const domain = sanitizeHostOnly(host);
   const cleanNotice = String(notice || "").trim();
+  const cleanBrand = String(brandName || "").trim() || "成蹊";
 
   if (!paired) {
     return {
@@ -849,7 +508,7 @@ export function buildRouteDetailsCardData({
       riskBadge: "",
       statusTone: "warn",
       statusBadge: "尚未配对",
-      lineText: "未连接成蹊路由器",
+      lineText: `未连接${cleanBrand}路由器`,
       exitIp: "",
       exitText: "—",
       geoAttrText: "—",
@@ -882,10 +541,10 @@ export function buildRouteDetailsCardData({
       statusBadge: "非公网页面",
       lineText: "本地 / 局域网访问",
       exitIp: "",
-      exitText: "不经过海外出口",
+      exitText: "不经过外部出口",
       geoAttrText: "本地网络",
-      securityItems: [{ label: "本地页面无需海外防护", title: "本地页面无需海外防护", tone: "muted" }],
-      securityText: "本地页面无需海外防护",
+      securityItems: [{ label: "本地页面无需外部防护", title: "本地页面无需外部防护", tone: "muted" }],
+      securityText: "本地页面无需外部防护",
       envCheckText: "本地直通",
       envCheckTone: "muted",
       envCheckAdvice: "",
@@ -918,7 +577,7 @@ export function buildRouteDetailsCardData({
       exitIp: "",
       exitText: "—",
       geoAttrText: "—",
-      securityItems: [{ label: "连接失败", title: "未能连接到成蹊路由器", tone: "error" }],
+      securityItems: [{ label: "连接失败", title: `未能连接到${cleanBrand}路由器`, tone: "error" }],
       securityText: "连接失败",
       envCheckText: "—",
       envCheckTone: "muted",
@@ -932,7 +591,7 @@ export function buildRouteDetailsCardData({
       splitRelatedDomains: [],
       isLocked: false,
       canLock: false,
-      notice: cleanNotice || String(errorMessage || "").trim() || "未能连接到成蹊路由器，请检查网络连接后重试。",
+      notice: cleanNotice || String(errorMessage || "").trim() || `未能连接到${cleanBrand}路由器，请检查网络连接后重试。`,
       noticeTone: "error",
     };
   }
@@ -942,6 +601,7 @@ export function buildRouteDetailsCardData({
     preflight: pf,
     inspectResult: ir,
     lockedDomains,
+    routerGroups,
   });
   const isLocked = lockDecision.action === "already_locked";
   const mp = (pf && pf.matched_policy) || {};
@@ -967,14 +627,14 @@ export function buildRouteDetailsCardData({
   if (viewMode === "domestic") {
     const dnsStatus = buildDomesticDnsStatus(pf);
     const domesticLineText = ruleTag ? `本地宽带直连 · ${ruleTag}` : "本地宽带直连";
-    const policyText = "国内直连 · 零代理绕路";
+    const policyText = "本地直连 · 零绕路";
     return {
       viewMode: "domestic",
       domain,
       riskLevel: "",
       riskBadge: "",
       statusTone: "ok",
-      statusBadge: "国内直连 · 零绕路",
+      statusBadge: "本地直连 · 零绕路",
       lineText: domesticLineText,
       policyText,
       networkGuardText: dnsStatus.label,
@@ -991,7 +651,7 @@ export function buildRouteDetailsCardData({
       linkRouteTone: "ok",
       healthText: "正常 · 本地直连",
       healthTone: "ok",
-      ruleText: ruleTag ? `${ruleTag} · 国内直连` : policyText,
+      ruleText: ruleTag ? `${ruleTag} · 本地直连` : policyText,
       ruleTone: "ok",
       splitRelatedDomains: [],
       isLocked: false,
@@ -1001,9 +661,9 @@ export function buildRouteDetailsCardData({
     };
   }
 
-  const isHighRisk = Boolean((pf && pf.is_high_risk === true) || findHighRiskGroup(domain));
+  const isHighRisk = Boolean((pf && pf.is_high_risk === true) || findHighRiskGroup(domain, routerGroups));
   const riskLevel = isHighRisk ? "high" : "normal";
-  const riskBadge = isHighRisk ? "高风控" : "普通海外";
+  const riskBadge = isHighRisk ? "受保护" : "标准站点";
 
   const canLock = lockDecision.action === "lock";
 
@@ -1018,15 +678,15 @@ export function buildRouteDetailsCardData({
       ipTypeRaw === "residential" ||
       ipTypeRaw === "isp" ||
       ipTypeRaw === "native" ||
-      /住宅|residential|isp/i.test(ipTypeFormatted),
+      /residential|isp|固定宽带/i.test(ipTypeFormatted),
   );
 
-  let lineType = "共享中转";
+  let lineType = "默认出口";
   if (decision === "direct") lineType = "直连";
   else if (decision === "blocked") lineType = "已拦截";
   else if (decision === "no_slot") lineType = "未配置";
-  else if (decision === "transit_direct") lineType = "共享中转";
-  else if (isResidential) lineType = "海外住宅";
+  else if (decision === "transit_direct") lineType = "默认出口";
+  else if (isResidential) lineType = "指定固定出口";
 
   const slotName = String((slot && (slot.label || slot.id)) || mp.slot_label || "").trim();
   let lineText = lineType;
@@ -1075,10 +735,24 @@ export function buildRouteDetailsCardData({
   });
   const securityText = securityItems.map((it) => it.label).join(" · ");
 
+  const exitTimezone = String(
+    (slot && (slot.iana_timezone || slot.exit_timezone || slot.timezone)) ||
+      mp.iana_timezone ||
+      mp.timezone ||
+      "",
+  ).trim();
+  const recommendedLanguages = String(
+    (slot && slot.recommended_languages) || mp.recommended_languages || "",
+  ).trim();
+  const siteSlotId = String((slot && slot.id) || mp.slot_id || "").trim();
   const envEval = evaluateEnvConsistency(country, {
     browserTimeZone,
     browserLanguage,
     isHighRisk,
+    exitTimezone,
+    recommendedLanguages,
+    exitProfile,
+    slotId: siteSlotId,
   });
 
   const latencyMs = Number((slot && slot.latency_ms) || mp.latency_ms || 0);
@@ -1125,34 +799,34 @@ export function buildRouteDetailsCardData({
   }
 
   let statusTone = "warn";
-  let statusBadge = "共享中转线路";
+  let statusBadge = "常规出口线路";
   if (reasonCode === "ip_drifted" || pinTripped) {
     statusTone = "error";
-    statusBadge = "高风控 · IP 漂移";
+    statusBadge = "策略告警 · IP 漂移";
   } else if (reasonCode === "residential_down") {
     statusTone = "error";
-    statusBadge = "住宅线路异常";
-  } else if (reasonCode === "ai_region_unsupported") {
+    statusBadge = "固定出口异常";
+  } else if (reasonCode === "ai_region_unsupported" || reasonCode === "region_policy_mismatch") {
     statusTone = "error";
-    statusBadge = "高风控 · 地区受限";
+    statusBadge = "策略告警 · 出口偏差";
   } else if (reasonCode === "policy_blocked" || decision === "blocked") {
     statusTone = "error";
     statusBadge = "策略已拦截";
   } else if (splitRelatedDomains.length > 0 || reasonCode === "related_domain_split") {
     statusTone = "error";
-    statusBadge = "高风控 · 域名分裂";
-  } else if (reasonCode === "route_mismatch_airport" || reasonCode === "high_risk_unprotected") {
+    statusBadge = "策略告警 · 域名分裂";
+  } else if (reasonCode === "route_policy_mismatch" || reasonCode === "high_risk_unprotected") {
     statusTone = "error";
-    statusBadge = "高风控 · 未锁住宅";
+    statusBadge = "受保护站点 · 未绑定固定出口";
   } else if (isLocked) {
     statusTone = "ok";
-    statusBadge = "固定住宅 IP · 安全";
+    statusBadge = "指定固定出口 · 已绑定";
   } else if (decision === "direct") {
     statusTone = "ok";
     statusBadge = "本地直连";
-  } else if (lineType === "海外住宅") {
+  } else if (lineType === "指定固定出口") {
     statusTone = "ok";
-    statusBadge = "海外住宅线路";
+    statusBadge = "指定固定出口线路";
   } else if (decision === "no_slot") {
     statusTone = "warn";
     statusBadge = "未配置线路";
@@ -1183,6 +857,7 @@ export function buildRouteDetailsCardData({
     splitRelatedDomains,
     isLocked,
     canLock,
+    webrtcStatus: webrtcStatus || null,
     notice: cleanNotice,
     noticeTone,
   };
@@ -1195,6 +870,8 @@ export function formatSanitizedDiagText({
   host = "",
   preflight = null,
   inspectResult = null,
+  exitProfile = null,
+  routerGroups = null,
   failedRequests = [],
   errorSignals = [],
   paired = true,
@@ -1236,9 +913,9 @@ export function formatSanitizedDiagText({
 
     if (viewMode === "domestic") {
       const dnsStatus = buildDomesticDnsStatus(pf);
-      lines.push("当前模式：国内直连 · 零绕路");
+      lines.push("当前模式：本地直连 · 零绕路");
       lines.push(`命中线路：${ruleTag ? `本地宽带直连 · ${ruleTag}` : "本地宽带直连"}`);
-      lines.push("当前策略：国内直连 · 零代理绕路");
+      lines.push("当前策略：本地直连 · 零绕路");
       lines.push(`网络防护：${dnsStatus.label}`);
     } else {
       const summary = exitSummary(slot);
@@ -1269,7 +946,7 @@ export function formatSanitizedDiagText({
       if (geoAttr && geoAttr !== "—" && geoAttr !== "待探测") {
         lines.push(`归属与属性：${geoAttr}`);
       }
-      const isHighRisk = Boolean((pf && pf.is_high_risk === true) || findHighRiskGroup(domain));
+      const isHighRisk = Boolean((pf && pf.is_high_risk === true) || findHighRiskGroup(domain, routerGroups));
       const secItems = buildSecurityItems({
         preflight: pf,
         inspectResult: ir,
@@ -1282,10 +959,24 @@ export function formatSanitizedDiagText({
         webrtcDefaultTitle: "WebRTC 未检测",
       });
       lines.push(`安全防护：${secItems.map((it) => it.title || it.label).join(" · ")}`);
+      const exitTimezone = String(
+        (slot && (slot.iana_timezone || slot.exit_timezone || slot.timezone)) ||
+          mp.iana_timezone ||
+          mp.timezone ||
+          "",
+      ).trim();
+      const recommendedLanguages = String(
+        (slot && slot.recommended_languages) || mp.recommended_languages || "",
+      ).trim();
+      const siteSlotId = String((slot && slot.id) || mp.slot_id || "").trim();
       const envEval = evaluateEnvConsistency(country, {
         browserTimeZone,
         browserLanguage,
         isHighRisk,
+        exitTimezone,
+        recommendedLanguages,
+        exitProfile,
+        slotId: siteSlotId,
       });
       if (envEval.text) {
         lines.push(`环境检测：${envEval.text}`);
@@ -1377,85 +1068,6 @@ export function showCairnRouteCardInPage(initialPayload) {
     document.removeEventListener("keydown", onKeyDown, true);
     hostEl.__cairnCleanup = null;
   };
-
-  // Zero-STUN local-only WebRTC leak probe (overseas view only, hard 150ms cleanup).
-  const runLocalWebRTCProbe = () =>
-    new Promise((resolve) => {
-      const RTCPeer = typeof window !== "undefined" && (window.RTCPeerConnection || window.webkitRTCPeerConnection);
-      if (typeof RTCPeer !== "function") {
-        resolve({ status: "disabled", label: "WebRTC", title: "WebRTC 已禁用，未暴露本地 IP", tone: "ok" });
-        return;
-      }
-      let pc = null;
-      let settled = false;
-      let leaked = false;
-      let timer = null;
-      const finish = (res) => {
-        if (settled) return;
-        settled = true;
-        if (timer) clearTimeout(timer);
-        if (pc) {
-          try {
-            pc.onicecandidate = null;
-            pc.close();
-          } catch {
-            /* ignore */
-          }
-          pc = null;
-        }
-        resolve(res);
-      };
-      const isPlaintextIp = (addr) => {
-        const a = String(addr || "").trim().toLowerCase();
-        if (!a || a.endsWith(".local")) return false;
-        if (/^\d{1,3}(\.\d{1,3}){3}$/.test(a)) {
-          return a !== "0.0.0.0" && !a.startsWith("127.");
-        }
-        if (a.includes(":")) {
-          return a !== "::" && a !== "::1";
-        }
-        return false;
-      };
-      const inspectCandidateLine = (line) => {
-        const parts = String(line || "").trim().split(/\s+/);
-        if (parts.length >= 5 && (parts[0].startsWith("candidate:") || parts[0].startsWith("a=candidate:"))) {
-          if (isPlaintextIp(parts[4])) return true;
-        }
-        const raddrIdx = parts.indexOf("raddr");
-        if (raddrIdx > 0 && parts[raddrIdx + 1] && isPlaintextIp(parts[raddrIdx + 1])) return true;
-        return false;
-      };
-      timer = setTimeout(() => {
-        finish(
-          leaked
-            ? { status: "leaked", label: "WebRTC", title: "WebRTC 暴露本地 IP，存在本地地址泄露风险", tone: "warn" }
-            : { status: "protected", label: "WebRTC", title: "WebRTC 未暴露本地 IP", tone: "ok" },
-        );
-      }, 150);
-      try {
-        pc = new RTCPeer({ iceServers: [] });
-        pc.createDataChannel("c");
-        pc.onicecandidate = (ev) => {
-          if (ev && ev.candidate && ev.candidate.candidate) {
-            if (inspectCandidateLine(ev.candidate.candidate)) {
-              leaked = true;
-              finish({ status: "leaked", label: "WebRTC", title: "WebRTC 暴露本地 IP，存在本地地址泄露风险", tone: "warn" });
-            }
-          } else if (ev && ev.candidate === null) {
-            finish(
-              leaked
-                ? { status: "leaked", label: "WebRTC", title: "WebRTC 暴露本地 IP，存在本地地址泄露风险", tone: "warn" }
-                : { status: "protected", label: "WebRTC", title: "WebRTC 未暴露本地 IP", tone: "ok" },
-            );
-          }
-        };
-        pc.createOffer()
-          .then((offer) => (pc ? pc.setLocalDescription(offer) : null))
-          .catch(() => finish({ status: "disabled", label: "WebRTC", title: "WebRTC 已禁用，未暴露本地 IP", tone: "ok" }));
-      } catch {
-        finish({ status: "disabled", label: "WebRTC", title: "WebRTC 已禁用，未暴露本地 IP", tone: "ok" });
-      }
-    });
 
   const copyTextLocally = async (text) => {
     const str = String(text || "");
@@ -1950,7 +1562,7 @@ export function showCairnRouteCardInPage(initialPayload) {
       const riskTag = document.createElement("span");
       riskTag.className = data.riskLevel === "high" ? "risk-tag high" : "risk-tag normal";
       riskTag.textContent = String(data.riskBadge);
-      riskTag.title = data.riskLevel === "high" ? "高风控站点，建议保持出口 IP、时区与环境稳定" : "普通海外站点";
+      riskTag.title = data.riskLevel === "high" ? "受保护站点，建议保持出口 IP、时区与环境一致" : "标准公网站点";
       domainRow.appendChild(riskTag);
     }
     titleWrap.append(brand, domainRow);
@@ -1982,7 +1594,7 @@ export function showCairnRouteCardInPage(initialPayload) {
     const rowSpecs = isDomestic
       ? [
           { label: "命中线路", kind: "text", value: data.lineText || "本地宽带直连", tone: "" },
-          { label: "当前策略", kind: "text", value: data.policyText || "国内直连 · 零代理绕路", tone: "ok" },
+          { label: "当前策略", kind: "text", value: data.policyText || "本地直连 · 零绕路", tone: "ok" },
           {
             label: "网络防护",
             kind: "text",
@@ -2155,10 +1767,10 @@ export function showCairnRouteCardInPage(initialPayload) {
       const lockBtn = document.createElement("button");
       lockBtn.className = "btn primary";
       lockBtn.type = "button";
-      lockBtn.textContent = "锁定到海外住宅 IP";
+      lockBtn.textContent = "绑定指定固定业务出口";
       lockBtn.addEventListener("click", async () => {
         lockBtn.disabled = true;
-        lockBtn.textContent = "锁定中...";
+        lockBtn.textContent = "绑定中...";
         try {
           const res = await chrome.runtime.sendMessage({
             type: "route-card-lock",
@@ -2168,12 +1780,12 @@ export function showCairnRouteCardInPage(initialPayload) {
             render(res.cardData);
             return;
           }
-          setNotice((res && res.error) || "未能完成锁定，请确认路由器已配置海外住宅线路。", "error");
+          setNotice((res && res.error) || "未能完成绑定，请确认路由器已配置指定固定业务出口线路。", "error");
         } catch {
           setNotice("扩展通信失败，请刷新页面后重试。", "error");
         }
         lockBtn.disabled = false;
-        lockBtn.textContent = "锁定到海外住宅 IP";
+        lockBtn.textContent = "绑定指定固定业务出口";
       });
       actionsEl.appendChild(lockBtn);
     }
@@ -2222,15 +1834,62 @@ export function showCairnRouteCardInPage(initialPayload) {
 
     shadow.append(style, card);
 
+    const formatCardWebRTC = (raw) => {
+      if (!raw || typeof raw !== "object") return null;
+      const st = String(raw.status || "").trim();
+      if (st === "leaked") {
+        return {
+          key: "webrtc",
+          label: "WebRTC",
+          tone: "warn",
+          title: "WebRTC 暴露本地 IP，存在本地地址泄露风险（可在主面板一键开启防泄露）",
+        };
+      }
+      if (st === "disabled") {
+        return {
+          key: "webrtc",
+          label: "WebRTC",
+          tone: "ok",
+          title: "WebRTC 已禁用，未暴露本地 IP",
+        };
+      }
+      if (st === "protected") {
+        return {
+          key: "webrtc",
+          label: "WebRTC",
+          tone: "ok",
+          title: raw.policyProtected
+            ? "已开启浏览器 WebRTC 防泄露（仅允许代理 UDP），未暴露本地 IP"
+            : "WebRTC 未暴露本地 IP",
+        };
+      }
+      return {
+        key: "webrtc",
+        label: "WebRTC",
+        tone: raw.tone || "muted",
+        title: String(raw.title || "正在检测本地 WebRTC 状态").replace(/，?点击开启[^，。）)]*/g, ""),
+      };
+    };
+
     if (!isDomestic && webrtcSpanEl) {
       if (latestWebRTC) {
-        setSegContent(webrtcSpanEl, { key: "webrtc", ...latestWebRTC });
-      } else {
-        runLocalWebRTCProbe().then((res) => {
-          latestWebRTC = res;
-          if (disposed || !webrtcSpanEl || !webrtcSpanEl.isConnected) return;
-          setSegContent(webrtcSpanEl, { key: "webrtc", ...res });
-        });
+        const pill = formatCardWebRTC(latestWebRTC);
+        if (pill) setSegContent(webrtcSpanEl, pill);
+      } else if (data && data.webrtcStatus && typeof data.webrtcStatus === "object") {
+        latestWebRTC = data.webrtcStatus;
+        const pill = formatCardWebRTC(latestWebRTC);
+        if (pill) setSegContent(webrtcSpanEl, pill);
+      } else if (typeof chrome !== "undefined" && chrome.runtime && typeof chrome.runtime.sendMessage === "function") {
+        chrome.runtime
+          .sendMessage({ type: "route-card-probe-webrtc" })
+          .then((res) => {
+            const webrtc = res && res.webrtcStatus ? res.webrtcStatus : null;
+            if (!webrtc || disposed || !webrtcSpanEl || !webrtcSpanEl.isConnected) return;
+            latestWebRTC = webrtc;
+            const pill = formatCardWebRTC(webrtc);
+            if (pill) setSegContent(webrtcSpanEl, pill);
+          })
+          .catch(() => {});
       }
     }
   };

@@ -31,7 +31,6 @@ import {
   getBuiltinMonitorTemplates,
   mergeMonitorTemplates,
   MONITOR_QUICK_CHIPS,
-  normalizeGithubReleaseFeedUrl,
   resolveTemplateForActivation,
 } from "../src/lib/monitor-builtin-templates.js";
 import { fetchMonitorTemplatesWithFallback } from "../src/lib/router-api.js";
@@ -823,8 +822,9 @@ test("v4.3.1 static guards: 2-tab foolproof AI workbench, popular templates, dis
   ]) {
     assert.match(popupHtml, new RegExp(`id="${id}"`), `popup.html missing #${id}`);
   }
-  // Plain-language DLP pill + single bottom "今日 AI 用量" title (no duplicate heading)
-  assert.match(popupHtml, /隐私自动脱敏保护中/);
+  // Honest DLP pill (starts neutral, never false-green) + single bottom "今日 AI 用量" title (no duplicate heading)
+  assert.match(popupHtml, /id="dlpGuardPill" class="guard-pill muted"/);
+  assert.match(popupHtml, /侧栏隐私防护检测中/);
   const usageTitleMatches = popupHtml.match(/今日 AI 用量/g) || [];
   assert.equal(usageTitleMatches.length, 1, "popup.html must not duplicate '今日 AI 用量' heading");
   assert.doesNotMatch(popupHtml, /扩展/, "popup.html must use 插件 instead of 扩展");
@@ -863,9 +863,9 @@ test("v4.3.1 static guards: 2-tab foolproof AI workbench, popular templates, dis
   }
 });
 
-test("v4.3.1 built-in 6+ pure-white templates validate cleanly with zero sensitive headers", () => {
+test("pure-white built-in monitor templates validate cleanly with zero foreign URLs or sensitive headers", () => {
   const templates = getBuiltinMonitorTemplates();
-  assert.ok(templates.length >= 6, `expected >= 6 builtin templates, got ${templates.length}`);
+  assert.ok(templates.length >= 3, `expected >= 3 pure-white builtin templates, got ${templates.length}`);
   assert.equal(BUILTIN_MONITOR_TEMPLATES.length, templates.length);
   assert.equal(MONITOR_QUICK_CHIPS.length, 3);
 
@@ -891,7 +891,7 @@ test("v4.3.1 fetchMonitorTemplatesWithFallback sends X-Ext-Token, gracefully fal
     },
   });
 
-  // 1. Router returns 401 ("未登录或会话已过期") on every prefix -> graceful fallback to local built-in templates, NO throw!
+  // 1. Router returns 401 ("未登录或会话已过期") on /api/ext/monitor -> graceful fallback to local built-in templates, NO throw!
   const calls401 = [];
   globalThis.fetch = async (url, init) => {
     calls401.push({ url, headers: init.headers });
@@ -899,23 +899,24 @@ test("v4.3.1 fetchMonitorTemplatesWithFallback sends X-Ext-Token, gracefully fal
   };
   try {
     const res = await fetchMonitorTemplatesWithFallback({
-      routerOrigin: "http://192.168.101.203",
+      routerOrigin: "http://192.168.123.1",
       token: "ext-tok-valid",
     });
     assert.equal(res.ok, true);
     assert.equal(res.source, "local_fallback");
     assert.equal(res.fallbackNotice, "已加载本地精选模板");
-    assert.ok(res.templates.length >= 6);
-    assert.equal(calls401.length, 3, "should try all 3 monitor endpoint prefixes on 401");
+    assert.ok(res.templates.length >= 3);
+    assert.equal(calls401.length, 1, "should hit primary /api/ext/monitor endpoint without masking 401 behind legacy cookie route");
+    assert.ok(calls401[0].url.endsWith("/api/ext/monitor/templates"));
     for (const c of calls401) {
       assert.equal(c.headers["X-Ext-Token"], "ext-tok-valid");
-      assert.equal(c.headers["X-Cairn-Client"], "browser");
+      assert.equal(c.headers["X-Cairn-Caller"], "browser");
     }
   } finally {
     globalThis.fetch = origFetch;
   }
 
-  // 2. First prefix returns 404, second returns 403, third returns 200 with custom + overlapping router template -> merged & deduped!
+  // 2. Primary /api/ext/monitor returns 404 (legacy firmware) -> falls back to /api/plugins/native-web-monitor/ui/api -> merged & deduped!
   const customRouterTpl = {
     id: "router-custom-news",
     name: "团队内部公告页",
@@ -924,31 +925,35 @@ test("v4.3.1 fetchMonitorTemplatesWithFallback sends X-Ext-Token, gracefully fal
     recipe: validRecipe({ meta: { id: "router-custom-news", name: "团队内部公告页", category: "update", visibility: "team", enabled: true } }),
   };
   const dupBuiltinTpl = {
-    id: "builtin-openai-news",
-    name: "OpenAI 路由器覆写版",
-    category: "update",
+    id: "builtin-deepseek-status",
+    name: "DeepSeek 状态路由器覆写版",
+    category: "custom",
     description: "路由器优先版本",
-    recipe: BUILTIN_MONITOR_TEMPLATES[0].recipe,
+    recipe: BUILTIN_MONITOR_TEMPLATES.find((t) => t.id === "builtin-deepseek-status").recipe,
   };
-  let callIdx = 0;
-  globalThis.fetch = async () => {
-    callIdx += 1;
-    if (callIdx === 1) return mockResp({ ok: false, error: "not found" }, 404);
-    if (callIdx === 2) return mockResp({ ok: false, error: "forbidden" }, 403);
+  const seenFallbackPaths = [];
+  globalThis.fetch = async (url) => {
+    const path = new URL(url).pathname;
+    seenFallbackPaths.push(path);
+    if (path === "/api/ext/monitor/templates") return mockResp({ ok: false, error: "not found" }, 404);
     return mockResp({ ok: true, templates: [customRouterTpl, dupBuiltinTpl] }, 200);
   };
   try {
     const res = await fetchMonitorTemplatesWithFallback({
-      routerOrigin: "http://192.168.101.203",
+      routerOrigin: "http://192.168.123.1",
       token: "ext-tok-valid",
     });
+    assert.deepEqual(seenFallbackPaths, [
+      "/api/ext/monitor/templates",
+      "/api/plugins/native-web-monitor/ui/api/templates",
+    ]);
     assert.equal(res.ok, true);
     assert.equal(res.source, "merged");
     assert.equal(res.routerCount, 2);
     assert.equal(res.templates[0].id, "router-custom-news");
-    const openaiEntries = res.templates.filter((t) => t.id === "builtin-openai-news");
-    assert.equal(openaiEntries.length, 1, "overlapping builtin template id must be deduplicated");
-    assert.equal(openaiEntries[0].name, "OpenAI 路由器覆写版", "router template takes priority on duplicate id");
+    const dsEntries = res.templates.filter((t) => t.id === "builtin-deepseek-status");
+    assert.equal(dsEntries.length, 1, "overlapping builtin template id must be deduplicated");
+    assert.equal(dsEntries[0].name, "DeepSeek 状态路由器覆写版", "router template takes priority on duplicate id");
     assert.equal(res.templates.length, BUILTIN_MONITOR_TEMPLATES.length + 1);
   } finally {
     globalThis.fetch = origFetch;
@@ -960,49 +965,40 @@ test("v4.3.1 fetchMonitorTemplatesWithFallback sends X-Ext-Token, gracefully fal
   assert.equal(directMerge.templates.length, BUILTIN_MONITOR_TEMPLATES.length + 1);
 });
 
-test("v4.3.1 'AI 改一改' prefill and template activation resolve current-tab and GitHub repo URLs accurately", () => {
-  const ghTpl = BUILTIN_MONITOR_TEMPLATES.find((t) => t.id === "builtin-github-releases");
+test("v4.3.1 'AI 改一改' prefill and template activation resolve current-tab and domestic status URLs accurately", () => {
+  const dsTpl = BUILTIN_MONITOR_TEMPLATES.find((t) => t.id === "builtin-deepseek-status");
   const curPageTpl = BUILTIN_MONITOR_TEMPLATES.find((t) => t.id === "builtin-current-page-price");
-  assert.ok(ghTpl && curPageTpl);
+  const curUpdateTpl = BUILTIN_MONITOR_TEMPLATES.find((t) => t.id === "builtin-current-page-update");
+  assert.ok(dsTpl && curPageTpl && curUpdateTpl);
 
   // AI 改一改 prefill
-  const prefillGh = buildAiCustomizePrefill(ghTpl, { currentTabUrl: "https://cursor.com/pricing" });
-  assert.match(prefillGh.url, /github\.com/);
-  assert.match(prefillGh.requirement, /GitHub/);
+  const prefillDs = buildAiCustomizePrefill(dsTpl, { currentTabUrl: "https://example.org/pricing" });
+  assert.match(prefillDs.url, /status\.deepseek\.com/);
+  assert.match(prefillDs.requirement, /DeepSeek/);
 
-  const prefillCur = buildAiCustomizePrefill(curPageTpl, { currentTabUrl: "https://cursor.com/pricing" });
-  assert.equal(prefillCur.url, "https://cursor.com/pricing");
+  const prefillCur = buildAiCustomizePrefill(curPageTpl, { currentTabUrl: "https://example.org/pricing" });
+  assert.equal(prefillCur.url, "https://example.org/pricing");
   assert.match(prefillCur.requirement, /价格/);
 
   const prefillChromeInternal = buildAiCustomizePrefill(curPageTpl, { currentTabUrl: "chrome://extensions" });
   assert.equal(prefillChromeInternal.url, "");
 
-  // Activation: GitHub repo URL (including /releases/latest and /releases/tag/...) auto-normalizes to releases.atom
-  assert.equal(
-    normalizeGithubReleaseFeedUrl("https://github.com/vercel/next.js"),
-    "https://github.com/vercel/next.js/releases.atom",
-  );
-  assert.equal(
-    normalizeGithubReleaseFeedUrl("https://github.com/vercel/next.js/releases/latest"),
-    "https://github.com/vercel/next.js/releases.atom",
-  );
-  assert.equal(
-    normalizeGithubReleaseFeedUrl("https://github.com/vercel/next.js/releases/tag/v15.0.0"),
-    "https://github.com/vercel/next.js/releases.atom",
-  );
-  const actGh = resolveTemplateForActivation(ghTpl, { customUrl: "https://github.com/vercel/next.js" });
-  assert.equal(actGh.ok, true);
-  assert.equal(actGh.recipe.source.url, "https://github.com/vercel/next.js/releases.atom");
-  assert.equal(validateMonitorRecipe(actGh.recipe).ok, true);
-
   // Activation: current-page template substitutes active tab URL and rejects chrome://
   const actCurOk = resolveTemplateForActivation(curPageTpl, {
-    currentTabUrl: "https://claude.ai/pricing",
+    currentTabUrl: "https://example.org/pricing",
     clientId: "cli-1",
   });
   assert.equal(actCurOk.ok, true);
-  assert.equal(actCurOk.recipe.source.url, "https://claude.ai/pricing");
+  assert.equal(actCurOk.recipe.source.url, "https://example.org/pricing");
   assert.equal(validateMonitorRecipe(actCurOk.recipe).ok, true);
+
+  const actUpdateOk = resolveTemplateForActivation(curUpdateTpl, {
+    currentTabUrl: "https://example.org/changelog",
+    clientId: "cli-1",
+  });
+  assert.equal(actUpdateOk.ok, true);
+  assert.match(actUpdateOk.recipe.meta.id, /^update-/);
+  assert.equal(validateMonitorRecipe(actUpdateOk.recipe).ok, true);
 
   const actCurBad = resolveTemplateForActivation(curPageTpl, { currentTabUrl: "chrome://settings" });
   assert.equal(actCurBad.ok, false);

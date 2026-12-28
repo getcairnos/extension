@@ -58,21 +58,21 @@ test("formatting keeps tiny amounts visible and unknown hit rate as a dash", () 
 
 test("default-config.json only yields a router address; token fields are dropped", () => {
   const cfg = sanitizeDefaultConfig({
-    routerUrl: "http://192.168.101.1/",
-    apiBaseUrl: "http://192.168.101.1/v1",
+    routerUrl: "http://192.168.123.1/",
+    apiBaseUrl: "http://192.168.123.1/v1",
     token: "tok-should-be-ignored",
     gatewayToken: "gw-should-be-ignored",
     apiKey: "key-should-be-ignored",
   });
-  assert.deepEqual(cfg, { routerUrl: "http://192.168.101.1" });
+  assert.deepEqual(cfg, { routerUrl: "http://192.168.123.1" });
   assert.deepEqual(sanitizeDefaultConfig({ routerUrl: "javascript:alert(1)" }), { routerUrl: "" });
   assert.deepEqual(sanitizeDefaultConfig(null), { routerUrl: "" });
   assert.deepEqual(sanitizeDefaultConfig(["x"]), { routerUrl: "" });
 });
 
 test("loadDefaultConfig falls back to no prefill when the file is missing or broken", async () => {
-  const okFetch = async () => ({ ok: true, json: async () => ({ routerUrl: "192.168.101.1", token: "x" }) });
-  assert.deepEqual(await loadDefaultConfig(okFetch, "default-config.json"), { routerUrl: "http://192.168.101.1" });
+  const okFetch = async () => ({ ok: true, json: async () => ({ routerUrl: "192.168.123.1", token: "x" }) });
+  assert.deepEqual(await loadDefaultConfig(okFetch, "default-config.json"), { routerUrl: "http://192.168.123.1" });
   const missing = async () => ({ ok: false, json: async () => ({}) });
   assert.deepEqual(await loadDefaultConfig(missing, "default-config.json"), { routerUrl: "" });
   const throws = async () => {

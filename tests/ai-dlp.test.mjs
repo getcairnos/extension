@@ -70,7 +70,7 @@ test("fetchClientHandshake gracefully falls back on legacy router 404 without th
       });
     },
     async () => {
-      const hs = await fetchClientHandshake({ routerOrigin: "http://192.168.101.1", token: "ext-tok" });
+      const hs = await fetchClientHandshake({ routerOrigin: "http://192.168.123.1", token: "ext-tok" });
       assert.equal(seenPath, "/api/client/handshake");
       assert.equal(hs.supported, false);
       assert.equal(hs.legacyFallback, true);
@@ -91,9 +91,9 @@ test("fetchAiDlpPolicy returns null on 404 so local policy fallback takes over",
       });
     },
     async () => {
-      const remote = await fetchAiDlpPolicy({ routerOrigin: "http://192.168.101.1", token: "ext-tok" });
+      const remote = await fetchAiDlpPolicy({ routerOrigin: "http://192.168.123.1", token: "ext-tok" });
       assert.equal(remote, null);
-      assert.deepEqual(paths, ["/api/plugins/native-ai-dlp/ui/api/policy", "/api/plugins/ai-dlp/policy"]);
+      assert.deepEqual(paths, ["/api/ext/dlp/policy"]);
       const merged = mergeDlpPolicies(remote, { mode: "warn_only", customTerms: ["ProjectApollo"] });
       assert.equal(merged.source, "local");
       assert.equal(merged.mode, DLP_MODES.WARN_ONLY);
@@ -258,7 +258,7 @@ test("zero-raw-text alert guard strips any sensitive content before reporting to
           rule_ids: ["builtin:api_key"],
           raw_text: rawPrompt,
         },
-        { routerOrigin: "http://192.168.101.1", token: "ext-tok" },
+        { routerOrigin: "http://192.168.123.1", token: "ext-tok" },
       );
     },
   );

@@ -12,11 +12,12 @@
 <body>
   <header class="bar">
     <div class="bar-brand">
-      <span class="brand-logo-pic">
+      <span class="brand-logo-pic" data-brand-logo-slot>
         <img class="brand-logo brand-logo-light" src="../../icons/cairn-icon-light.svg" alt="" width="22" height="22">
         <img class="brand-logo brand-logo-dark" src="../../icons/cairn-icon-dark.svg" alt="" width="22" height="22">
       </span>
       <h1>AI浏览器助手</h1>
+      <span class="badge" data-brand-os-badge hidden>OS</span>
     </div>
     <div class="bar-right">
       <span id="routerLabel" class="auth-status" hidden>
@@ -67,7 +68,7 @@
           <p class="lead"><strong>一键免输码继承配对</strong></p>
           <span class="badge ok">已检测到本机电脑助手</span>
         </div>
-        <p id="inheritPairDesc" class="hint">检测到本机成蹊电脑助手已连接路由器，点击即可在电脑托盘一键确认并签发独立分账令牌，无需输入 8 位配对码。</p>
+        <p id="inheritPairDesc" class="hint">检测到本机 <span data-brand-name>成蹊</span> 电脑助手已连接路由器，点击即可在电脑托盘一键确认并签发独立分账令牌，无需输入 8 位配对码。</p>
         <button id="inheritPairBtn" type="button" class="primary">一键免输码继承配对</button>
         <p id="inheritPairStatus" class="hint" hidden aria-live="polite"></p>
         <p id="inheritPairError" class="error" role="alert" hidden></p>
@@ -75,10 +76,11 @@
 
       <div class="card">
         <p class="lead"><strong>免码快速授权</strong></p>
-        <p class="hint">自动探测局域网内的成蹊路由器并发送连接申请，在路由器管理页“异地组网 → 终端配对与授权”点“批准配对”即可完成。</p>
+        <p class="hint">自动探测局域网内的 <span data-brand-name>成蹊</span> 路由器并发送连接申请，在路由器管理页“异地组网 → 终端配对与授权”点“批准配对”即可完成。</p>
         <label for="quickRouterInput">路由器地址（留空则自动探测）</label>
         <input id="quickRouterInput" type="text" inputmode="url" autocomplete="off" spellcheck="false"
-               placeholder="例如 192.168.101.1（留空自动探测）">
+               data-brand-lan-placeholder="auto"
+               placeholder="例如 cairn.lan 或 192.168.123.1（留空自动探测）">
         <label for="quickNameInput">本机名称（可选）</label>
         <input id="quickNameInput" type="text" maxlength="48" autocomplete="off" placeholder="例如 办公室电脑">
         <button id="quickPairBtn" type="button" class="primary">自动探测并申请授权</button>
@@ -98,7 +100,8 @@
         <form id="pairForm" novalidate>
           <label for="routerInput">路由器地址</label>
           <input id="routerInput" name="router" type="text" inputmode="url" autocomplete="off" spellcheck="false"
-                 placeholder="例如 192.168.101.1" required>
+                 data-brand-lan-placeholder="manual"
+                 placeholder="例如 cairn.lan 或 192.168.123.1" required>
           <label for="codeInput">配对码</label>
           <input id="codeInput" name="code" type="text" autocomplete="one-time-code" spellcheck="false"
                  placeholder="例如 ABCD-EFGH" required pattern="[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}">
@@ -142,7 +145,7 @@
         </div>
         <div class="site-guard-pills" aria-label="出口与脱敏护航状态">
           <span id="exitGuardPill" class="guard-pill muted">出口检测中</span>
-          <span id="dlpGuardPill" class="guard-pill ok" title="DLP 可逆脱敏护航：发包前自动脱敏 API Key、手机号、银行卡等敏感信息，收到回复后本地自动还原">🛡️ 隐私自动脱敏保护中</span>
+          <span id="dlpGuardPill" class="guard-pill muted" title="正在同步路由器 AI 防泄露（DLP）策略，作用范围：AI 侧栏对话">侧栏隐私防护检测中…</span>
         </div>
       </div>
 
@@ -166,7 +169,7 @@
               <span id="exitLineText" class="exit-line-text"></span>
               <span id="exitSepDot" class="val-sep" hidden>·</span>
               <code id="exitIpText" class="exit-ip-code" hidden></code>
-              <button id="copyExitIpBtn" type="button" class="copy-chip" title="点击复制出口落地 IP" hidden>复制</button>
+              <button id="copyExitIpBtn" type="button" class="copy-chip" title="点击复制出口 IP" hidden>复制</button>
               <span id="exitLatencyBadge" class="lat-pill" hidden></span>
             </div>
           </div>
@@ -203,7 +206,7 @@
         <div id="lockBar" class="lock-bar" hidden>
           <span id="lockBarText" class="lock-bar-text"></span>
           <div class="lock-bar-actions">
-            <button id="guardLockBtn" type="button" class="mini primary" hidden>锁定到海外住宅 IP</button>
+            <button id="guardLockBtn" type="button" class="mini primary" hidden>绑定指定固定业务出口</button>
             <button id="guardUnlockBtn" type="button" class="text-btn" hidden>解除</button>
           </div>
         </div>
@@ -224,7 +227,7 @@
           </label>
         </div>
 
-        <div id="vaultProfileLine" class="vault-profile-line single-line" title="路由器固定住宅出口画像">
+        <div id="vaultProfileLine" class="vault-profile-line single-line" title="路由器固定出口配置概览">
           正在获取出口画像…
         </div>
 
@@ -232,8 +235,11 @@
 
         <div id="vaultActiveControls" class="vault-active-controls" hidden>
           <div class="row-between vault-mode-row">
-            <span class="vault-mode-hint">零注入 · 3 项核心护航</span>
-            <button id="vaultRefreshBtn" type="button" class="mini">复检</button>
+            <span class="vault-mode-hint">零注入 · 3 项护航</span>
+            <div class="vault-mode-actions">
+              <button id="vaultGrantMgmtBtn" type="button" class="mini primary" hidden>授权插件检测</button>
+              <button id="vaultRefreshBtn" type="button" class="mini">复检</button>
+            </div>
           </div>
 
           <div id="vaultExtAlertBox" class="vault-ext-box" hidden>
@@ -250,7 +256,7 @@
             <span id="vaultReverseGuideText" class="vault-alert-text"></span>
             <div class="vault-reverse-actions">
               <button id="vaultReverseMuteBtn" type="button" class="mini">静音 24h</button>
-              <button id="vaultReverseOffBtn" type="button" class="mini">关闭提醒</button>
+              <button id="vaultReverseSettingsBtn" type="button" class="mini">管理提醒设置</button>
             </div>
           </div>
         </div>
@@ -484,22 +490,11 @@
         </div>
       </details>
 
-      <!-- 5. Optional Collapsible Third-Party Neutral Audit Links (v4.5.0) -->
-      <details id="thirdPartyAuditDetails" class="card fold more-tools-fold third-party-audit-fold">
-        <summary class="more-tools-summary">
-          <span class="more-tools-title">
-            <svg class="chevron-ico" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M4.5 2.5L8 6L4.5 9.5"></path>
-            </svg>
-            高级第三方自查（可选）
-          </span>
-          <span class="more-tools-hint">2 个中立工具</span>
-        </summary>
-        <div class="more-tools-body third-party-audit-body">
-          <p class="hint third-party-audit-note">仅提供零广告、纯技术中立外链供手动复核，本插件不向任何网页注入脚本。</p>
-          <div id="thirdPartyAuditList" class="third-party-audit-list"></div>
-        </div>
-      </details>
+      <!-- 5. Compact OEM Branding Footer -->
+      <footer id="brandFooter" class="brand-footer muted">
+        <span data-brand-slogan>稳定、高效的团队 AI 办公网络底座</span>
+        <a data-brand-support-url data-brand-support-url-text="static" href="https://cairnos.net/" target="_blank" rel="noopener noreferrer">支持</a>
+      </footer>
     </section>
   </main>
 </body>

@@ -131,7 +131,7 @@ test("postAiBusChat falls back from /api/ai-bus/chat (404) -> /v1/chat/completio
   try {
     const res = await sendUntrustedAiBusChat(
       { message: "Translate: Hello", taskType: "selection_ai" },
-      { cfg: { routerOrigin: "http://192.168.101.203", token: "ext-tok-1" } },
+      { cfg: { routerOrigin: "http://192.168.123.1", token: "ext-tok-1" } },
     );
     assert.equal(calls.length, 3);
     assert.equal(calls[2].body.untrusted_content, true);
@@ -141,7 +141,7 @@ test("postAiBusChat falls back from /api/ai-bus/chat (404) -> /v1/chat/completio
     // Second call to the same routerOrigin should hit cached /api/ext/ai-chat directly (1 call, zero 404/401 waste).
     const res2 = await sendUntrustedAiBusChat(
       { message: "Translate: World", taskType: "selection_ai" },
-      { cfg: { routerOrigin: "http://192.168.101.203", token: "ext-tok-1" } },
+      { cfg: { routerOrigin: "http://192.168.123.1", token: "ext-tok-1" } },
     );
     assert.equal(calls.length, 4);
     assert.ok(calls[3].url.endsWith("/api/ext/ai-chat"));
@@ -185,7 +185,7 @@ test("postAiBusChat parses both Cairn SSE and OpenAI SSE text/event-stream respo
         stream: true,
         onDelta: (chunk, full) => deltas.push({ chunk, full }),
       },
-      { cfg: { routerOrigin: "http://192.168.101.203", token: "ext-tok-sse" } },
+      { cfg: { routerOrigin: "http://192.168.123.1", token: "ext-tok-sse" } },
     );
     assert.equal(res.reply, "**Anti-Leak / Drift Interception**");
     assert.equal(deltas.length, 2);
@@ -216,7 +216,7 @@ test("postAiBusChat parses both Cairn SSE and OpenAI SSE text/event-stream respo
         stream: true,
         onDelta: (c) => oaiDeltas.push(c),
       },
-      { cfg: { routerOrigin: "http://192.168.101.203", token: "ext-tok-oai" } },
+      { cfg: { routerOrigin: "http://192.168.123.1", token: "ext-tok-oai" } },
     );
     assert.equal(res.reply, "防泄露拦截");
     assert.deepEqual(oaiDeltas, ["防泄露", "拦截"]);
@@ -240,7 +240,7 @@ test("postAiBusChat surfaces readable Chinese/nested error instead of [object Ob
       () =>
         postAiBusChat(
           { message: "翻译这段话", model: "cairn-fast", untrusted_content: true },
-          { routerOrigin: "http://192.168.101.203", token: "ext-tok-1" },
+          { routerOrigin: "http://192.168.123.1", token: "ext-tok-1" },
         ),
       (err) => {
         assert.ok(err instanceof RouterError);

@@ -12,10 +12,17 @@ import {
 // Status names of resident.inspect_site that templates do not have (#415).
 const INSPECT_STATUS_LABELS = { refused: "已拒绝", bad_request: "参数不合规" };
 
-export const RESIDENT_SETTINGS_KEY = "resident:v1";
-export const RESIDENT_LAST_KEY = "resident:last";
-// Tabs a run has opened, kept in storage.session so a restarted service worker can close them.
-export const RESIDENT_TABS_KEY = "resident:tabs";
+import {
+  RESIDENT_LAST_KEY,
+  RESIDENT_SETTINGS_KEY,
+  RESIDENT_TABS_KEY,
+} from "./storage-keys.js";
+
+export {
+  RESIDENT_LAST_KEY,
+  RESIDENT_SETTINGS_KEY,
+  RESIDENT_TABS_KEY,
+};
 
 export function normalizeResidentSettings(raw) {
   const r = raw && typeof raw === "object" ? raw : {};

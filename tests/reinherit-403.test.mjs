@@ -163,16 +163,16 @@ test("Case 1: HTTP 401 triggers silent re-inherit from 127.0.0.1:18618 and singl
         );
       }
       if (tok === "fresh-healed-401-tok") {
-        return jsonResponse({ ok: true, domain: "claude.ai", decision: "proxy" }, 200);
+        return jsonResponse({ ok: true, domain: "app.example.org", decision: "proxy" }, 200);
       }
     }
     throw new Error("Unexpected fetch URL: " + u);
   };
 
   try {
-    const res = await inspectDomain("claude.ai");
+    const res = await inspectDomain("app.example.org");
     assert.equal(res.ok, true);
-    assert.equal(res.domain, "claude.ai");
+    assert.equal(res.domain, "app.example.org");
     assert.equal(helperInheritCalls, 1);
     assert.deepEqual(routerTokensSeen, ["old-revoked-tok", "fresh-healed-401-tok"]);
     assert.equal(mock.localMap.get("pairing").token, "fresh-healed-401-tok");
@@ -234,7 +234,7 @@ test("Case 2: HTTP 403 (cross-day Wi-Fi DHCP device IP mismatch) triggers silent
       }
       if (tok === "rebound-dhcp-ip-tok") {
         if (u.includes("/api/ext/route-inspect")) {
-          return jsonResponse({ ok: true, domain: "chatgpt.com", decision: "proxy" }, 200);
+          return jsonResponse({ ok: true, domain: "api.example.com", decision: "proxy" }, 200);
         }
         if (u.includes("/api/ext/ai-chat")) {
           return jsonResponse({ ok: true, reply: "网络诊断正常" }, 200);
@@ -249,7 +249,7 @@ test("Case 2: HTTP 403 (cross-day Wi-Fi DHCP device IP mismatch) triggers silent
 
   try {
     // 2a. Standard call() path heals on 403 IP mismatch and retries 200
-    const inspectRes = await inspectDomain("chatgpt.com");
+    const inspectRes = await inspectDomain("api.example.com");
     assert.equal(inspectRes.ok, true);
     assert.equal(helperInheritCalls, 1);
     assert.equal(routerCalls.length, 2);
@@ -367,7 +367,7 @@ test("Case 3: HTTP 403 from member RBAC denial or persistent 403 after re-inheri
 
     // 3b. Persistent 403 IP mismatch even after minting a new token retries AT MOST ONCE, then cooldown blocks follow-up loops
     await assert.rejects(
-      () => inspectDomain("claude.ai"),
+      () => inspectDomain("app.example.org"),
       (err) => err instanceof RouterError && err.status === 403 && /另一台局域网设备/.test(err.message),
     );
     assert.equal(routerPersistent403Hits, 2, "must try initial request + at most 1 retry, never recursion");
@@ -375,7 +375,7 @@ test("Case 3: HTTP 403 from member RBAC denial or persistent 403 after re-inheri
 
     // Immediate second call hits 30s cooldown so helper is NOT called again and router is hit only once
     await assert.rejects(
-      () => inspectDomain("claude.ai"),
+      () => inspectDomain("app.example.org"),
       (err) => err instanceof RouterError && err.status === 403,
     );
     assert.equal(helperHits, 2, "cooldown must block further loopback inherit attempts");

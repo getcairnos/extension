@@ -3,9 +3,9 @@
 // never interrupts approval polling; background.js drives the poll via interval + chrome.alarms.
 
 import { defaultClientName, normalizePairingRole } from "./router-api.js";
+import { PENDING_PAIR_KEY, PENDING_PAIR_NOTICE_KEY } from "./storage-keys.js";
 
-export const PENDING_PAIR_KEY = "pending_pair_v1";
-export const PENDING_PAIR_NOTICE_KEY = "pending_pair_notice";
+export { PENDING_PAIR_KEY, PENDING_PAIR_NOTICE_KEY };
 export const PENDING_PAIR_ALARM = "cairn-pending-pair-poll";
 export const PENDING_PAIR_POLL_MS = 2000;
 export const PENDING_PAIR_ALARM_MINUTES = 0.5;

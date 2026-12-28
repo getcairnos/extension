@@ -21,11 +21,12 @@ import {
 export { isDeviceIpMismatch403, isReinheritableAuthError };
 import { LOCAL_DESKTOP_HELPER_ORIGIN } from "./intent-handoff.js";
 import { formatReadableError } from "./readable-text.js";
+import { REINHERIT_401_COOLDOWN_KEY } from "./storage-keys.js";
 
+export { REINHERIT_401_COOLDOWN_KEY };
 export const LOCAL_PAIRING_PROBE_TIMEOUT_MS = 900;
 export const LOCAL_PAIRING_INHERIT_TIMEOUT_MS = 35000;
 export const SILENT_REINHERIT_TIMEOUT_MS = 8000;
-export const REINHERIT_401_COOLDOWN_KEY = "pairing:reinherit_401_last_at";
 export const REINHERIT_401_COOLDOWN_MS = 30 * 1000;
 
 // normalizeSafeLocalRouterOrigin validates that a router origin returned by a local helper

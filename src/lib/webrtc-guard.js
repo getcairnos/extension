@@ -2,7 +2,9 @@
 // (chrome.privacy.network.webRTCIPHandlingPolicy = "disable_non_proxied_udp").
 // Requests the optional "privacy" permission strictly on-demand on user gesture.
 
-export const WEBRTC_GUARD_PREF_KEY = "webrtc:guard_pref";
+import { WEBRTC_GUARD_PREF_KEY } from "./storage-keys.js";
+
+export { WEBRTC_GUARD_PREF_KEY };
 export const WEBRTC_PROTECTED_POLICY = "disable_non_proxied_udp";
 export const WEBRTC_PRIVACY_PERMISSION = "privacy";
 
@@ -265,7 +267,7 @@ export function resolveEffectiveWebRTCStatus(probeResult, policyState) {
     return {
       status: "protected",
       label: "WebRTC 已防护",
-      title: "已开启浏览器 WebRTC 防泄露（仅允许代理 UDP），未暴露本地 IP",
+      title: "已开启浏览器 WebRTC 防泄露（限制非受控 UDP），未暴露本地 IP",
       tone: "ok",
       leaked: false,
       policyProtected: true,

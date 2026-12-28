@@ -2,9 +2,9 @@
 // Reuses the browser's native session without ever reading or transmitting cookies/tokens.
 
 import { runDeclarativeExtract, validateMonitorRecipe } from "./monitor-recipe.js";
+import { MONITOR_AUTH_ALERTS_KEY, MONITOR_TABS_KEY } from "./storage-keys.js";
 
-export const MONITOR_AUTH_ALERTS_KEY = "monitor:auth_alerts";
-export const MONITOR_TABS_KEY = "monitor:active_tabs";
+export { MONITOR_AUTH_ALERTS_KEY, MONITOR_TABS_KEY };
 export const MONITOR_DEFAULT_TIMEOUT_MS = 10_000;
 const POLL_INTERVAL_MS = 250;
 

@@ -82,11 +82,11 @@ test("extractAiResponseMeta and postAiBusChat extract HTTP headers + JSON body +
       "X-Cairn-Bus-Cache": "HIT",
     }),
     {
-      model: "gpt-4o-mini",
+      model: "model-fast-demo",
       usage: { prompt_tokens: 42, completion_tokens: 18, cost_usd: 0.0002 },
     },
   );
-  assert.equal(merged.model, "gpt-4o-mini");
+  assert.equal(merged.model, "model-fast-demo");
   assert.equal(merged.provider, "ai-service");
   assert.equal(merged.providerTier, "l1_bus");
   assert.equal(merged.cacheHit, true);
@@ -110,9 +110,9 @@ test("extractAiResponseMeta and postAiBusChat extract HTTP headers + JSON body +
         "X-Cairn-Bus-Cache": "miss",
       }),
       body: makeSseStream([
-        'data: {"model":"gemini-2.5-flash","choices":[{"delta":{"content":"你好"}}]}\n\n',
+        'data: {"model":"model-fast-alt","choices":[{"delta":{"content":"你好"}}]}\n\n',
         'data: {"choices":[{"delta":{"content":"世界"}}]}\n\n',
-        'data: {"choices":[],"model":"gemini-2.5-flash","x_cairn_provider":"ai-service","x_cairn_provider_tier":"router_fallback","usage":{"prompt_tokens":100,"completion_tokens":25,"total_tokens":125,"estimated_cost":0.0001}}\n\n',
+        'data: {"choices":[],"model":"model-fast-alt","x_cairn_provider":"ai-service","x_cairn_provider_tier":"router_fallback","usage":{"prompt_tokens":100,"completion_tokens":25,"total_tokens":125,"estimated_cost":0.0001}}\n\n',
         "data: [DONE]\n\n",
       ]),
     };
@@ -120,7 +120,7 @@ test("extractAiResponseMeta and postAiBusChat extract HTTP headers + JSON body +
   try {
     const res = await postAiBusChat(
       { message: "hello", model: "cairn-fast", untrusted_content: true, tool_mode: "none" },
-      { routerOrigin: "http://192.168.101.203", token: "tok-sse" },
+      { routerOrigin: "http://192.168.123.1", token: "tok-sse" },
       {
         stream: true,
         onDelta: (piece) => deltas.push(piece),
@@ -130,7 +130,7 @@ test("extractAiResponseMeta and postAiBusChat extract HTTP headers + JSON body +
     assert.equal(res.ok, true);
     assert.equal(res.reply, "你好世界");
     assert.equal(res.endpoint, "ai_bus");
-    assert.equal(res.model, "gemini-2.5-flash");
+    assert.equal(res.model, "model-fast-alt");
     assert.equal(res.provider, "ai-service");
     assert.equal(res.providerTier, "router_fallback");
     assert.equal(res.cacheHit, false);
@@ -184,7 +184,7 @@ test("postAiBusChat automatically strips reasoning_effort & thinking and retries
         untrusted_content: true,
         tool_mode: "all",
       },
-      { routerOrigin: "http://192.168.101.203", token: "tok-400" },
+      { routerOrigin: "http://192.168.123.1", token: "tok-400" },
     );
     assert.equal(sentBodies.length, 2);
     assert.ok(sentBodies[0].url.endsWith("/api/ai-bus/chat"));
@@ -219,7 +219,7 @@ test("fast tier tightens timeout to 35s, computes dynamic max_tokens, disables t
       prefs: DEFAULT_AI_MODEL_PREFS,
       postFn: async (payload, _cfg, opts) => {
         fastCall = { payload, opts };
-        return { ok: true, reply: "你好世界", model: "gpt-4o-mini" };
+        return { ok: true, reply: "你好世界", model: "model-fast-demo" };
       },
     },
   );
@@ -254,25 +254,25 @@ test("aiModelPrefs persistence, validation, and model tier routing priority", as
 
   const saved = await saveAiModelPrefs(
     {
-      fastModel: "gemini-2.5-flash",
-      strongModel: "claude-sonnet-4",
+      fastModel: "model-fast-alt",
+      strongModel: "model-strong-demo",
       fastDisableThinking: false,
     },
     store,
   );
-  assert.equal(saved.fastModel, "gemini-2.5-flash");
-  assert.equal(saved.strongModel, "claude-sonnet-4");
+  assert.equal(saved.fastModel, "model-fast-alt");
+  assert.equal(saved.strongModel, "model-strong-demo");
   assert.equal(saved.fastDisableThinking, false);
   assert.deepEqual(store.data[AI_MODEL_PREFS_KEY], saved);
 
   // Routing priority: explicit > user tier pref > default cairn-fast/cairn-strong
-  assert.equal(selectAiBusModel("summary", "", saved), "gemini-2.5-flash");
-  assert.equal(selectAiBusModel("monitor_generate", "", saved), "claude-sonnet-4");
-  assert.equal(selectAiBusModel("summary", "gpt-4o-mini", saved), "gpt-4o-mini");
+  assert.equal(selectAiBusModel("summary", "", saved), "model-fast-alt");
+  assert.equal(selectAiBusModel("monitor_generate", "", saved), "model-strong-demo");
+  assert.equal(selectAiBusModel("summary", "model-fast-demo", saved), "model-fast-demo");
 
   // fastDisableThinking=false omits reasoning_effort/thinking
   const p = buildAiBusChatPayload({ message: "hi", taskType: "summary", prefs: saved });
-  assert.equal(p.model, "gemini-2.5-flash");
+  assert.equal(p.model, "model-fast-alt");
   assert.equal("reasoning_effort" in p, false);
   assert.equal("thinking" in p, false);
 
@@ -302,18 +302,18 @@ test("fetchRouterModels parses /v1/models and degrades gracefully on error", asy
           object: "list",
           data: [
             { id: "cairn-fast", owned_by: "cairn" },
-            { id: "gpt-4o-mini", owned_by: "openai" },
-            { id: "gpt-4o-mini", owned_by: "openai" },
+            { id: "model-fast-demo", owned_by: "demo" },
+            { id: "model-fast-demo", owned_by: "demo" },
           ],
         };
       },
     };
   };
   try {
-    const okRes = await fetchRouterModels({ routerOrigin: "http://192.168.101.203", token: "tok" });
+    const okRes = await fetchRouterModels({ routerOrigin: "http://192.168.123.1", token: "tok" });
     assert.equal(okRes.ok, true);
     assert.equal(okRes.models.length, 2);
-    assert.equal(okRes.models[1].id, "gpt-4o-mini");
+    assert.equal(okRes.models[1].id, "model-fast-demo");
   } finally {
     globalThis.fetch = origFetch;
   }
@@ -327,7 +327,7 @@ test("fetchRouterModels parses /v1/models and degrades gracefully on error", asy
     },
   });
   try {
-    const errRes = await fetchRouterModels({ routerOrigin: "http://192.168.101.203", token: "tok" });
+    const errRes = await fetchRouterModels({ routerOrigin: "http://192.168.123.1", token: "tok" });
     assert.equal(errRes.ok, false);
     assert.deepEqual(errRes.models, []);
   } finally {

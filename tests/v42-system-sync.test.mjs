@@ -106,7 +106,7 @@ test("postAiBusChat falls back from /api/ai-bus/chat to /v1/chat/completions whi
   try {
     const out = await postAiBusChat(
       { message: "fix selector", model: "cairn-strong", untrusted_content: true, tool_mode: "all" },
-      { routerOrigin: "http://192.168.101.203", token: "tok-test-1" },
+      { routerOrigin: "http://192.168.123.1", token: "tok-test-1" },
     );
     assert.equal(calls.length, 2);
     assert.equal(calls[0].headers["X-Ext-Token"], "tok-test-1");
@@ -322,7 +322,7 @@ test("admin X-Ext-Token silent plugin install & action whitelists start/stop and
   };
   try {
     const okRes = await installRouterPlugin("native-web-monitor", {
-      routerOrigin: "http://192.168.101.203",
+      routerOrigin: "http://192.168.123.1",
       token: "adm-tok",
     });
     assert.equal(okRes.ok, true);
@@ -330,7 +330,7 @@ test("admin X-Ext-Token silent plugin install & action whitelists start/stop and
     assert.match(okRes.whitebox_receipt.summary, /v1\.2\.1/);
 
     const memberRes = await actionRouterPlugin("native-web-monitor", "start", {
-      routerOrigin: "http://192.168.101.203",
+      routerOrigin: "http://192.168.123.1",
       token: "member-tok",
     });
     assert.equal(memberRes.ok, false);
@@ -348,14 +348,14 @@ test("local desktop helper probe & one-click code-free inherit pairing mints ind
       return mockJsonResp({
         ok: true,
         paired: true,
-        router_origin: "http://192.168.101.203",
+        router_origin: "http://192.168.123.1",
         version: "1.6.0",
       });
     },
   });
   assert.equal(probeOk.available, true);
   assert.equal(probeOk.paired, true);
-  assert.equal(probeOk.routerOrigin, "http://192.168.101.203");
+  assert.equal(probeOk.routerOrigin, "http://192.168.123.1");
 
   // Offline / refused never throws
   const probeOff = await probeLocalDesktopPairing({
@@ -369,14 +369,14 @@ test("local desktop helper probe & one-click code-free inherit pairing mints ind
   let savedPairing = null;
   let routerCalledOrigin = "";
   const pairRes = await executeInheritPairing(
-    { routerOrigin: "http://192.168.101.203", clientName: "Chrome 办公" },
+    { routerOrigin: "http://192.168.123.1", clientName: "Chrome 办公" },
     {
       getInstanceIdFn: async () => "inst-uuid-1",
       fetchImpl: async (url) => {
         assert.equal(url, "http://127.0.0.1:18618/api/local/pairing/inherit-ext");
         return mockJsonResp({
           ok: true,
-          router_origin: "http://192.168.101.203",
+          router_origin: "http://192.168.123.1",
           inherit_token: "inh-ticket-xyz",
         });
       },
@@ -390,7 +390,7 @@ test("local desktop helper probe & one-click code-free inherit pairing mints ind
       },
     },
   );
-  assert.equal(routerCalledOrigin, "http://192.168.101.203");
+  assert.equal(routerCalledOrigin, "http://192.168.123.1");
   assert.equal(pairRes.ok, true);
   assert.equal(savedPairing.token, "fresh-ext-token-999");
   assert.equal(savedPairing.name, "Chrome 办公");
@@ -400,8 +400,8 @@ test("local desktop helper probe & one-click code-free inherit pairing mints ind
   assert.equal(normalizeSafeLocalRouterOrigin("https://evil.example.com"), "");
   assert.equal(normalizeSafeLocalRouterOrigin("http://8.8.8.8"), "");
   assert.equal(normalizeSafeLocalRouterOrigin("javascript:alert(1)"), "");
-  assert.equal(normalizeSafeLocalRouterOrigin("http://user:pass@192.168.101.1"), "");
-  assert.equal(normalizeSafeLocalRouterOrigin("http://192.168.101.203:8080"), "http://192.168.101.203:8080");
+  assert.equal(normalizeSafeLocalRouterOrigin("http://user:pass@192.168.123.1"), "");
+  assert.equal(normalizeSafeLocalRouterOrigin("http://192.168.123.1:8080"), "http://192.168.123.1:8080");
 
   const maliciousProbe = await probeLocalDesktopPairing({
     fetchImpl: async () => mockJsonResp({ ok: true, paired: true, router_origin: "https://evil.example.com" }),
@@ -539,14 +539,14 @@ test("v4.3.2 router live contract alignment: CairnIntentPlanV1 route_target, han
     ok: true,
     schema: "cairn.intent.plan/v1",
     route_target: "local_agent_cli",
-    preferred_agent_cli: "claude-cli",
+    preferred_agent_cli: "agent-cli-demo",
     same_machine_matched: true,
     same_machine_ready: true,
     handoff_template: { action: "cli.run", cmd: "test" },
   });
   assert.equal(desktopPlan.target, "local_agent_cli");
   assert.equal(desktopPlan.runnerMode, "local_agent_cli");
-  assert.equal(desktopPlan.preferredAgentCli, "claude-cli");
+  assert.equal(desktopPlan.preferredAgentCli, "agent-cli-demo");
   assert.deepEqual(desktopPlan.payload, { action: "cli.run", cmd: "test" });
 
   // 2. fetchHandoffTask uses GET /api/handoff/tasks?task_id=... and undoHandoffTask uses POST /api/handoff/tasks/rollback
@@ -557,11 +557,11 @@ test("v4.3.2 router live contract alignment: CairnIntentPlanV1 route_target, han
     return mockJsonResp({ ok: true, task: { id: "t-42", status: "completed" } });
   };
   try {
-    await fetchHandoffTask("t-42", { routerOrigin: "http://192.168.101.203", token: "adm-tok" });
-    await undoHandoffTask("t-42", { snapshotId: "snap-42" }, { routerOrigin: "http://192.168.101.203", token: "adm-tok" });
-    assert.equal(seen[0].url, "http://192.168.101.203/api/handoff/tasks?task_id=t-42");
+    await fetchHandoffTask("t-42", { routerOrigin: "http://192.168.123.1", token: "adm-tok" });
+    await undoHandoffTask("t-42", { snapshotId: "snap-42" }, { routerOrigin: "http://192.168.123.1", token: "adm-tok" });
+    assert.equal(seen[0].url, "http://192.168.123.1/api/handoff/tasks?task_id=t-42");
     assert.equal(seen[0].method, "GET");
-    assert.equal(seen[1].url, "http://192.168.101.203/api/handoff/tasks/rollback");
+    assert.equal(seen[1].url, "http://192.168.123.1/api/handoff/tasks/rollback");
     assert.equal(seen[1].method, "POST");
     assert.equal(seen[1].body.task_id, "t-42");
     assert.equal(seen[1].body.snapshot_id, "snap-42");
@@ -572,14 +572,14 @@ test("v4.3.2 router live contract alignment: CairnIntentPlanV1 route_target, han
   // 3. executeInheritPairing reads router's label field and sends browser_instance_id
   let sentHelperBody = null;
   const pairOut = await executeInheritPairing(
-    { routerOrigin: "http://192.168.101.203", persist: false },
+    { routerOrigin: "http://192.168.123.1", persist: false },
     {
       getInstanceIdFn: async () => "inst-abc",
       fetchImpl: async (_url, init) => {
         sentHelperBody = JSON.parse(init.body);
         return mockJsonResp({
           ok: true,
-          router_origin: "http://192.168.101.203",
+          router_origin: "http://192.168.123.1",
           token: "ext-tok-minted",
           label: "WorkPC · AI浏览器助手（同机互信）",
           role: "admin",

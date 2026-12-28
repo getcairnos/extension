@@ -74,7 +74,8 @@ test("manifest keeps the fixed extension ID and minimal permissions", () => {
     (verParts[0] - 3 || verParts[1] - 2 || verParts[2] - 1) >= 0,
     `expected manifest version >= 3.2.1, got ${m.version}`,
   );
-  assert.deepEqual(m.permissions.sort(), ["activeTab", "alarms", "contextMenus", "management", "notifications", "privacy", "scripting", "sidePanel", "storage", "tabs"]);
+  assert.deepEqual(m.permissions.sort(), ["activeTab", "alarms", "contextMenus", "notifications", "scripting", "sidePanel", "storage", "tabs"]);
+  assert.deepEqual([...(m.optional_permissions || [])].sort(), ["management", "privacy"]);
   assert.deepEqual(m.side_panel, { default_path: "src/popup/popup.html" });
   assert.equal(m.action.default_popup, undefined, "action click opens full-height side panel directly");
   assert.equal(m.host_permissions, undefined, "router access is granted at pairing time only");
@@ -113,9 +114,9 @@ test("jumpURL builds the WebUI spotlight deep link", () => {
 });
 
 test("candidateRouterOrigins prioritizes user input and last origin before common gateways", () => {
-  const list = candidateRouterOrigins("192.168.50.1", "http://192.168.101.1");
+  const list = candidateRouterOrigins("192.168.50.1", "http://192.168.123.1");
   assert.equal(list[0], "http://192.168.50.1");
-  assert.equal(list[1], "http://192.168.101.1");
+  assert.equal(list[1], "http://192.168.123.1");
   assert.ok(list.includes("http://192.168.1.1"));
   assert.equal(new Set(list).size, list.length);
 });
@@ -129,9 +130,9 @@ test("aiChatURL and buildDiagPrompt produce clean prefill deep links", () => {
   assert.match(prompt, /example\.org/);
   assert.match(prompt, /US-01/);
   assert.match(prompt, /403/);
-  const url = aiChatURL("http://192.168.101.1", prompt);
-  assert.ok(url.startsWith("http://192.168.101.1/#open-ai-chat?prompt="));
-  assert.equal(aiChatURL("http://192.168.101.1", ""), "http://192.168.101.1/#open-ai-chat");
+  const url = aiChatURL("http://192.168.123.1", prompt);
+  assert.ok(url.startsWith("http://192.168.123.1/#open-ai-chat?prompt="));
+  assert.equal(aiChatURL("http://192.168.123.1", ""), "http://192.168.123.1/#open-ai-chat");
 });
 
 const base = { ok: true, domain: "example.org", normalized_domain: "example.org", matched_rule: { rule_tag: "域名定向出口" } };
@@ -220,10 +221,10 @@ test("summarizeSlowResources aggregates slow third-party hosts", () => {
       { name: "https://cdn.example.net/b.js", duration: 2400, transferSize: 100, responseStatus: 200 },
       { name: "https://api.example.com/err", duration: 300, transferSize: 0, responseStatus: 502 },
       { name: "https://fast.example.org/ok.css", duration: 120, transferSize: 100, responseStatus: 200 },
-      { name: "http://192.168.101.1/status", duration: 5000, transferSize: 0, responseStatus: 500 },
+      { name: "http://192.168.123.1/status", duration: 5000, transferSize: 0, responseStatus: 500 },
     ],
     "example.org",
-    "http://192.168.101.1",
+    "http://192.168.123.1",
   );
   assert.equal(slow.length, 2);
   assert.equal(slow[0].host, "api.example.com");
@@ -402,10 +403,10 @@ test("exit geo/isp formatters and consistency badge meta format cleanly", () => 
     exit_city: "Los Angeles",
     exit_isp: "Example ISP",
     ip_type: "isp",
-    ip_type_label: "住宅宽带",
+    ip_type_label: "固定宽带",
   };
   assert.equal(formatExitGeoFull(slot), "US · California · Los Angeles");
-  assert.equal(formatIpTypeAndIsp(slot), "住宅宽带 · Example ISP");
+  assert.equal(formatIpTypeAndIsp(slot), "固定宽带 · Example ISP");
   const changedMeta = consistencyBadgeMeta({ status: "changed", prev_exit_ip: "1.1.1.1", curr_exit_ip: "2.2.2.2" });
   assert.equal(changedMeta.tone, "warn");
   assert.match(changedMeta.detailText, /1\.1\.1\.1 → 2\.2\.2\.2/);
@@ -521,14 +522,14 @@ test("getOrCreateInstanceId persists stably and survives pairing removal", async
   assert.equal(mem[INSTANCE_ID_KEY], id1);
 
   // Removing pairing key must never remove instance_id
-  mem.pairing = { routerOrigin: "http://192.168.101.1", token: "abc" };
+  mem.pairing = { routerOrigin: "http://192.168.123.1", token: "abc" };
   await fakeStorage.remove("pairing");
   assert.equal(mem[INSTANCE_ID_KEY], id1);
 });
 
 test("popup-view helpers enforce anti-misclick manual switch rules, lock bar state, and env visibility", () => {
-  assert.equal(compactStatusBadge("固定住宅 IP · 安全"), "固定住宅 · 安全");
-  assert.equal(compactStatusBadge("共享中转线路"), "共享中转线路");
+  assert.equal(compactStatusBadge("固定业务出口 · 已绑定"), "固定出口 · 已绑定");
+  assert.equal(compactStatusBadge("常规出口线路"), "常规出口线路");
 
   // Manual exit switch strictly hidden on high-risk, locked, domestic, local, or unmanaged
   assert.equal(shouldShowManualSwitch({ managed: true, viewMode: "overseas", isHighRisk: false, isLocked: false }), true);
@@ -540,7 +541,7 @@ test("popup-view helpers enforce anti-misclick manual switch rules, lock bar sta
   // Default switch target prefers current active slot instead of pre-selecting another node
   const targets = [
     { id: "slot_hk", kind: "slot", label: "香港中转" },
-    { id: "slot_us", kind: "slot", label: "美国住宅" },
+    { id: "slot_us", kind: "slot", label: "固定业务出口 #1" },
     { id: "default", kind: "default", label: "默认" },
   ];
   assert.equal(pickDefaultSwitchTarget(targets, "", "slot_us"), "slot_us");
@@ -558,9 +559,9 @@ test("popup-view helpers enforce anti-misclick manual switch rules, lock bar sta
   const lockedGrp = formatLockBarState({
     viewMode: "overseas",
     managed: true,
-    host: "chatgpt.com",
+    host: "app.example.com",
     isLocked: true,
-    highRiskGroup: { name: "OpenAI / ChatGPT", domains: ["chatgpt.com", "openai.com", "auth.openai.com"] },
+    highRiskGroup: { name: "Corp Workspace", domains: ["app.example.com", "api.example.com", "auth.example.com"] },
   });
   assert.deepEqual(lockedGrp, { visible: true, locked: true, text: "已同步锁定 3 个关联域名", actionText: "解除" });
 
@@ -571,15 +572,15 @@ test("popup-view helpers enforce anti-misclick manual switch rules, lock bar sta
     isLocked: true,
     highRiskGroup: null,
   });
-  assert.equal(lockedSolo.text, "已锁定固定住宅 IP");
+  assert.equal(lockedSolo.text, "已绑定固定业务出口");
 
   const domesticLock = formatLockBarState({ viewMode: "domestic", managed: true, host: "baidu.com", isLocked: false });
   assert.equal(domesticLock.visible, false);
 
   // Local/LAN minimal view & usage hint
-  const local = buildLocalPageCardData({ url: "http://192.168.101.1/#overview", title: "成蹊路由器" });
+  const local = buildLocalPageCardData({ url: "http://192.168.123.1/#overview", title: "成蹊路由器" });
   assert.equal(local.viewMode, "local");
-  assert.equal(local.domain, "192.168.101.1");
+  assert.equal(local.domain, "192.168.123.1");
   assert.equal(formatUsageSummaryHint({ ok: true, requests: "12" }), "今日 AI 12 次");
   assert.equal(formatUsageSummaryHint({ ok: true, requests: "0" }), "");
   assert.equal(formatUsageSummaryHint({ ok: false, reason: "no_usage_today" }), "");
@@ -615,7 +616,7 @@ test("pollPendingPairOnce persists token & clears pending_pair_v1 on approval, s
   let savedPairing = null;
   const nowMs = 1_700_000_000_000;
   const pending = {
-    routerOrigin: "http://192.168.101.1",
+    routerOrigin: "http://192.168.123.1",
     requestId: "pair-bg-001",
     deviceName: "Chrome · A1B2",
     explicitName: false,
@@ -702,7 +703,7 @@ test("sendAiChat uses 125s timeout budget and distinct AI timeout message on Abo
       storage: {
         local: {
           async get() {
-            return { pairing: { routerOrigin: "http://192.168.101.1", token: "tok-test" } };
+            return { pairing: { routerOrigin: "http://192.168.123.1", token: "tok-test" } };
           },
         },
       },
@@ -724,7 +725,7 @@ test("sendAiChat uses 125s timeout budget and distinct AI timeout message on Abo
     assert.ok(scheduledDelays.includes(125000), `expected 125000ms timeout, got ${JSON.stringify(scheduledDelays)}`);
 
     await assert.rejects(
-      () => pingRouter("http://192.168.101.1", 1500),
+      () => pingRouter("http://192.168.123.1", 1500),
       (err) => err instanceof RouterError && err.message === "连接路由器超时" && err.status === 0,
     );
   } finally {

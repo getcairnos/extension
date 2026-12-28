@@ -1,5 +1,10 @@
 import { describeAiUsage, loadDefaultConfig } from "../lib/ai-usage.js";
 import {
+  formatDlpGuardPillState,
+  loadLocalDlpPolicy,
+  mergeDlpPolicies,
+} from "../lib/ai-dlp.js";
+import {
   AI_VAULT_SETTINGS_KEY,
   areTimezonesEquivalent,
   buildVaultChecklistItems,
@@ -7,6 +12,7 @@ import {
   formatExitProfileSummary,
   loadVaultSettings,
   normalizeExitProfile,
+  requestManagementPermission,
   saveVaultSettings,
   scanThirdPartyExtensions,
   shouldAutoEnableVaultShield,
@@ -14,16 +20,26 @@ import {
   shouldShowDailyReverseGuide,
 } from "../lib/ai-vault.js";
 import {
-  evaluateEnvSelfCheck,
-  getLocalBrowserLocale,
-  THIRD_PARTY_AUDIT_LINKS,
-} from "../lib/env-selfcheck.js";
+  applyBrandingToDocument,
+  BRANDING_CACHE_KEY,
+  loadCachedBranding,
+} from "../lib/branding.js";
 import {
-  buildRouteDetailsCardData,
-  classifyWebRTCCandidates,
+  evaluateEnvSelfCheck,
   getLocalBrowserLanguage,
+  getLocalBrowserLocale,
   getLocalBrowserTimeZone,
-} from "../lib/context-menu.js";
+} from "../lib/env-selfcheck.js";
+import { buildRouteDetailsCardData } from "../lib/context-menu.js";
+import {
+  DLP_POLICY_KEY,
+  GUARD_PROTECTED_CACHE_KEY,
+  NOTIF_STORAGE_KEY,
+  PAIRING_STORAGE_KEY,
+  SIDEPANEL_ACTION_KEY,
+  SLOW_TAB_PREFIX,
+} from "../lib/storage-keys.js";
+import { runLocalWebRTCProbe } from "../lib/webrtc-probe.js";
 import { consistencyBadgeMeta, recordAndEvaluateExit } from "../lib/exit-history.js";
 import {
   candidateRouterOrigins,
@@ -81,6 +97,7 @@ import {
   dismissNotification,
   exchangePairCode,
   exportMonitorRecipes,
+  fetchAiDlpPolicy,
   fetchAiUsage,
   fetchExitProfile,
   fetchExtStatus,
@@ -123,9 +140,7 @@ import {
 } from "../lib/webrtc-guard.js";
 
 const $ = (id) => document.getElementById(id);
-const NOTIF_STORAGE_KEY = "notifications:latest";
-const SLOW_PREFIX = "slow:";
-const SIDEPANEL_ACTION_KEY = "sidepanel:pending_action";
+const SLOW_PREFIX = SLOW_TAB_PREFIX;
 
 const ui = {
   pairing: null,
@@ -136,6 +151,7 @@ const ui = {
   inspect: null,
   preflight: null,
   cardData: null,
+  dlpPolicy: null,
   receipt: null,
   notifPayload: null,
   consistency: null,
@@ -161,7 +177,35 @@ const ui = {
   envSelfCheckSeq: 0,
   lastRawExitProfile: null,
   extStatus: null,
+  routerGroups: [],
+  branding: null,
 };
+
+async function loadCachedRouterGroups() {
+  try {
+    const got = await chrome.storage.session.get(GUARD_PROTECTED_CACHE_KEY);
+    const cached = got && got[GUARD_PROTECTED_CACHE_KEY];
+    ui.routerGroups = cached && Array.isArray(cached.groups) ? cached.groups : [];
+  } catch {
+    ui.routerGroups = [];
+  }
+  return ui.routerGroups;
+}
+
+async function syncBranding(routerOrigin = "") {
+  const cached = await loadCachedBranding(chrome.storage.local, { expectedOrigin: routerOrigin }).catch(() => null);
+  if (cached) {
+    ui.branding = applyBrandingToDocument(cached);
+  }
+  if (routerOrigin && chrome.runtime && typeof chrome.runtime.sendMessage === "function") {
+    const res = await chrome.runtime
+      .sendMessage({ type: "branding-sync", routerOrigin })
+      .catch(() => null);
+    if (res && res.ok && res.branding) {
+      ui.branding = applyBrandingToDocument(res.branding);
+    }
+  }
+}
 
 function show(view) {
   for (const id of ["pairView", "stateView", "routeView"]) $(id).hidden = id !== view;
@@ -266,64 +310,7 @@ async function reportToBadge(result) {
   }
 }
 
-// ---------- lightweight local-only WebRTC probe (zero external STUN, 150ms cap) ----------
-
-function runLocalWebRTCProbe() {
-  return new Promise((resolve) => {
-    if (typeof RTCPeerConnection !== "function") {
-      resolve(classifyWebRTCCandidates([], { supported: false }));
-      return;
-    }
-    let pc = null;
-    let settled = false;
-    const candidates = [];
-    const finish = (res) => {
-      if (settled) return;
-      settled = true;
-      try {
-        if (pc) {
-          pc.onicecandidate = null;
-          pc.close();
-        }
-      } catch {
-        /* ignore */
-      }
-      resolve(res);
-    };
-    const timer = setTimeout(() => {
-      finish(classifyWebRTCCandidates(candidates, { supported: true }));
-    }, 150);
-    try {
-      pc = new RTCPeerConnection({ iceServers: [] });
-      pc.createDataChannel("cairn-probe");
-      pc.onicecandidate = (ev) => {
-        if (!ev || !ev.candidate) {
-          clearTimeout(timer);
-          finish(classifyWebRTCCandidates(candidates, { supported: true }));
-          return;
-        }
-        const cand = ev.candidate.candidate || "";
-        if (cand) {
-          candidates.push(cand);
-          const check = classifyWebRTCCandidates(candidates, { supported: true });
-          if (check.leaked) {
-            clearTimeout(timer);
-            finish(check);
-          }
-        }
-      };
-      pc.createOffer()
-        .then((offer) => pc.setLocalDescription(offer))
-        .catch(() => {
-          clearTimeout(timer);
-          finish(classifyWebRTCCandidates([], { supported: false, error: true }));
-        });
-    } catch {
-      clearTimeout(timer);
-      finish(classifyWebRTCCandidates([], { supported: false, error: true }));
-    }
-  });
-}
+// Local-only zero-STUN WebRTC probe is imported from SSOT ../lib/webrtc-probe.js (ADR-012).
 
 // ---------- unified notifications strip & message center ----------
 
@@ -465,8 +452,8 @@ if (chrome.storage && chrome.storage.onChanged) {
     if (area === "session" && changes[NOTIF_STORAGE_KEY]) {
       renderNotifications(changes[NOTIF_STORAGE_KEY].newValue || null);
     }
-    if (area === "local" && changes.pairing) {
-      const next = changes.pairing.newValue || null;
+    if (area === "local" && changes[PAIRING_STORAGE_KEY]) {
+      const next = changes[PAIRING_STORAGE_KEY].newValue || null;
       const curToken = ui.pairing ? ui.pairing.token : "";
       const curOrigin = ui.pairing ? ui.pairing.routerOrigin : "";
       if (next && next.routerOrigin && next.token) {
@@ -476,6 +463,8 @@ if (chrome.storage && chrome.storage.onChanged) {
         }
       } else if (ui.pairing && !next) {
         ui.pairing = null;
+        ui.dlpPolicy = null;
+        renderDlpGuardPill();
         renderHeaderStatus(null, "unpaired");
         renderPairForm(ui.lastRouterOrigin);
       }
@@ -496,6 +485,17 @@ if (chrome.storage && chrome.storage.onChanged) {
     }
     if (area === "local" && changes[AI_VAULT_SETTINGS_KEY]) {
       loadVaultPanel(false).catch(() => {});
+    }
+    if (area === "local" && changes[DLP_POLICY_KEY]) {
+      syncDlpPolicy().catch(() => {});
+    }
+    if (area === "local" && changes[BRANDING_CACHE_KEY]) {
+      syncBranding("").catch(() => {});
+    }
+    if (area === "session" && changes[GUARD_PROTECTED_CACHE_KEY]) {
+      loadCachedRouterGroups().then(() => {
+        if (ui.inspect && ui.host) rerenderSiteCardWithExitProfile();
+      });
     }
     if (area === "session" && changes[PENDING_PAIR_NOTICE_KEY] && !ui.pairing) {
       const notice = changes[PENDING_PAIR_NOTICE_KEY].newValue || null;
@@ -638,13 +638,13 @@ $("quickPairBtn").addEventListener("click", () => {
   setError("quickPairError", "");
   const rawInput = $("quickRouterInput").value.trim();
   if (rawInput && !normalizeRouterOrigin(rawInput)) {
-    setError("quickPairError", "路由器地址格式不对，请填写管理页地址，例如 192.168.101.1");
+    setError("quickPairError", "路由器地址格式不对，请填写管理页地址，例如 192.168.123.1");
     $("quickRouterInput").focus();
     return;
   }
   const candidates = rawInput
     ? [normalizeRouterOrigin(rawInput)]
-    : candidateRouterOrigins("", ui.lastRouterOrigin);
+    : candidateRouterOrigins("", ui.lastRouterOrigin, (ui.branding && ui.branding.lan_domain) || "");
   const patterns = candidates.map((o) => o + "/*");
   const name = $("quickNameInput").value.trim();
   const btn = $("quickPairBtn");
@@ -695,7 +695,7 @@ $("pairForm").addEventListener("submit", (ev) => {
   const origin = normalizeRouterOrigin($("routerInput").value);
   const code = $("codeInput").value.trim();
   if (!origin) {
-    setError("pairError", "路由器地址格式不对，请填写管理页地址，例如 192.168.101.1");
+    setError("pairError", "路由器地址格式不对，请填写管理页地址，例如 192.168.123.1");
     $("routerInput").focus();
     return;
   }
@@ -763,6 +763,8 @@ async function refreshWebRTCStatusAndPills() {
     paired: true,
     preflight: ui.preflight,
     inspectResult: ui.inspect,
+    exitProfile: ui.lastRawExitProfile || ui.vaultExitProfile || null,
+    routerGroups: ui.routerGroups,
     browserTimeZone: getLocalBrowserTimeZone(),
     browserLanguage: getLocalBrowserLanguage(),
     webrtcStatus: ui.webrtcStatus,
@@ -794,6 +796,9 @@ function handleWebRTCQuickProtectClick(btn) {
           paired: true,
           preflight: ui.preflight,
           inspectResult: ui.inspect,
+          exitProfile: ui.lastRawExitProfile || ui.vaultExitProfile || null,
+          routerGroups: ui.routerGroups,
+          brandName: (ui.branding && ui.branding.brand_name) || "成蹊",
           browserTimeZone: getLocalBrowserTimeZone(),
           browserLanguage: getLocalBrowserLanguage(),
           webrtcStatus: ui.webrtcStatus,
@@ -829,6 +834,49 @@ function renderSecurityPills(items) {
     pill.append(createSecIconSvg(tone), document.createTextNode(item.label || ""));
     box.appendChild(pill);
   }
+}
+
+function renderDlpGuardPill() {
+  const dlpGuardPill = $("dlpGuardPill");
+  if (!dlpGuardPill) return;
+  const view = formatDlpGuardPillState(ui.dlpPolicy);
+  dlpGuardPill.textContent = view.text;
+  dlpGuardPill.title = view.title;
+  dlpGuardPill.className = view.className;
+}
+
+async function syncDlpPolicy() {
+  const localDlp = await loadLocalDlpPolicy().catch(() => null);
+  if (!ui.pairing) {
+    ui.dlpPolicy = mergeDlpPolicies(null, localDlp);
+    renderDlpGuardPill();
+    return;
+  }
+  let remoteDlp = null;
+  try {
+    const fetched = await fetchAiDlpPolicy();
+    remoteDlp = fetched === null ? { legacyUnsupported: true } : fetched;
+  } catch {
+    remoteDlp = { syncError: true };
+  }
+  ui.dlpPolicy = mergeDlpPolicies(remoteDlp, localDlp);
+  renderDlpGuardPill();
+}
+
+function rerenderSiteCardWithExitProfile() {
+  if (!ui.inspect || !ui.host) return;
+  const updated = buildRouteDetailsCardData({
+    host: ui.host,
+    paired: true,
+    preflight: ui.preflight,
+    inspectResult: ui.inspect,
+    exitProfile: ui.lastRawExitProfile || ui.vaultExitProfile || null,
+    routerGroups: ui.routerGroups,
+    browserTimeZone: getLocalBrowserTimeZone(),
+    browserLanguage: getLocalBrowserLanguage(),
+    webrtcStatus: ui.webrtcStatus,
+  });
+  renderSiteCard(updated, ui.inspect, ui.consistency);
 }
 
 // ---------- core site card rendering ----------
@@ -888,27 +936,7 @@ function renderSiteCard(cardData, inspectRes, consistency) {
       exitGuardPill.className = "guard-pill ok";
     }
   }
-  const dlpGuardPill = $("dlpGuardPill");
-  if (dlpGuardPill) {
-    const dlpMode = String((ui.dlpPolicy && ui.dlpPolicy.mode) || "auto_mask");
-    if (dlpMode === "off" || dlpMode === "disabled") {
-      dlpGuardPill.textContent = "隐私脱敏已暂停";
-      dlpGuardPill.title = "DLP 可逆脱敏已暂停，可在设置页重新开启";
-      dlpGuardPill.className = "guard-pill muted";
-    } else if (dlpMode === "warn_only") {
-      dlpGuardPill.textContent = "隐私提醒模式";
-      dlpGuardPill.title = "DLP 仅提醒模式：检测到敏感信息时提示确认";
-      dlpGuardPill.className = "guard-pill warn";
-    } else if (dlpMode === "strict_block") {
-      dlpGuardPill.textContent = "🛡️ 隐私严格拦截中";
-      dlpGuardPill.title = "DLP 严格拦截模式：检测到敏感信息时直接拦截发送";
-      dlpGuardPill.className = "guard-pill ok";
-    } else {
-      dlpGuardPill.textContent = "🛡️ 隐私自动脱敏保护中";
-      dlpGuardPill.title = "DLP 可逆脱敏护航：发包前自动脱敏 API Key、手机号、银行卡等敏感信息，收到回复后本地自动还原";
-      dlpGuardPill.className = "guard-pill ok";
-    }
-  }
+  renderDlpGuardPill();
   if ($("diagActionBtn")) {
     const isAnomaly = pillTone === "warn" || pillTone === "error";
     $("diagActionBtn").classList.toggle("warn-cta", isAnomaly);
@@ -1008,7 +1036,7 @@ function renderSiteCard(cardData, inspectRes, consistency) {
 
   // Bottom 1-row lock bar
   setError("guardLockError", "");
-  const grp = ui.host ? findHighRiskGroup(ui.host) : null;
+  const grp = ui.host ? findHighRiskGroup(ui.host, ui.routerGroups) : null;
   const role = normalizePairingRole(ui.pairing && ui.pairing.role);
   const lockState = formatLockBarState({
     viewMode,
@@ -1084,7 +1112,7 @@ async function handleGuardLockAction(unlock = false) {
   if (!ui.host) return;
   if (unlock) {
     const confirmed = window.confirm(
-      `确认解除 ${ui.host} 的固定海外住宅 IP 锁定吗？\n\n解除后该站点可能回退至默认分流或直连，存在真实 IP 泄露或账号风控风险。`,
+      `确认解除 ${ui.host} 的固定业务出口绑定吗？\n\n解除后该站点可能回退至默认分流或直连，出口网络环境可能发生变化。`,
     );
     if (!confirmed) return;
   }
@@ -1092,7 +1120,10 @@ async function handleGuardLockAction(unlock = false) {
   const btn = unlock ? $("guardUnlockBtn") : $("guardLockBtn");
   busy(btn, true);
   try {
-    const grp = findHighRiskGroup(ui.host);
+    if (!Array.isArray(ui.routerGroups) || ui.routerGroups.length === 0) {
+      await loadCachedRouterGroups();
+    }
+    const grp = findHighRiskGroup(ui.host, ui.routerGroups);
     const extraDomains = grp ? grp.domains : [];
     const res = await guardLock({
       domain: ui.host,
@@ -1465,7 +1496,8 @@ async function loadRoute({ keepReceipt = false, fromRetry = false } = {}) {
   }
   showState(`正在查询 ${ui.host} 的出口…`);
   try {
-    const grp = findHighRiskGroup(ui.host);
+    await loadCachedRouterGroups();
+    const grp = findHighRiskGroup(ui.host, ui.routerGroups);
     const [res, pf, webrtcPolicy] = await Promise.all([
       inspectDomain(ui.host),
       guardPreflight(ui.host, {
@@ -1495,6 +1527,8 @@ async function loadRoute({ keepReceipt = false, fromRetry = false } = {}) {
       paired: true,
       preflight: pf,
       inspectResult: res,
+      exitProfile: ui.lastRawExitProfile || ui.vaultExitProfile || null,
+      routerGroups: ui.routerGroups,
       browserTimeZone: getLocalBrowserTimeZone(),
       browserLanguage: getLocalBrowserLanguage(),
       webrtcStatus: ui.webrtcStatus,
@@ -1515,6 +1549,9 @@ async function loadRoute({ keepReceipt = false, fromRetry = false } = {}) {
           paired: true,
           preflight: ui.preflight,
           inspectResult: ui.inspect,
+          exitProfile: ui.lastRawExitProfile || ui.vaultExitProfile || null,
+          routerGroups: ui.routerGroups,
+          brandName: (ui.branding && ui.branding.brand_name) || "成蹊",
           browserTimeZone: getLocalBrowserTimeZone(),
           browserLanguage: getLocalBrowserLanguage(),
           webrtcStatus: ui.webrtcStatus,
@@ -1536,6 +1573,7 @@ async function loadRoute({ keepReceipt = false, fromRetry = false } = {}) {
 }
 
 async function start() {
+  await syncBranding("");
   ui.lastRouterOrigin = await loadLastRouterOrigin();
   ui.pairing = await loadPairing();
   if (!ui.pairing) {
@@ -1590,7 +1628,9 @@ async function start() {
     });
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   ui.tab = tab || null;
-  renderThirdPartyAuditLinks();
+  syncBranding(ui.pairing.routerOrigin).catch(() => {});
+  loadCachedRouterGroups().catch(() => {});
+  syncDlpPolicy().catch(() => {});
   loadVaultPanel(false).catch(() => {});
   runEnvSelfCheck({ forceProfile: false }).catch(() => {});
   ui.featureState = await loadFeatureState().catch(() => ({
@@ -2781,7 +2821,6 @@ function renderVaultPanel() {
   const pill = $("vaultStatusPill");
   const profileLine = $("vaultProfileLine");
   const activeControls = $("vaultActiveControls");
-  const permHint = $("vaultPermHint");
   const extBox = $("vaultExtAlertBox");
   const extTitle = $("vaultExtAlertTitle");
   const extList = $("vaultExtList");
@@ -2821,18 +2860,22 @@ function renderVaultPanel() {
         profile.countryCode ? `地区：${profile.countryCode}` : "",
         profile.ianaTimezone ? `出口时区：${profile.ianaTimezone}` : "",
         localTz ? `本机时区：${localTz}` : "",
-        profile.exitIp ? `落地 IP：${profile.exitIp}` : "",
+        profile.exitIp ? `出口 IP：${profile.exitIp}` : "",
       ].filter(Boolean).join(" · ");
     } else if (!ui.pairing) {
-      profileLine.textContent = "配对路由器后自动同步固定住宅出口画像";
+      profileLine.textContent = "配对路由器后自动同步指定固定出口画像";
       profileLine.title = profileLine.textContent;
     } else {
-      profileLine.textContent = "尚未检测到已绑定的固定住宅出口画像";
+      profileLine.textContent = "尚未检测到已绑定的指定固定出口画像";
       profileLine.title = profileLine.textContent;
     }
   }
 
   if (activeControls) activeControls.hidden = !settings.enabled;
+  const grantMgmtBtn = $("vaultGrantMgmtBtn");
+  if (grantMgmtBtn) {
+    grantMgmtBtn.hidden = !settings.enabled || Boolean(extScan && extScan.granted);
+  }
 
   const checklistEl = $("vaultChecklist");
   if (checklistEl) {
@@ -2869,10 +2912,6 @@ function renderVaultPanel() {
       row.append(left, val);
       checklistEl.appendChild(row);
     }
-  }
-
-  if (permHint) {
-    permHint.hidden = true;
   }
 
   if (extBox && extList && extTitle) {
@@ -2926,25 +2965,17 @@ function renderVaultPanel() {
 
   if (reverseBar && reverseText) {
     const tabUrl = (ui.tab && ui.tab.url) || ui.host || "";
-    const guide = shouldShowDailyReverseGuide({ settings, urlOrHost: tabUrl });
+    const guide = shouldShowDailyReverseGuide({
+      settings,
+      urlOrHost: tabUrl,
+      routerGroups: ui.routerGroups,
+    });
     if (guide.show) {
-      reverseText.textContent = `当前为日常浏览器，建议切换到专用 AI 安全舱访问 ${guide.host}，避免国内站点与第三方插件污染账号环境。`;
+      reverseText.textContent = `当前为日常浏览器，建议切换到专用 AI 安全舱访问 ${guide.host}，以保持工作区环境隔离。`;
       reverseBar.hidden = false;
     } else {
       reverseBar.hidden = true;
     }
-  }
-}
-
-async function requestVaultOptionalPermissions() {
-  if (!chrome.permissions || typeof chrome.permissions.request !== "function") return false;
-  try {
-    return await chrome.permissions.request({
-      permissions: ["management"],
-      origins: ["http://*/*", "https://*/*"],
-    });
-  } catch {
-    return false;
   }
 }
 
@@ -2967,7 +2998,9 @@ async function loadVaultPanel(forceProfile = false) {
   } else {
     const [rawProfile, extScan] = await Promise.all([
       ui.pairing ? fetchExitProfile().catch(() => null) : Promise.resolve(null),
-      scanThirdPartyExtensions(chrome.management, chrome.runtime && chrome.runtime.id).catch(() => ({
+      scanThirdPartyExtensions(chrome.management, chrome.runtime && chrome.runtime.id, {
+        permissionsApi: chrome.permissions,
+      }).catch(() => ({
         granted: false,
         extensions: [],
         enabledCount: 0,
@@ -2989,6 +3022,9 @@ async function loadVaultPanel(forceProfile = false) {
     });
   }
   renderVaultPanel();
+  if (ui.vaultExitProfile && ui.inspect && ui.host) {
+    rerenderSiteCardWithExitProfile();
+  }
 }
 
 if ($("vaultEnableToggle")) {
@@ -3000,7 +3036,7 @@ if ($("vaultEnableToggle")) {
         typeof window === "undefined" ||
         typeof window.confirm !== "function" ||
         window.confirm(
-          "关闭 AI 安全舱护航后，将关闭零页面注入保护与防踩坑守护，可能导致海外 AI 账号环境暴露。建议保持开启。\n\n确定仍要关闭吗？",
+          "关闭 AI 安全舱护航后，将关闭零页面注入保护与防踩坑守护，可能影响工作区环境隔离。建议保持开启。\n\n确定仍要关闭吗？",
         );
       if (!confirmed) {
         toggle.checked = true;
@@ -3013,6 +3049,30 @@ if ($("vaultEnableToggle")) {
       chrome.storage.local,
     );
     await loadVaultPanel(true);
+  });
+}
+
+if ($("vaultGrantMgmtBtn")) {
+  $("vaultGrantMgmtBtn").addEventListener("click", () => {
+    const btn = $("vaultGrantMgmtBtn");
+    // Request optional "management" permission synchronously inside user click gesture.
+    const permPromise = requestManagementPermission();
+    busy(btn, true);
+    setError("vaultError", "");
+    permPromise
+      .then(async (granted) => {
+        if (!granted) {
+          setError("vaultError", "未授予扩展管理权限，第三方插件洁净度检测保持待授权状态。");
+          return;
+        }
+        await loadVaultPanel(false);
+      })
+      .catch((err) => {
+        setError("vaultError", (err && err.message) || "申请插件检测权限失败");
+      })
+      .finally(() => {
+        busy(btn, false);
+      });
   });
 }
 
@@ -3029,14 +3089,6 @@ if ($("vaultRefreshBtn")) {
   });
 }
 
-if ($("vaultGrantPermBtn")) {
-  $("vaultGrantPermBtn").addEventListener("click", async () => {
-    setError("vaultError", "");
-    await requestVaultOptionalPermissions();
-    await loadVaultPanel(false);
-  });
-}
-
 if ($("vaultReverseMuteBtn")) {
   $("vaultReverseMuteBtn").addEventListener("click", async () => {
     const until = Date.now() + 24 * 60 * 60 * 1000;
@@ -3045,46 +3097,15 @@ if ($("vaultReverseMuteBtn")) {
   });
 }
 
-if ($("vaultReverseOffBtn")) {
-  $("vaultReverseOffBtn").addEventListener("click", async () => {
-    await saveVaultSettings({ dailyReverseGuide: false }, chrome.storage.local);
-    await loadVaultPanel(false);
+if ($("vaultReverseSettingsBtn")) {
+  $("vaultReverseSettingsBtn").addEventListener("click", () => {
+    if (chrome.runtime && chrome.runtime.openOptionsPage) {
+      chrome.runtime.openOptionsPage();
+    }
   });
 }
 
-// ---------- Environment Purity 6-Item One-Click Self-Check (v4.5.0) ----------
-
-function renderThirdPartyAuditLinks() {
-  const listEl = $("thirdPartyAuditList");
-  if (!listEl) return;
-  listEl.replaceChildren();
-  for (const item of THIRD_PARTY_AUDIT_LINKS) {
-    const link = document.createElement("a");
-    link.className = "third-party-audit-link";
-    link.href = item.url;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.dataset.auditId = item.id;
-    link.title = `${item.label}：${item.desc}`;
-
-    const nameEl = document.createElement("span");
-    nameEl.className = "third-party-audit-name";
-    nameEl.textContent = `${item.label} ↗`;
-
-    const descEl = document.createElement("span");
-    descEl.className = "third-party-audit-desc";
-    descEl.textContent = item.desc;
-
-    link.append(nameEl, descEl);
-    link.addEventListener("click", (ev) => {
-      if (typeof chrome !== "undefined" && chrome.tabs && typeof chrome.tabs.create === "function") {
-        ev.preventDefault();
-        chrome.tabs.create({ url: item.url });
-      }
-    });
-    listEl.appendChild(link);
-  }
-}
+// ---------- Environment Consistency 6-Item One-Click Self-Check (v4.5.0) ----------
 
 function renderEnvSelfCheck(result) {
   const card = $("envSelfCheckCard");
@@ -3269,6 +3290,9 @@ async function runEnvSelfCheck({ forceProfile = false } = {}) {
     }
     ui.envSelfCheck = result;
     renderEnvSelfCheck(result);
+    if (effectiveRawProfile && ui.inspect && ui.host) {
+      rerenderSiteCardWithExitProfile();
+    }
     return result;
   } catch (err) {
     if (seq === ui.envSelfCheckSeq) {

@@ -4,7 +4,7 @@
 export function compactStatusBadge(statusBadge = "") {
   const raw = String(statusBadge || "").trim();
   if (!raw) return "";
-  if (raw === "固定住宅 IP · 安全") return "固定住宅 · 安全";
+  if (raw === "固定业务出口 · 已绑定") return "固定出口 · 已绑定";
   return raw;
 }
 
@@ -61,7 +61,7 @@ export function formatLockBarState({
   if (isLocked) {
     const count =
       highRiskGroup && Array.isArray(highRiskGroup.domains) ? highRiskGroup.domains.length : 0;
-    const baseText = count > 1 ? `已同步锁定 ${count} 个关联域名` : "已锁定固定住宅 IP";
+    const baseText = count > 1 ? `已同步锁定 ${count} 个关联域名` : "已绑定固定业务出口";
     if (isMember) {
       return {
         visible: true,
@@ -85,8 +85,8 @@ export function formatLockBarState({
   return {
     visible: true,
     locked: false,
-    text: grpName ? `高风控 · ${grpName}` : "未锁定固定住宅 IP",
-    actionText: "锁定到海外住宅 IP",
+    text: grpName ? `受保护站点 · ${grpName}` : "未绑定固定业务出口",
+    actionText: "绑定指定固定业务出口",
   };
 }
 
@@ -113,7 +113,7 @@ export function buildLocalPageCardData(tab = null) {
     riskBadge: "",
     statusTone: "muted",
     statusBadge: "局域网 / 本地页面",
-    lineText: "本地直通 · 不经过海外出口",
+    lineText: "本地直通 · 不经过外部出口",
     policyText: "非公网页面，无需分流出口",
     exitIp: "",
     geoAttrText: "",

@@ -34,7 +34,7 @@ test("buildContextMenuSpecs builds 5 in-place items + 1 separator with zero rout
     children.map((s) => ({ id: s.id, type: s.type || "normal", title: s.title || "" })),
     [
       { id: MENU_ROUTE_DETAILS, type: "normal", title: "查看当前网站分流详情" },
-      { id: MENU_LOCK_RESIDENTIAL, type: "normal", title: "锁定当前站到海外住宅 IP" },
+      { id: MENU_LOCK_RESIDENTIAL, type: "normal", title: "绑定当前站到指定固定业务出口" },
       { id: MENU_DIAGNOSE_PAGE, type: "normal", title: "诊断并修复当前页面" },
       { id: MENU_SEP_PRIMARY, type: "separator", title: "" },
       { id: MENU_COPY_DIAG, type: "normal", title: "复制脱敏排障信息" },
@@ -59,11 +59,13 @@ test("buildContextMenuSpecs builds 5 in-place items + 1 separator with zero rout
   assert.equal(ctxMenu.MENU_ROUTER_DOMAIN_RULE, undefined);
 });
 
-test("buildRouteDetailsCardData formats locked residential, shared transit, high-risk split/drift, and degraded states", () => {
-  // 1. Green: locked residential IP — canLock MUST be false (no accidental unlock)
+test("buildRouteDetailsCardData formats locked fixed-exit, default exit, protected split/drift, and router-driven policy states", () => {
+  const routerGroups = [{ id: "team_ai", name: "Team AI", domains: ["workspace.example.org"] }];
+  // 1. Green: locked fixed-exit IP — canLock MUST be false (no accidental unlock)
   const lockedCard = buildRouteDetailsCardData({
-    host: "https://claude.ai/chat/secret-id?token=sk-12345",
+    host: "https://workspace.example.org/chat/secret-id?token=sk-12345",
     paired: true,
+    routerGroups,
     browserTimeZone: "America/Los_Angeles",
     browserLanguage: "en-US",
     webrtcStatus: { status: "protected", label: "WebRTC 已防护", tone: "ok" },
@@ -73,12 +75,12 @@ test("buildRouteDetailsCardData formats locked residential, shared transit, high
       dns_protected: true,
       dns_status_label: "DNS 防泄露",
       matched_policy: {
-        slot_label: "美国静态住宅 #1",
+        slot_label: "US-Fixed-01",
         country: "US",
         city: "Los Angeles",
         ip_type: "isp",
-        ip_type_label: "原生住宅 ISP",
-        ai_region_ok: true,
+        ip_type_label: "ISP",
+        policy_ok: true,
         healthy: true,
       },
     },
@@ -86,35 +88,35 @@ test("buildRouteDetailsCardData formats locked residential, shared transit, high
       ok: true,
       decision: "slot",
       slot: {
-        label: "美国静态住宅 #1",
+        label: "US-Fixed-01",
         exit_ip: "38.135.116.106",
         exit_country: "US",
         exit_city: "Los Angeles",
         ip_type: "residential",
-        ip_type_label: "原生住宅 ISP",
+        ip_type_label: "ISP",
         latency_ms: 224.8,
         pinned: true,
         healthy: true,
       },
-      matched_rule: { rule_tag: "高风控固定锁" },
+      matched_rule: { rule_tag: "固定出口规则" },
     },
   });
   assert.equal(lockedCard.viewMode, "overseas");
-  assert.equal(lockedCard.domain, "claude.ai");
+  assert.equal(lockedCard.domain, "workspace.example.org");
   assert.equal(lockedCard.riskLevel, "high");
-  assert.equal(lockedCard.riskBadge, "高风控");
+  assert.equal(lockedCard.riskBadge, "受保护");
   assert.equal(lockedCard.statusTone, "ok");
-  assert.equal(lockedCard.statusBadge, "固定住宅 IP · 安全");
-  assert.equal(lockedCard.lineText, "美国静态住宅 #1 · 海外住宅");
+  assert.equal(lockedCard.statusBadge, "指定固定出口 · 已绑定");
+  assert.equal(lockedCard.lineText, "US-Fixed-01 · 指定固定出口");
   assert.equal(lockedCard.exitIp, "38.135.116.106");
   assert.equal(lockedCard.exitText, "38.135.116.106");
-  assert.equal(lockedCard.geoAttrText, "美国 · 洛杉矶 · 原生住宅 · 低风险");
-  assert.equal(lockedCard.securityText, "DNS · WebRTC · IP稳定 · AI地区");
+  assert.equal(lockedCard.geoAttrText, "美国 · 洛杉矶 · 企业固定出口 · 稳定");
+  assert.equal(lockedCard.securityText, "DNS · WebRTC · IP稳定 · 策略一致");
   assert.deepEqual(lockedCard.securityItems, [
     { key: "dns", label: "DNS", title: "DNS 防泄露已接管", tone: "ok" },
     { key: "webrtc", label: "WebRTC", title: "WebRTC 未暴露本地 IP", tone: "ok" },
     { key: "ip", label: "IP稳定", title: "出口 IP 与基准一致无漂移", tone: "ok" },
-    { key: "ai", label: "AI地区", title: "出口地区支持 AI 服务", tone: "ok" },
+    { key: "policy", label: "策略一致", title: "出口与路由器策略一致性校验通过", tone: "ok" },
   ]);
   assert.equal(lockedCard.envCheckText, "时区与语言一致");
   assert.equal(lockedCard.envCheckTone, "ok");
@@ -130,9 +132,10 @@ test("buildRouteDetailsCardData formats locked residential, shared transit, high
   const serializedLocked = JSON.stringify(lockedCard);
   assert.doesNotMatch(serializedLocked, /secret-id|sk-12345|token=/);
 
-  // 2. Yellow: unlocked shared transit — canLock is true, HK AI region restricted + TZ mismatch + datacenter risk hint
+  // 2. Yellow: unlocked default exit — HK does NOT trigger hardcoded CN/HK red light;
+  // only explicit router policy_ok=false / reason_code triggers policy error.
   const transitCard = buildRouteDetailsCardData({
-    host: "github.com",
+    host: "docs.example.net",
     paired: true,
     browserTimeZone: "Asia/Shanghai",
     browserLanguage: "zh-CN",
@@ -141,13 +144,13 @@ test("buildRouteDetailsCardData formats locked residential, shared transit, high
       is_locked: false,
       dns_protected: false,
       dns_status_label: "DNS 待加固",
-      suggested_residential: { id: "slot-us-1", label: "美国住宅 #1" },
+      suggested_residential: { id: "slot-fixed-1", label: "US-Fixed-01" },
     },
     inspectResult: {
       ok: true,
       decision: "transit_direct",
       slot: {
-        label: "香港高速前置",
+        label: "HK-Edge-01",
         exit_ip: "198.51.100.12",
         exit_country: "HK",
         ip_type: "datacenter",
@@ -158,20 +161,33 @@ test("buildRouteDetailsCardData formats locked residential, shared transit, high
   });
   assert.equal(transitCard.viewMode, "overseas");
   assert.equal(transitCard.riskLevel, "normal");
-  assert.equal(transitCard.riskBadge, "普通海外");
+  assert.equal(transitCard.riskBadge, "标准站点");
   assert.equal(transitCard.statusTone, "warn");
-  assert.equal(transitCard.statusBadge, "共享中转线路");
-  assert.equal(transitCard.lineText, "香港高速前置 · 共享中转");
+  assert.equal(transitCard.statusBadge, "常规出口线路");
+  assert.equal(transitCard.lineText, "HK-Edge-01 · 默认出口");
   assert.equal(transitCard.exitIp, "198.51.100.12");
   assert.equal(transitCard.exitText, "198.51.100.12");
-  assert.equal(transitCard.geoAttrText, "中国香港 · 机房 IP · 高风控注意");
+  assert.equal(transitCard.geoAttrText, "中国香港 · 数据中心节点");
   assert.deepEqual(transitCard.securityItems, [
     { key: "dns", label: "DNS", title: "DNS 待加固", tone: "warn" },
     { key: "webrtc", label: "WebRTC", title: "正在检测本地 WebRTC 状态", tone: "muted" },
     { key: "ip", label: "IP稳定", title: "出口 IP 与基准一致无漂移", tone: "ok" },
-    { key: "ai", label: "地区受限", title: "当前出口地区不支持主流 AI 服务", tone: "error" },
+    { key: "policy", label: "策略一致", title: "已按路由器当前配置策略转发", tone: "ok" },
   ]);
-  // Ordinary overseas site: timezone mismatch stays muted without alarming advice
+  // Explicit router policy_ok=false flags error neutrally
+  const policyBadCard = buildRouteDetailsCardData({
+    host: "docs.example.net",
+    paired: true,
+    preflight: { ok: true, is_locked: false, dns_protected: true, matched_policy: { policy_ok: false } },
+    inspectResult: { ok: true, decision: "slot", slot: { label: "Edge-01", exit_ip: "198.51.100.12", exit_country: "SG" } },
+  });
+  assert.deepEqual(policyBadCard.securityItems[3], {
+    key: "policy",
+    label: "策略偏差",
+    title: "当前出口与路由器策略一致性校验不通过",
+    tone: "error",
+  });
+  // Ordinary site: timezone mismatch stays muted without alarming advice
   assert.equal(transitCard.envCheckText, "时区 Asia/Shanghai ≠ HK（普通站无影响）");
   assert.equal(transitCard.envCheckTone, "muted");
   assert.equal(transitCard.envCheckAdvice, "");
@@ -180,29 +196,29 @@ test("buildRouteDetailsCardData formats locked residential, shared transit, high
 
   // 3. Red: split related domains highlighted clearly
   const splitCard = buildRouteDetailsCardData({
-    host: "gemini.google.com",
+    host: "app.example.org",
     paired: true,
     preflight: {
       ok: true,
       locked: false,
       reason_code: "related_domain_split",
-      split_related_domains: ["https://accounts.google.com/o/oauth2?secret=1", "gstatic.com"],
+      split_related_domains: ["https://auth.example.org/o/oauth2?secret=1", "cdn.example.org"],
     },
     inspectResult: {
       ok: true,
       decision: "slot",
-      slot: { label: "日本中转", exit_ip: "203.0.113.9", exit_country: "JP", latency_ms: 95 },
+      slot: { label: "JP-Edge-01", exit_ip: "203.0.113.9", exit_country: "JP", latency_ms: 95 },
     },
   });
   assert.equal(splitCard.statusTone, "error");
   assert.equal(splitCard.ruleTone, "error");
-  assert.match(splitCard.ruleText, /accounts\.google\.com/);
-  assert.match(splitCard.ruleText, /gstatic\.com/);
+  assert.match(splitCard.ruleText, /auth\.example\.org/);
+  assert.match(splitCard.ruleText, /cdn\.example\.org/);
   assert.doesNotMatch(splitCard.ruleText, /secret=|oauth2/);
 
   // 4. Red: IP drift on locked domain — canLock MUST remain false
   const driftCard = buildRouteDetailsCardData({
-    host: "claude.ai",
+    host: "app.example.org",
     paired: true,
     preflight: {
       ok: true,
@@ -214,7 +230,7 @@ test("buildRouteDetailsCardData formats locked residential, shared transit, high
     inspectResult: {
       ok: true,
       decision: "slot",
-      slot: { label: "美国静态住宅 #1", exit_ip: "38.135.116.200", exit_country: "US", pin_tripped: "drift" },
+      slot: { label: "固定业务出口 #1", exit_ip: "38.135.116.200", exit_country: "US", pin_tripped: "drift" },
     },
   });
   assert.equal(driftCard.statusTone, "error");
@@ -239,42 +255,42 @@ test("buildRouteDetailsCardData formats locked residential, shared transit, high
 test("evaluateSafeResidentialLock never unlocks already-locked domains and guards drift/outage", () => {
   // Already locked via preflight.locked
   const r1 = evaluateSafeResidentialLock({
-    host: "claude.ai",
-    preflight: { ok: true, locked: true, matched_policy: { slot_label: "美国住宅 #1" } },
+    host: "app.example.org",
+    preflight: { ok: true, locked: true, matched_policy: { slot_label: "固定业务出口 #1" } },
   });
   assert.equal(r1.action, "already_locked");
   assert.equal(r1.unlock, false);
-  assert.match(r1.message, /已锁定固定海外住宅 IP/);
-  assert.match(r1.message, /美国住宅 #1/);
+  assert.match(r1.message, /已绑定指定固定业务出口/);
+  assert.match(r1.message, /固定业务出口 #1/);
 
   // Already locked via inspectResult.slot.pinned
   const r2 = evaluateSafeResidentialLock({
-    host: "chatgpt.com",
-    inspectResult: { ok: true, slot: { label: "美国原生住宅", pinned: true } },
+    host: "api.example.com",
+    inspectResult: { ok: true, slot: { label: "固定业务出口 #2", pinned: true } },
   });
   assert.equal(r2.action, "already_locked");
   assert.equal(r2.unlock, false);
 
   // Already locked via lockedDomains list
   const r3 = evaluateSafeResidentialLock({
-    host: "api.claude.ai",
-    lockedDomains: ["claude.ai"],
+    host: "api.app.example.org",
+    lockedDomains: ["app.example.org"],
   });
   assert.equal(r3.action, "already_locked");
   assert.equal(r3.unlock, false);
 
   // IP drift on locked site: must NOT switch landing IP or unlock
   const r4 = evaluateSafeResidentialLock({
-    host: "claude.ai",
+    host: "app.example.org",
     preflight: { ok: true, action: "block", reason_code: "ip_drifted" },
   });
   assert.equal(r4.action, "already_locked");
   assert.equal(r4.unlock, false);
   assert.match(r4.message, /漂移/);
 
-  // Residential down on locked site: must NOT switch landing IP or unlock
+  // Fixed-exit down on locked site: must NOT switch exit IP or unlock
   const r5 = evaluateSafeResidentialLock({
-    host: "claude.ai",
+    host: "app.example.org",
     preflight: { ok: true, action: "block", reason_code: "residential_down" },
   });
   assert.equal(r5.action, "already_locked");
@@ -282,31 +298,35 @@ test("evaluateSafeResidentialLock never unlocks already-locked domains and guard
   assert.match(r5.message, /异常/);
 });
 
-test("evaluateSafeResidentialLock locks unlocked domain with related family and never sets unlock=true", () => {
+test("evaluateSafeResidentialLock locks unlocked domain with router-served related family and never sets unlock=true", () => {
+  const routerGroups = [
+    { id: "team_ai", name: "Team AI", domains: ["workspace.example.org", "auth.example.org", "cdn.example.org"] },
+  ];
   const res = evaluateSafeResidentialLock({
-    host: "Claude.AI.",
+    host: "Workspace.Example.ORG.",
     preflight: {
       ok: true,
       locked: false,
-      service_group: "Claude",
-      related_domains: ["claude.ai", "anthropic.com"],
-      suggested_residential: { id: "slot-us-res-1", label: "美国静态住宅 #1" },
+      service_group: "Team AI",
+      related_domains: ["workspace.example.org", "auth.example.org"],
+      suggested_residential: { id: "slot-fixed-1", label: "US-Fixed-01" },
     },
-    lockedDomains: ["openai.com"],
+    lockedDomains: ["other.example.net"],
+    routerGroups,
   });
   assert.equal(res.action, "lock");
-  assert.equal(res.domain, "claude.ai");
+  assert.equal(res.domain, "workspace.example.org");
   assert.equal(res.unlock, false);
   assert.equal(res.includeRelated, true);
-  assert.equal(res.targetOutbound, "slot-us-res-1");
-  assert.ok(res.extraDomains.includes("anthropic.com"));
-  assert.ok(res.extraDomains.includes("claude.com"));
+  assert.equal(res.targetOutbound, "slot-fixed-1");
+  assert.ok(res.extraDomains.includes("auth.example.org"));
+  assert.ok(res.extraDomains.includes("cdn.example.org"));
 
   const invalid = evaluateSafeResidentialLock({ host: "" });
   assert.equal(invalid.action, "invalid");
 });
 
-test("buildRouteDetailsCardData switches to minimal domestic view for direct traffic and hides overseas controls", () => {
+test("buildRouteDetailsCardData switches to minimal domestic view for direct traffic and hides external controls", () => {
   const domCard = buildRouteDetailsCardData({
     host: "https://www.baidu.com/s?wd=secret",
     paired: true,
@@ -317,12 +337,12 @@ test("buildRouteDetailsCardData switches to minimal domestic view for direct tra
       is_locked: false,
       dns_protected: true,
       dns_status_label: "DNS 防泄露",
-      matched_policy: { decision: "direct", rule_tag: "国内直连规则" },
+      matched_policy: { decision: "direct", rule_tag: "本地直连规则" },
     },
     inspectResult: {
       ok: true,
       decision: "direct",
-      matched_rule: { rule_tag: "国内直连规则" },
+      matched_rule: { rule_tag: "本地直连规则" },
     },
   });
   assert.equal(domCard.viewMode, "domestic");
@@ -330,25 +350,25 @@ test("buildRouteDetailsCardData switches to minimal domestic view for direct tra
   assert.equal(domCard.riskLevel, "");
   assert.equal(domCard.riskBadge, "");
   assert.equal(domCard.statusTone, "ok");
-  assert.equal(domCard.statusBadge, "国内直连 · 零绕路");
-  assert.equal(domCard.lineText, "本地宽带直连 · 国内直连规则");
-  assert.equal(domCard.policyText, "国内直连 · 零代理绕路");
+  assert.equal(domCard.statusBadge, "本地直连 · 零绕路");
+  assert.equal(domCard.lineText, "本地宽带直连 · 本地直连规则");
+  assert.equal(domCard.policyText, "本地直连 · 零绕路");
   assert.equal(domCard.networkGuardText, "DNS 正常接管");
   assert.equal(domCard.networkGuardTone, "ok");
-  // Overseas-only fields & lock button MUST be hidden / disabled
+  // External-only fields & lock button MUST be hidden / disabled
   assert.equal(domCard.canLock, false);
   assert.equal(domCard.exitIp, "");
   assert.equal(domCard.exitText, "");
   assert.equal(domCard.geoAttrText, "");
   assert.equal(domCard.envCheckText, "");
   assert.equal(domCard.securityItems.length, 1);
-  assert.ok(!domCard.securityText.includes("AI 地区"));
+  assert.ok(!domCard.securityText.includes("策略"));
   assert.ok(!domCard.securityText.includes("WebRTC"));
   assert.ok(!domCard.securityText.includes("IP 无漂移"));
 
-  // High-risk unprotected site falling through to direct MUST stay in overseas view so user can lock it
+  // Protected unprotected site falling through to direct MUST stay in non-domestic view so user can lock it
   const highRiskDirect = buildRouteDetailsCardData({
-    host: "claude.ai",
+    host: "app.example.org",
     paired: true,
     preflight: {
       ok: true,
@@ -371,21 +391,21 @@ test("buildRouteDetailsCardData switches to minimal domestic view for direct tra
 test("formatGeoAndAttrText, evaluateEnvConsistency, and classifyWebRTCCandidates work accurately", () => {
   assert.equal(
     formatGeoAndAttrText({ countryCode: "US", city: "Los Angeles", ipType: "isp" }),
-    "美国 · 洛杉矶 · 原生住宅 · 低风险",
+    "美国 · 洛杉矶 · 企业固定出口 · 稳定",
   );
   // Without city: no trailing or duplicate separator
   assert.equal(
     formatGeoAndAttrText({ countryCode: "US", city: "", ipType: "residential" }),
-    "美国 · 原生住宅 · 低风险",
+    "美国 · 企业固定出口 · 稳定",
   );
-  // City-state deduplication (Singapore / Hong Kong) + datacenter risk hint
+  // City-state deduplication (Singapore / Hong Kong) + datacenter label
   assert.equal(
     formatGeoAndAttrText({ countryCode: "SG", city: "Singapore", ipType: "hosting" }),
-    "新加坡 · 机房 IP · 高风控注意",
+    "新加坡 · 数据中心节点",
   );
   assert.equal(
     formatGeoAndAttrText({ countryCode: "US", city: "", ipType: "datacenter" }),
-    "美国 · 机房 IP · 高风控注意",
+    "美国 · 数据中心节点",
   );
 
   const tzMatchUS = evaluateTimezoneConsistency("US", "America/New_York");
@@ -427,7 +447,7 @@ test("formatGeoAndAttrText, evaluateEnvConsistency, and classifyWebRTCCandidates
   assert.equal(envBothMismatchHigh.status, "mismatch");
   assert.equal(envBothMismatchHigh.tone, "warn");
   assert.equal(envBothMismatchHigh.text, "时区 Asia/Shanghai · 语言 zh-CN ≠ US");
-  assert.equal(envBothMismatchHigh.advice, "出口与系统时区差异较易触发风控，建议将系统时区对齐出口地区。");
+  assert.equal(envBothMismatchHigh.advice, "出口与系统时区差异可能导致环境一致性异常，建议将系统时区对齐出口地区。");
 
   // High-risk site: language-only mismatch -> soft info tone + calm language advice
   const envLangOnlyHigh = evaluateEnvConsistency("US", {
@@ -482,11 +502,11 @@ test("formatGeoAndAttrText, evaluateEnvConsistency, and classifyWebRTCCandidates
     inspectResult: {
       ok: true,
       decision: "slot",
-      slot: { label: "美国住宅 #2", exit_ip: "38.135.116.88", exit_country: "US", ip_type: "residential" },
+      slot: { label: "固定业务出口 #2", exit_ip: "38.135.116.88", exit_country: "US", ip_type: "residential" },
     },
   });
   assert.equal(customHighRiskCard.riskLevel, "high");
-  assert.equal(customHighRiskCard.riskBadge, "高风控");
+  assert.equal(customHighRiskCard.riskBadge, "受保护");
   assert.equal(customHighRiskCard.securityItems[0].label, "DNS");
   assert.equal(customHighRiskCard.securityItems[0].tone, "error");
   assert.equal(customHighRiskCard.securityItems[1].label, "WebRTC");
@@ -567,7 +587,7 @@ test("formatSanitizedDiagText outputs dual-view structured summary and strips qu
       ok: true,
       decision: "slot",
       slot: {
-        label: "美国静态住宅 #1",
+        label: "固定业务出口 #1",
         exit_country: "US",
         exit_city: "Los Angeles",
         exit_ip: "203.0.113.42",
@@ -575,7 +595,7 @@ test("formatSanitizedDiagText outputs dual-view structured summary and strips qu
         latency_ms: 142.6,
         pinned: true,
       },
-      matched_rule: { rule_tag: "固定住宅锁定" },
+      matched_rule: { rule_tag: "固定出口锁定" },
     },
     failedRequests: [
       { host: "https://cdn.example.net/v2/auth?key=secret999", status_code: 403, error_type: "http_403" },
@@ -590,14 +610,14 @@ test("formatSanitizedDiagText outputs dual-view structured summary and strips qu
   });
 
   assert.match(text, /主域名：app\.example\.com/);
-  assert.match(text, /美国静态住宅 #1/);
+  assert.match(text, /固定业务出口 #1/);
   assert.match(text, /203\.0\.113\.42/);
   assert.match(text, /143ms/);
   assert.match(text, /已锁定固定出口/);
-  assert.match(text, /归属与属性：美国 · 洛杉矶 · 原生住宅 · 低风险/);
-  assert.match(text, /安全防护：DNS 防泄露已接管 · WebRTC 未暴露本地 IP · 出口 IP 与基准一致无漂移 · 出口地区支持 AI 服务/);
+  assert.match(text, /归属与属性：美国 · 洛杉矶 · 企业固定出口 · 稳定/);
+  assert.match(text, /安全防护：DNS 防泄露已接管 · WebRTC 未暴露本地 IP · 出口 IP 与基准一致无漂移 · 出口与路由器策略一致性校验通过/);
   assert.match(text, /环境检测：时区 Asia\/Shanghai · 语言 zh-CN（普通站无影响）/);
-  assert.match(text, /命中规则：固定住宅锁定/);
+  assert.match(text, /命中规则：固定出口锁定/);
   assert.match(text, /cdn\.example\.net \(HTTP 403\)/);
   assert.match(text, /api\.example\.org \(timeout\)/);
   assert.match(text, /页面异常特征：HTTP 403 Forbidden/);
@@ -607,7 +627,7 @@ test("formatSanitizedDiagText outputs dual-view structured summary and strips qu
   assert.doesNotMatch(text, /token=/);
   assert.doesNotMatch(text, /cookie=/);
 
-  // Domestic direct view diagnostics: clean, zero misleading overseas risk indicators
+  // Domestic direct view diagnostics: clean, zero misleading external risk indicators
   const domesticText = formatSanitizedDiagText({
     host: "https://www.taobao.com/item?id=999&token=secret",
     preflight: {
@@ -619,16 +639,16 @@ test("formatSanitizedDiagText outputs dual-view structured summary and strips qu
     inspectResult: {
       ok: true,
       decision: "direct",
-      matched_rule: { rule_tag: "国内直连" },
+      matched_rule: { rule_tag: "本地直连" },
     },
     paired: true,
     browserTimeZone: "Asia/Shanghai",
     browserLanguage: "zh-CN",
   });
   assert.match(domesticText, /主域名：www\.taobao\.com/);
-  assert.match(domesticText, /当前模式：国内直连 · 零绕路/);
-  assert.match(domesticText, /命中线路：本地宽带直连 · 国内直连/);
-  assert.match(domesticText, /当前策略：国内直连 · 零代理绕路/);
+  assert.match(domesticText, /当前模式：本地直连 · 零绕路/);
+  assert.match(domesticText, /命中线路：本地宽带直连 · 本地直连/);
+  assert.match(domesticText, /当前策略：本地直连 · 零绕路/);
   assert.match(domesticText, /网络防护：DNS 正常接管/);
   assert.doesNotMatch(domesticText, /归属与属性|AI 地区|WebRTC|IP 无漂移|环境检测|secret|token=/);
 
