@@ -336,4 +336,15 @@ test("ADR-087 review fixes: forceProfile clears stale cache (no fake green), sit
   const popupCss = readFileSync(join(ROOT, "src/popup/popup.css"), "utf8");
   assert.match(popupCss, /\.vault-switch-input\s*\{/);
   assert.match(popupCss, /\.vault-switch-input:checked::after\s*\{/);
+  // Narrow 380px viewport (365px with Windows 15px vertical scrollbar) zero-overflow & circular dot guards
+  assert.match(popupCss, /body\s*\{[^}]*min-width:\s*0;[^}]*overflow-x:\s*hidden;/s);
+  assert.match(popupCss, /\.card\s*\{[^}]*min-width:\s*0;[^}]*box-sizing:\s*border-box;/s);
+  for (const dotRe of [
+    /\.auth-status\s+\.status-dot\s*\{[^}]*flex-shrink:\s*0;[^}]*border-radius:\s*50%;/s,
+    /\.status-pill\s+\.dot\s*\{[^}]*flex-shrink:\s*0;[^}]*border-radius:\s*50%;/s,
+    /\.vault-light-dot\s*\{[^}]*flex-shrink:\s*0;[^}]*border-radius:\s*50%;/s,
+    /\.vault-check-dot\s*\{[^}]*flex-shrink:\s*0;[^}]*border-radius:\s*50%;/s,
+  ]) {
+    assert.match(popupCss, dotRe, `status dot rule must enforce flex-shrink: 0 and circular border-radius: ${dotRe}`);
+  }
 });
