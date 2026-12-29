@@ -727,6 +727,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   const pairing = await loadPairing().catch(() => null);
   if (pairing && candidateUrl) {
     if (isChromeErrorPageUrl(candidateUrl)) {
+      clearSlowTracker(tabId);
       const prev = lastTabHosts.get(tabId);
       const pendingHost = tab && tab.pendingUrl ? inspectableHost(tab.pendingUrl, pairing.routerOrigin) : "";
       const failedHost =
@@ -751,7 +752,11 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     const candidateHost = inspectableHost(candidateUrl, pairing.routerOrigin);
     if (candidateHost) {
       lastTabHosts.set(tabId, { host: candidateHost, url: candidateUrl, ts: Date.now() });
+    } else if (changeInfo.url) {
+      lastTabHosts.delete(tabId);
     }
+  } else if (changeInfo.url && !isChromeErrorPageUrl(candidateUrl)) {
+    lastTabHosts.delete(tabId);
   }
   if (changeInfo.url || changeInfo.status === "loading") {
     checkVaultPitfallForTab(tab, candidateUrl).catch(() => {});

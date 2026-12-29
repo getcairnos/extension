@@ -25,6 +25,7 @@ import {
   normalizeSwitchTargets,
   normalizeSwitchWriteOptions,
   parseManualDomainsInput,
+  pickPreferredFixedExitTarget,
 } from "../src/lib/related-domains.js";
 import {
   fetchRecentDomains,
@@ -60,11 +61,16 @@ function withMockChromeAndFetch(pairing, fetchImpl, fn) {
 
 // ---------- 1. Failed Resource Detection & Host Filtering ----------
 
-test("isFailedResourceEntry identifies >=400, 0/0 failures, and >4000ms zero-transfer timeouts", () => {
+test("isFailedResourceEntry identifies >=400 and >4000ms zero-transfer timeouts without misclassifying opaque cross-origin 200s", () => {
   assert.equal(isFailedResourceEntry({ responseStatus: 403, transferSize: 512, duration: 80 }), true);
   assert.equal(isFailedResourceEntry({ responseStatus: 502, transferSize: 0, duration: 200 }), true);
-  assert.equal(isFailedResourceEntry({ responseStatus: 0, transferSize: 0, duration: 120 }), true);
   assert.equal(isFailedResourceEntry({ responseStatus: 200, transferSize: 0, duration: 4500 }), true);
+  assert.equal(isFailedResourceEntry({ responseStatus: 0, transferSize: 0, duration: 4500 }), true);
+
+  // P1-1 regression: W3C Resource Timing L2 cross-origin 200 without Timing-Allow-Origin
+  // returns responseStatus === 0 && transferSize === 0 within normal duration — MUST NOT be flagged as failed!
+  assert.equal(isFailedResourceEntry({ responseStatus: 0, transferSize: 0, duration: 35 }), false);
+  assert.equal(isFailedResourceEntry({ responseStatus: 0, transferSize: 0, duration: 120 }), false);
 
   // Healthy responses are not flagged as failed
   assert.equal(isFailedResourceEntry({ responseStatus: 200, transferSize: 1024, duration: 300 }), false);
@@ -76,7 +82,7 @@ test("extractRelatedDomains filters primary host, loopback/LAN, router.cairnos.n
   const entries = [
     // Excluded hosts
     { name: "https://app.example.org/main.js", responseStatus: 500, transferSize: 0, duration: 100 },
-    { name: "http://127.0.0.1:8080/health", responseStatus: 0, transferSize: 0, duration: 10 },
+    { name: "http://127.0.0.1:8080/health", responseStatus: 500, transferSize: 0, duration: 10 },
     { name: "http://localhost:3000/api", responseStatus: 503, transferSize: 0, duration: 10 },
     { name: "http://[::1]:8080/test", responseStatus: 500, transferSize: 0, duration: 10 },
     { name: "http://192.168.123.1/api/status", responseStatus: 500, transferSize: 0, duration: 10 },
@@ -85,8 +91,10 @@ test("extractRelatedDomains filters primary host, loopback/LAN, router.cairnos.n
     { name: "https://gw.example.net/admin", responseStatus: 500, transferSize: 0, duration: 10 },
     // Failed third-party domains (default checked)
     { name: "https://api.example.net/v1/data", responseStatus: 503, transferSize: 0, duration: 250 },
-    { name: "https://auth.example.com/token", responseStatus: 0, transferSize: 0, duration: 150 },
-    { name: "https://slow.example.net/bundle.js", responseStatus: 200, transferSize: 0, duration: 5200 },
+    { name: "https://auth.example.com/token", responseStatus: 403, transferSize: 0, duration: 150 },
+    { name: "https://slow.example.net/bundle.js", responseStatus: 0, transferSize: 0, duration: 5200 },
+    // Fast cross-origin opaque CDN resource (0/0/35ms) -> MUST stay in otherDomains, NOT failedDomains
+    { name: "https://opaque-cdn.example.com/font.woff2", responseStatus: 0, transferSize: 0, duration: 35 },
   ];
 
   // Add 15 healthy third-party domains to verify cap = 12
@@ -106,6 +114,7 @@ test("extractRelatedDomains filters primary host, loopback/LAN, router.cairnos.n
 
   const failedHosts = out.failedDomains.map((d) => d.host).sort();
   assert.deepEqual(failedHosts, ["api.example.net", "auth.example.com", "slow.example.net"]);
+  assert.ok(!failedHosts.includes("opaque-cdn.example.com"), "fast opaque cross-origin resource must NOT be failed");
   assert.ok(out.failedDomains.every((d) => d.defaultChecked === true));
 
   assert.equal(out.otherDomains.length, MAX_OTHER_DOMAINS);
@@ -264,8 +273,8 @@ test("collectRelatedDomainsFlow in normal mode uses page collector and falls bac
     runPageCollector: async () => {
       injectCalls += 1;
       return [
-        { host: "api.example.net", responseStatus: 0, transferSize: 0, duration: 200 },
-        { host: "cdn.example.net", responseStatus: 200, transferSize: 2048, duration: 150 },
+        { host: "api.example.net", responseStatus: 0, transferSize: 0, duration: 4800 },
+        { host: "cdn.example.net", responseStatus: 0, transferSize: 0, duration: 35 },
       ];
     },
     fetchRecentDomains: async () => {
@@ -521,6 +530,26 @@ test("direct-connect anomaly rescue card shows on direct failure/failed-related,
   });
   assert.equal(errorTabOffer.show, true);
 
+  // P2-1 regression: when ALL fixed exit slots are expired/tripped/offline, pickPreferredFixedExitTarget
+  // MUST return null and rescue bar MUST stay hidden (never recommend broken slot)
+  const brokenSlots = [
+    { id: "slot_expired", kind: "slot", label: "Expired-01", expired: true },
+    { id: "slot_tripped", kind: "slot", label: "Tripped-01", pin_tripped: "203.0.113.5" },
+    { id: "slot_offline", kind: "slot", label: "Offline-01", healthy: false },
+  ];
+  assert.equal(
+    pickPreferredFixedExitTarget(brokenSlots, { slot_id: "slot_expired", bound: true, online: true }),
+    null,
+  );
+  const brokenOffer = evaluateDirectRescueOffer({
+    host: "app.example.org",
+    inspectResult: { ok: true, decision: "direct", available_targets: brokenSlots },
+    tabAnomaly: { host: "app.example.org", reason: "页面直连加载失败或连接重置" },
+    failedDomains: [{ host: "api.example.net" }],
+    role: "admin",
+  });
+  assert.equal(brokenOffer.show, false);
+
   // Clicking 24h temporary rescue -> calls setDomainExit(domains, targetId, { scope: "device", ttlHours: 24 }) + reloadTab
   const written = [];
   const reloadedTabs = [];
@@ -591,6 +620,12 @@ test("static guards: zero manifest permission bloat, Vault zero-injection wiring
   assert.match(bg, /collectRelatedDomainsFlow/);
   assert.match(bg, /isChromeErrorPageUrl/);
   assert.equal((bg.match(/chrome\.scripting\.executeScript\s*\(/g) || []).length, 1);
+  // P1-2 static regression guards: error branch clears slow tracker; non-public URL navigation deletes stale lastTabHosts
+  const errorBranchIdx = bg.indexOf("if (isChromeErrorPageUrl(candidateUrl))");
+  assert.ok(errorBranchIdx > 0);
+  const errorBranchSlice = bg.slice(errorBranchIdx, errorBranchIdx + 1300);
+  assert.match(errorBranchSlice, /clearSlowTracker\(tabId\)/);
+  assert.match(errorBranchSlice, /else if \(changeInfo\.url\)\s*\{\s*lastTabHosts\.delete\(tabId\)/);
 
   const html = readFileSync(join(ROOT, "src/popup/popup.html"), "utf8");
   for (const id of [
@@ -616,6 +651,9 @@ test("static guards: zero manifest permission bloat, Vault zero-injection wiring
   assert.match(html, /永久切出口并刷新/);
 
   const popupJs = readFileSync(join(ROOT, "src/popup/popup.js"), "utf8");
+  // P2-2 static regression guard: global -> device scope downgrade enables applyBtn and renderTargets syncs scopeSelect
+  assert.match(popupJs, /scopeVal\s*!==\s*currentRuleScope/);
+  assert.match(popupJs, /scopeSel\.value\s*=\s*isMember\s*\?\s*"device"\s*:\s*currentRuleScopeForInspect\(res\)/);
   const reloadIdx = popupJs.indexOf('$("reloadBtn").addEventListener');
   assert.ok(reloadIdx > 0);
   const reloadSlice = popupJs.slice(reloadIdx, reloadIdx + 1100);

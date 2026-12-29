@@ -1121,6 +1121,14 @@ async function collectAndRenderRelatedDomains({ force = false } = {}) {
   }
 }
 
+function currentRuleScopeForInspect(res) {
+  const rule = (res && res.matched_rule) || {};
+  if (rule.kind === "domain_slot_rule" && String(rule.scope || "").trim().toLowerCase() === "global") {
+    return "global";
+  }
+  return "device";
+}
+
 function renderTargets(res) {
   const sel = $("targetSelect");
   sel.replaceChildren();
@@ -1137,6 +1145,11 @@ function renderTargets(res) {
     sel.add(new Option(parts.join(" · "), t.id));
   }
   if (normalized.defaultValue) sel.value = normalized.defaultValue;
+  const scopeSel = $("scopeSelect");
+  if (scopeSel) {
+    const isMember = normalizePairingRole(ui.pairing && ui.pairing.role) === "member";
+    scopeSel.value = isMember ? "device" : currentRuleScopeForInspect(res);
+  }
   updateApplyButtonState();
 }
 
@@ -1146,12 +1159,12 @@ function updateApplyButtonState() {
   const extraCount = Math.max(0, getBatchDomainsForSwitch().length - 1);
   const ttlVal = $("ttlSelect") ? Number($("ttlSelect").value) || 0 : 0;
   const scopeVal = $("scopeSelect") ? $("scopeSelect").value : "device";
-  const currentRuleScope = (ui.inspect && ui.inspect.matched_rule && ui.inspect.matched_rule.scope) || "device";
+  const currentRuleScope = currentRuleScopeForInspect(ui.inspect);
   const unchanged = Boolean(val && val === ui.switchCurrentTargetId);
   const optionsChanged =
     extraCount > 0 ||
     ttlVal === 24 ||
-    (scopeVal === "global" && currentRuleScope !== "global");
+    scopeVal !== currentRuleScope;
   $("applyBtn").disabled = !val || (unchanged && !optionsChanged);
 }
 

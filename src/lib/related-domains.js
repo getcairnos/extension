@@ -29,7 +29,9 @@ export function normalizeRelatedHost(rawUrlOrHost, pageHost = "", routerOrigin =
 }
 
 // Identifies failed or timed-out resource timing entries:
-// responseStatus >= 400, responseStatus === 0 && transferSize === 0, or duration > 4000 && transferSize === 0.
+// responseStatus >= 400, or duration > 4000 && transferSize === 0.
+// Under W3C Resource Timing L2, normal cross-origin 200 responses without Timing-Allow-Origin
+// report responseStatus === 0 && transferSize === 0, so zero/zero without timeout is NOT failed.
 export function isFailedResourceEntry(entry) {
   if (!entry || typeof entry !== "object") return false;
   if (entry.failed === true) return true;
@@ -37,7 +39,6 @@ export function isFailedResourceEntry(entry) {
   const transfer = Number(entry.transferSize ?? entry.transfer_size ?? 0);
   const duration = Number(entry.duration ?? 0);
   if (Number.isFinite(status) && status >= 400) return true;
-  if (status === 0 && transfer === 0) return true;
   if (Number.isFinite(duration) && duration > 4000 && transfer === 0) return true;
   return false;
 }
@@ -816,7 +817,7 @@ export function pickPreferredFixedExitTarget(availableTargets = [], exitProfile 
   const profileHealthy = Boolean(profileSrc && profileSrc.bound !== false && profileSrc.online !== false && !profileSrc.drifted);
 
   if (profileSlotId && profileHealthy) {
-    const matched = slots.find((s) => s.id === profileSlotId && !s.pin_tripped && !s.expired);
+    const matched = slots.find((s) => s.id === profileSlotId && !s.pin_tripped && !s.expired && s.healthy !== false);
     if (matched) {
       return { id: matched.id, label: String(matched.label || matched.id).trim() };
     }
@@ -831,11 +832,8 @@ export function pickPreferredFixedExitTarget(availableTargets = [], exitProfile 
     return { id: preferredHealthy.id, label: String(preferredHealthy.label || preferredHealthy.id).trim() };
   }
 
-  if (slots[0]) {
-    return { id: slots[0].id, label: String(slots[0].label || slots[0].id).trim() };
-  }
-
-  if (profileSlotId && profileHealthy) {
+  const profileListedUnhealthy = profileSlotId && slots.some((s) => s.id === profileSlotId);
+  if (profileSlotId && profileHealthy && !profileListedUnhealthy) {
     return { id: profileSlotId, label: profileSlotLabel || profileSlotId };
   }
   return null;
