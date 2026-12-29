@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
- * CairnOS Browser Assistant Dual-Channel CI Gate (Zero External Dependencies)
+ * CairnOS Browser Assistant Single-Edition Pure-White CI Gate (ADR-088, Zero External Dependencies)
  *
  * Checks:
  *   1. Version consistency: manifest.json == package.json == latest.json
- *   2. Strict dual-channel release metadata integrity in latest.json (domestic COS + international R2/GitHub)
+ *   2. Strict single-edition release metadata integrity in latest.json (official 3-source mirrors: cos/r2/github, zero legacy channel/channels)
  *   3. Strict pure-white compliance scan across ALL repository text files including tests (0 violations, self-clean)
  *
  * Usage:
- *   node scripts/ci-check.mjs [--channel domestic|international] [--require-latest]
+ *   node scripts/ci-check.mjs [--require-latest]
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -16,9 +16,9 @@ import { extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const VALID_CHANNELS = new Set(["domestic", "international"]);
-const DOMESTIC_COS_HOST = "cairnos-1251061640.cos.ap-guangzhou.myqcloud.com";
-const INTERNATIONAL_R2_HOST = "dl.cairnos.net";
+const COS_HOST = "cairnos-1251061640.cos.ap-guangzhou.myqcloud.com";
+const R2_HOST = "dl.cairnos.net";
+const GITHUB_HOST = "github.com";
 
 const IGNORED_DIRS = new Set([".git", "node_modules", "dist"]);
 const TEXT_EXTENSIONS = new Set([
@@ -176,23 +176,15 @@ const SYNTHETIC_TEST_PLACEHOLDER_RE = /(?:A{8,}|ABCDEFGHIJ|0{8,}|x{6,}|example|d
 
 function parseArgs(argv) {
   let requireLatest = false;
-  let channel = "domestic";
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--require-latest") {
       requireLatest = true;
-    } else if (a === "--channel" && argv[i + 1]) {
-      channel = String(argv[++i]).trim().toLowerCase();
-    } else if (a.startsWith("--channel=")) {
-      channel = a.slice("--channel=".length).trim().toLowerCase();
     } else {
       throw new Error(`Unknown argument: ${a}`);
     }
   }
-  if (!VALID_CHANNELS.has(channel)) {
-    throw new Error(`Invalid --channel "${channel}" (expected domestic or international)`);
-  }
-  return { requireLatest, channel };
+  return { requireLatest };
 }
 
 function readJson(relPath) {
@@ -249,7 +241,7 @@ function validateSafeHttpsUrl(rawVal, fieldName, allowedHosts, expectedPrefixByH
   }
 }
 
-function checkVersionConsistency(errors, requireLatest, channel) {
+function checkVersionConsistency(errors, requireLatest) {
   let manifest;
   let pkg;
   let latest = null;
@@ -305,110 +297,87 @@ function checkVersionConsistency(errors, requireLatest, channel) {
       errors.push(`latest.json: invalid min_core_version "${minCore}" (expected X.Y.Z)`);
     }
 
-    const downloadPrefixes = {
-      [DOMESTIC_COS_HOST]: `/extension/v${mVer}/`,
-      [INTERNATIONAL_R2_HOST]: `/extension/v${mVer}/`,
-      "github.com": `/getcairnos/extension/releases/download/v${mVer}/`,
-    };
-    const releasePrefixes = {
-      [DOMESTIC_COS_HOST]: "/extension/latest.json",
-      [INTERNATIONAL_R2_HOST]: "/extension/latest.json",
-      "github.com": `/getcairnos/extension/releases/tag/v${mVer}`,
-    };
-
-    // Dual-channel manifest MUST declare both channels.domestic and channels.international.
-    if (!latest.channels || typeof latest.channels !== "object") {
-      errors.push("latest.json: missing required channels object (must declare domestic and international)");
-    } else {
-      if (!latest.channels.domestic || typeof latest.channels.domestic !== "object") {
-        errors.push("latest.json: missing required channels.domestic object");
-      } else {
-        validateSafeHttpsUrl(
-          latest.channels.domestic.download_url,
-          "channels.domestic.download_url",
-          [DOMESTIC_COS_HOST],
-          downloadPrefixes,
-          ".zip",
-          errors,
-        );
-        validateSafeHttpsUrl(
-          latest.channels.domestic.release_url,
-          "channels.domestic.release_url",
-          [DOMESTIC_COS_HOST],
-          releasePrefixes,
-          "",
-          errors,
-        );
-      }
-      if (!latest.channels.international || typeof latest.channels.international !== "object") {
-        errors.push("latest.json: missing required channels.international object");
-      } else {
-        validateSafeHttpsUrl(
-          latest.channels.international.download_url,
-          "channels.international.download_url",
-          [INTERNATIONAL_R2_HOST, "github.com"],
-          downloadPrefixes,
-          ".zip",
-          errors,
-        );
-        validateSafeHttpsUrl(
-          latest.channels.international.release_url,
-          "channels.international.release_url",
-          ["github.com", INTERNATIONAL_R2_HOST],
-          releasePrefixes,
-          "",
-          errors,
-        );
-        if (latest.channels.international.github_release_url) {
-          validateSafeHttpsUrl(
-            latest.channels.international.github_release_url,
-            "channels.international.github_release_url",
-            ["github.com"],
-            downloadPrefixes,
-            ".zip",
-            errors,
-          );
-        }
-      }
+    // ADR-088: Single-edition release only — forbid legacy channel/channels split fields.
+    if ("channel" in latest) {
+      errors.push('latest.json: forbidden legacy field "channel" (ADR-088 single-edition only)');
+    }
+    if ("channels" in latest) {
+      errors.push('latest.json: forbidden legacy field "channels" (use top-level "mirrors" instead)');
+    }
+    if (/\bdual[-_\s]?channel\b/i.test(String(latest.notes || ""))) {
+      errors.push('latest.json: notes must not contain legacy "dual-channel" wording');
     }
 
-    if (channel === "domestic") {
-      if (latest.channel !== "domestic") {
-        errors.push(`latest.json: top-level channel must be "domestic" when checking --channel domestic (got "${latest.channel}")`);
-      }
-      validateSafeHttpsUrl(
-        latest.download_url,
-        "download_url",
-        [DOMESTIC_COS_HOST],
-        downloadPrefixes,
-        ".zip",
-        errors,
-      );
-      validateSafeHttpsUrl(
-        latest.release_url,
-        "release_url",
-        [DOMESTIC_COS_HOST],
-        releasePrefixes,
-        "",
-        errors,
-      );
+    const downloadPrefixes = {
+      [COS_HOST]: `/extension/v${mVer}/`,
+      [R2_HOST]: `/extension/v${mVer}/`,
+      [GITHUB_HOST]: `/getcairnos/extension/releases/download/v${mVer}/`,
+    };
+    const releasePrefixes = {
+      [COS_HOST]: "/extension/latest.json",
+      [R2_HOST]: "/extension/latest.json",
+      [GITHUB_HOST]: `/getcairnos/extension/releases/tag/v${mVer}`,
+    };
+
+    validateSafeHttpsUrl(
+      latest.download_url,
+      "download_url",
+      [COS_HOST, R2_HOST, GITHUB_HOST],
+      downloadPrefixes,
+      ".zip",
+      errors,
+    );
+    validateSafeHttpsUrl(
+      latest.release_url,
+      "release_url",
+      [GITHUB_HOST, COS_HOST, R2_HOST],
+      releasePrefixes,
+      "",
+      errors,
+    );
+
+    // ADR-088: Official 3-source mirrors (cos + r2 + github) pointing to the exact same ZIP asset.
+    if (!latest.mirrors || typeof latest.mirrors !== "object" || Array.isArray(latest.mirrors)) {
+      errors.push("latest.json: missing required mirrors object (must declare cos, r2, and github)");
     } else {
       validateSafeHttpsUrl(
-        latest.download_url,
-        "download_url",
-        [DOMESTIC_COS_HOST, INTERNATIONAL_R2_HOST, "github.com"],
+        latest.mirrors.cos,
+        "mirrors.cos",
+        [COS_HOST],
         downloadPrefixes,
         ".zip",
         errors,
       );
       validateSafeHttpsUrl(
-        latest.release_url,
-        "release_url",
-        [DOMESTIC_COS_HOST, INTERNATIONAL_R2_HOST, "github.com"],
-        releasePrefixes,
-        "",
+        latest.mirrors.r2,
+        "mirrors.r2",
+        [R2_HOST],
+        downloadPrefixes,
+        ".zip",
         errors,
       );
+      validateSafeHttpsUrl(
+        latest.mirrors.github,
+        "mirrors.github",
+        [GITHUB_HOST],
+        downloadPrefixes,
+        ".zip",
+        errors,
+      );
+
+      const mirrorLeaves = ["cos", "r2", "github"]
+        .map((k) => {
+          try {
+            const p = new URL(String(latest.mirrors[k] || "")).pathname;
+            return p.slice(p.lastIndexOf("/") + 1);
+          } catch {
+            return "";
+          }
+        })
+        .filter(Boolean);
+      if (mirrorLeaves.length === 3 && new Set(mirrorLeaves).size !== 1) {
+        errors.push(`latest.json: mirrors (cos/r2/github) must point to the exact same ZIP filename (got ${mirrorLeaves.join(", ")})`);
+      }
     }
 
     const sha = String(latest.sha256 || "").trim();
@@ -444,7 +413,7 @@ function collectTextFiles(dir = ROOT, out = []) {
   return out;
 }
 
-function runPureWhiteScan(errors, channel) {
+function runPureWhiteScan(errors) {
   const files = collectTextFiles(ROOT);
   for (const f of files) {
     const text = readFileSync(f.full, "utf8");
@@ -457,12 +426,12 @@ function runPureWhiteScan(errors, channel) {
           if (isTestFile && rule.allowTestPlaceholder && SYNTHETIC_TEST_PLACEHOLDER_RE.test(m[0])) {
             continue;
           }
-          errors.push(`[${channel}] Pure-white compliance violation in ${f.rel}: rule "${rule.name}" matched "${m[0]}"`);
+          errors.push(`Pure-white compliance violation in ${f.rel}: rule "${rule.name}" matched "${m[0]}"`);
         }
       } else {
         const m = text.match(rule.re);
         if (m) {
-          errors.push(`[${channel}] Pure-white compliance violation in ${f.rel}: rule "${rule.name}" matched "${m[0]}"`);
+          errors.push(`Pure-white compliance violation in ${f.rel}: rule "${rule.name}" matched "${m[0]}"`);
         }
       }
     }
@@ -471,13 +440,13 @@ function runPureWhiteScan(errors, channel) {
 }
 
 function main() {
-  const { requireLatest, channel } = parseArgs(process.argv.slice(2));
+  const { requireLatest } = parseArgs(process.argv.slice(2));
   const errors = [];
-  const res = checkVersionConsistency(errors, requireLatest, channel);
-  const scannedCount = runPureWhiteScan(errors, channel);
+  const res = checkVersionConsistency(errors, requireLatest);
+  const scannedCount = runPureWhiteScan(errors);
 
   if (errors.length > 0) {
-    console.error(`[ci-check:${channel}] FAIL (${errors.length} issue(s)):`);
+    console.error(`[ci-check] FAIL (${errors.length} issue(s)):`);
     for (const e of errors) {
       console.error(`  - ${e}`);
     }
@@ -485,10 +454,10 @@ function main() {
   }
 
   const verSummary = res && res.checkedLatest
-    ? `version=${res.version} (manifest.json == package.json == latest.json)`
+    ? `version=${res.version} (manifest.json == package.json == latest.json), mirrors=cos+r2+github`
     : `version=${res ? res.version : "unknown"} (manifest.json == package.json)`;
   console.log(
-    `[ci-check:${channel}] PASS: ${verSummary}, pure-white scan=${scannedCount} file(s), 0 violations.`,
+    `[ci-check] PASS: ${verSummary}, pure-white scan=${scannedCount} file(s), 0 violations.`,
   );
 }
 

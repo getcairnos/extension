@@ -26,8 +26,8 @@ jobs:
       - name: Run unit tests
         run: npm test
 
-      - name: Run version consistency & pure-white compliance check
-        run: node scripts/ci-check.mjs
+      - name: Run version consistency & single-edition pure-white compliance check
+        run: node scripts/ci-check.mjs --require-latest
 
-      - name: Dry-run pure-white release packager
+      - name: Dry-run single-edition pure-white release packager
         run: node scripts/pack-release.mjs --out "${RUNNER_TEMP}/ext-pack-check"

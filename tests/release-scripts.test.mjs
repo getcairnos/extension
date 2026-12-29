@@ -19,11 +19,13 @@ import {
 import {
   buildCwsManifestJson,
   packRelease,
+  parseArgs as parsePackArgs,
   validateManifestPermissions,
 } from "../scripts/pack-release.mjs";
 
 const ROOT_DIR = fileURLToPath(new URL("..", import.meta.url));
 const CHECK_SCRIPT = fileURLToPath(new URL("../scripts/check-or-bump-version.mjs", import.meta.url));
+const CI_CHECK_SCRIPT = fileURLToPath(new URL("../scripts/ci-check.mjs", import.meta.url));
 const PACK_SCRIPT = fileURLToPath(new URL("../scripts/pack-release.mjs", import.meta.url));
 
 function git(cwd, args) {
@@ -185,7 +187,7 @@ test("pack-release --cws strips manifest key in temp stage, emits *-cws.zip, and
       [PACK_SCRIPT, "--cws", "--out", outDir],
       { cwd: ROOT_DIR, encoding: "utf8" },
     );
-    assert.match(cliOut, /\[pack-release:cws(?::domestic|:international)?\] OK/);
+    assert.match(cliOut, /\[pack-release:cws\] OK/);
 
     const expectedZipName = `cairn-browser-assistant-v${repoManifestParsed.version}-cws.zip`;
     const zipBuf = readFileSync(join(outDir, expectedZipName));
@@ -225,22 +227,46 @@ test("pack-release --cws strips manifest key in temp stage, emits *-cws.zip, and
   }
 });
 
-test("pack-release supports --channel domestic (COS mirror) and --channel international (GitHub + R2)", () => {
-  const domOut = mkdtempSync(join(tmpdir(), "ext-dom-out-"));
-  const intlOut = mkdtempSync(join(tmpdir(), "ext-intl-out-"));
+test("ADR-088: pack-release and ci-check enforce single-edition pure-white release with 3-source mirrors (cos/r2/github)", () => {
+  const outA = mkdtempSync(join(tmpdir(), "ext-single-a-"));
+  const outB = mkdtempSync(join(tmpdir(), "ext-single-b-"));
   try {
-    const domRes = packRelease({ rootDir: ROOT_DIR, outDir: domOut, channel: "domestic", notes: "domestic test" });
-    assert.equal(domRes.channel, "domestic");
-    assert.match(domRes.latest.download_url, /^https:\/\/cairnos-1251061640\.cos\.ap-guangzhou\.myqcloud\.com\/extension\/v\d+\.\d+\.\d+\//);
-    assert.doesNotMatch(JSON.stringify(domRes.latest), new RegExp("cairn-" + "test", "i"));
+    const resA = packRelease({ rootDir: ROOT_DIR, outDir: outA, notes: "single-edition test" });
+    const resB = packRelease({ rootDir: ROOT_DIR, outDir: outB, notes: "single-edition test" });
 
-    const intlRes = packRelease({ rootDir: ROOT_DIR, outDir: intlOut, channel: "international", notes: "intl test" });
-    assert.equal(intlRes.channel, "international");
-    assert.match(intlRes.latest.download_url, /^https:\/\/github\.com\/getcairnos\/extension\/releases\/download\/v\d+\.\d+\.\d+\//);
-    assert.match(intlRes.latest.channels.international.download_url, /^https:\/\/dl\.cairnos\.net\/extension\/v\d+\.\d+\.\d+\//);
-    assert.equal(domRes.sha256, intlRes.sha256, "deterministic pure-white ZIP hash must match across channels");
+    assert.equal(resA.sha256, resB.sha256, "deterministic pure-white ZIP hash must be reproducible");
+    assert.equal("channel" in resA.latest, false, "latest.json must not declare legacy channel");
+    assert.equal("channels" in resA.latest, false, "latest.json must not declare legacy channels");
+    assert.doesNotMatch(JSON.stringify(resA.latest), new RegExp("cairn-" + "test|dual-channel", "i"));
+
+    assert.match(resA.latest.download_url, /^https:\/\/cairnos-1251061640\.cos\.ap-guangzhou\.myqcloud\.com\/extension\/v\d+\.\d+\.\d+\/cairn-browser-assistant-v\d+\.\d+\.\d+\.zip$/);
+    assert.equal(resA.latest.mirrors.cos, resA.latest.download_url);
+    assert.match(resA.latest.mirrors.r2, /^https:\/\/dl\.cairnos\.net\/extension\/v\d+\.\d+\.\d+\/cairn-browser-assistant-v\d+\.\d+\.\d+\.zip$/);
+    assert.ok(
+      resA.latest.mirrors.github.startsWith("https://github.com/getcairnos/extension/releases/download/v") &&
+        resA.latest.mirrors.github.endsWith(`/${resA.zipName}`),
+      `mirrors.github must point to official GitHub release asset ${resA.zipName}`,
+    );
+    assert.ok(
+      resA.latest.release_url.startsWith("https://github.com/getcairnos/extension/releases/tag/v"),
+      "release_url must point to official GitHub release tag",
+    );
+
+    // Legacy --channel CLI flag is removed on both pack-release.mjs and ci-check.mjs
+    assert.throws(() => parsePackArgs(["--channel", "domestic"]), /Unknown argument: --channel/);
+    assert.throws(
+      () => execFileSync(process.execPath, [CI_CHECK_SCRIPT, "--channel", "domestic"], { cwd: ROOT_DIR, stdio: "pipe" }),
+      (err) => err && err.status !== 0,
+    );
+
+    // Single-edition ci-check passes cleanly on repository root
+    const ciOut = execFileSync(process.execPath, [CI_CHECK_SCRIPT, "--require-latest"], {
+      cwd: ROOT_DIR,
+      encoding: "utf8",
+    });
+    assert.match(ciOut, /\[ci-check\] PASS:.*mirrors=cos\+r2\+github.*0 violations/);
   } finally {
-    rmSync(domOut, { recursive: true, force: true });
-    rmSync(intlOut, { recursive: true, force: true });
+    rmSync(outA, { recursive: true, force: true });
+    rmSync(outB, { recursive: true, force: true });
   }
 });

@@ -1,22 +1,15 @@
 {
   "version": "4.5.7",
   "min_core_version": "1.0.0",
-  "channel": "domestic",
   "download_url": "https://cairnos-1251061640.cos.ap-guangzhou.myqcloud.com/extension/v4.5.7/cairn-browser-assistant-v4.5.7.zip",
   "sha256": "ac68479a8a5321682f9254e0f948bc5ad475cdb5419ea4fb9f7abc168f81a101",
   "size_bytes": 169493,
   "updated_at": "2026-12-29T11:16:33.994Z",
-  "release_url": "https://cairnos-1251061640.cos.ap-guangzhou.myqcloud.com/extension/latest.json",
-  "channels": {
-    "domestic": {
-      "download_url": "https://cairnos-1251061640.cos.ap-guangzhou.myqcloud.com/extension/v4.5.7/cairn-browser-assistant-v4.5.7.zip",
-      "release_url": "https://cairnos-1251061640.cos.ap-guangzhou.myqcloud.com/extension/latest.json"
-    },
-    "international": {
-      "download_url": "https://dl.cairnos.net/extension/v4.5.7/cairn-browser-assistant-v4.5.7.zip",
-      "github_release_url": "https://github.com/getcairnos/extension/releases/download/v4.5.7/cairn-browser-assistant-v4.5.7.zip",
-      "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.5.7"
-    }
+  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.5.7",
+  "mirrors": {
+    "cos": "https://cairnos-1251061640.cos.ap-guangzhou.myqcloud.com/extension/v4.5.7/cairn-browser-assistant-v4.5.7.zip",
+    "r2": "https://dl.cairnos.net/extension/v4.5.7/cairn-browser-assistant-v4.5.7.zip",
+    "github": "https://github.com/getcairnos/extension/releases/download/v4.5.7/cairn-browser-assistant-v4.5.7.zip"
   },
-  "notes": "Pure-white dual-channel release with dynamic router protected-list sync, OEM branding inheritance, and optional privacy/management permissions."
+  "notes": "Pure-white single-edition release with dynamic router protected-list sync, OEM branding inheritance, and optional privacy/management permissions."
 }

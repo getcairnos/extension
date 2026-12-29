@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Pure-white dual-channel reproducible release packager for CairnOS Browser Assistant.
+// Pure-white single-edition reproducible release packager for CairnOS Browser Assistant (ADR-088).
 // Zero external dependencies; writes POSIX forward-slash ZIP archives deterministically.
 //
 // Usage:
-//   node scripts/pack-release.mjs [--channel domestic|international] [--out <dir>] [--notes <text>] [--cws]
+//   node scripts/pack-release.mjs [--out <dir>] [--notes <text>] [--cws]
 
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -14,9 +14,8 @@ import { deflateRawSync } from "node:zlib";
 
 const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const REPO_SLUG = "getcairnos/extension";
-const DOMESTIC_COS_BASE = "https://cairnos-1251061640.cos.ap-guangzhou.myqcloud.com/extension";
-const INTERNATIONAL_R2_BASE = "https://dl.cairnos.net/extension";
-const VALID_CHANNELS = new Set(["domestic", "international"]);
+const COS_BASE = "https://cairnos-1251061640.cos.ap-guangzhou.myqcloud.com/extension";
+const R2_BASE = "https://dl.cairnos.net/extension";
 
 const FORBIDDEN_MANIFEST_PERMISSIONS = new Set([
   "declarativeNetRequest",
@@ -197,35 +196,24 @@ export function buildCwsManifestJson(rawManifestText) {
   return `${JSON.stringify(cwsManifest, null, 2)}\n`;
 }
 
-export function buildLatestManifest({ version, zipName, sha256, sizeBytes, notes = "", channel = "domestic" }) {
-  if (!VALID_CHANNELS.has(channel)) {
-    throw new Error(`Invalid channel "${channel}" (expected domestic or international)`);
-  }
-  const domesticDownloadUrl = `${DOMESTIC_COS_BASE}/v${version}/${zipName}`;
-  const domesticReleaseUrl = `${DOMESTIC_COS_BASE}/latest.json`;
-  const r2DownloadUrl = `${INTERNATIONAL_R2_BASE}/v${version}/${zipName}`;
+export function buildLatestManifest({ version, zipName, sha256, sizeBytes, notes = "" }) {
+  const cosDownloadUrl = `${COS_BASE}/v${version}/${zipName}`;
+  const r2DownloadUrl = `${R2_BASE}/v${version}/${zipName}`;
   const ghDownloadUrl = `https://github.com/${REPO_SLUG}/releases/download/v${version}/${zipName}`;
   const ghReleaseUrl = `https://github.com/${REPO_SLUG}/releases/tag/v${version}`;
 
   return {
     version,
     min_core_version: "1.0.0",
-    channel,
-    download_url: channel === "domestic" ? domesticDownloadUrl : ghDownloadUrl,
+    download_url: cosDownloadUrl,
     sha256,
     size_bytes: sizeBytes,
     updated_at: new Date().toISOString(),
-    release_url: channel === "domestic" ? domesticReleaseUrl : ghReleaseUrl,
-    channels: {
-      domestic: {
-        download_url: domesticDownloadUrl,
-        release_url: domesticReleaseUrl,
-      },
-      international: {
-        download_url: r2DownloadUrl,
-        github_release_url: ghDownloadUrl,
-        release_url: ghReleaseUrl,
-      },
+    release_url: ghReleaseUrl,
+    mirrors: {
+      cos: cosDownloadUrl,
+      r2: r2DownloadUrl,
+      github: ghDownloadUrl,
     },
     notes,
   };
@@ -322,9 +310,8 @@ function buildZip(files) {
 export function parseArgs(argv) {
   const opts = {
     outDir: join(ROOT, "dist"),
-    notes: "Pure-white dual-channel release with dynamic router protected-list sync, OEM branding inheritance, and optional privacy/management permissions.",
+    notes: "Pure-white single-edition release with dynamic router protected-list sync, OEM branding inheritance, and optional privacy/management permissions.",
     cws: false,
-    channel: "domestic",
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -336,18 +323,11 @@ export function parseArgs(argv) {
       opts.notes = argv[++i];
     } else if (a.startsWith("--notes=")) {
       opts.notes = a.slice("--notes=".length);
-    } else if (a === "--channel" && argv[i + 1]) {
-      opts.channel = String(argv[++i]).trim().toLowerCase();
-    } else if (a.startsWith("--channel=")) {
-      opts.channel = a.slice("--channel=".length).trim().toLowerCase();
     } else if (a === "--cws") {
       opts.cws = true;
     } else {
       throw new Error(`Unknown argument: ${a}`);
     }
-  }
-  if (!VALID_CHANNELS.has(opts.channel)) {
-    throw new Error(`Invalid --channel "${opts.channel}" (expected domestic or international)`);
   }
   return opts;
 }
@@ -357,11 +337,7 @@ export function packRelease({
   outDir = join(ROOT, "dist"),
   notes = "",
   cws = false,
-  channel = "domestic",
 } = {}) {
-  if (!VALID_CHANNELS.has(channel)) {
-    throw new Error(`Invalid channel "${channel}" (expected domestic or international)`);
-  }
   const manifestRaw = readFileSync(join(rootDir, "manifest.json"), "utf8");
   const manifest = JSON.parse(manifestRaw);
   const pkg = JSON.parse(readFileSync(join(rootDir, "package.json"), "utf8"));
@@ -422,16 +398,16 @@ export function packRelease({
     if (cws) {
       const sumsPath = join(outDir, "SHA256SUMS-cws.txt");
       writeFileSync(sumsPath, `${sha256}  ${zipName}\n`, "utf8");
-      return { version, channel, cws: true, fileCount: files.length, zipName, zipPath, sha256, sizeBytes, sumsPath };
+      return { version, cws: true, fileCount: files.length, zipName, zipPath, sha256, sizeBytes, sumsPath };
     }
 
     const sumsPath = join(outDir, "SHA256SUMS.txt");
     writeFileSync(sumsPath, `${sha256}  ${zipName}\n`, "utf8");
 
-    const latest = buildLatestManifest({ version, zipName, sha256, sizeBytes, notes, channel });
+    const latest = buildLatestManifest({ version, zipName, sha256, sizeBytes, notes });
     const latestPath = join(outDir, "latest.json");
     writeFileSync(latestPath, `${JSON.stringify(latest, null, 2)}\n`, "utf8");
-    return { version, channel, cws: false, fileCount: files.length, zipName, zipPath, sha256, sizeBytes, sumsPath, latestPath, latest };
+    return { version, cws: false, fileCount: files.length, zipName, zipPath, sha256, sizeBytes, sumsPath, latestPath, latest };
   } finally {
     if (stageDir) {
       rmSync(stageDir, { recursive: true, force: true });
@@ -446,10 +422,9 @@ function main() {
     outDir: opts.outDir,
     notes: opts.notes,
     cws: opts.cws,
-    channel: opts.channel,
   });
 
-  const tag = res.cws ? `pack-release:cws:${res.channel}` : `pack-release:${res.channel}`;
+  const tag = res.cws ? "pack-release:cws" : "pack-release";
   console.log(`[${tag}] OK v${res.version} (${res.fileCount} files, ${res.sizeBytes} bytes)`);
   console.log(`[${tag}] zip   : ${res.zipPath}`);
   console.log(`[${tag}] sha256: ${res.sha256}`);

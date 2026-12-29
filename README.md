@@ -39,19 +39,17 @@ Chromium 内核浏览器（Chrome / Edge）Manifest V3 轻量化安全哨兵扩�
 | 可选权限（按需申请） | `management` | 仅在用户主动开启「第三方插件权限维度洁净度检测」时申请，用于按扩展权限维度检查并一键禁用冲突插件 |
 | 可选主机权限（按需申请） | `http://*/*`, `https://*/*` | 安装时不授予任何网站权限；仅在配对时按需申请所填路由器来源，或在开启自动浮层提示时按需授权 |
 
-## 测试、合规门禁与双轨打包
+## 测试、合规门禁与单版本打包
 
 ```bash
 # 1. 运行全量自动化单测（含安全门禁、OEM 白牌 XSS 过滤与权限校验）
 npm test
 
-# 2. 运行双轨纯白合规与版本一致性校验
-node scripts/ci-check.mjs --channel domestic
-node scripts/ci-check.mjs --channel international
+# 2. 运行单一严格纯白合规与版本一致性校验（校验三源镜像 mirrors: cos/r2/github）
+node scripts/ci-check.mjs --require-latest
 
-# 3. 双轨打包发布产物（默认输出至 dist/，可指定 --out <目录>）
-node scripts/pack-release.mjs --channel domestic
-node scripts/pack-release.mjs --channel international
+# 3. 单版本打包发布产物（默认输出至 dist/，可指定 --out <目录>）
+node scripts/pack-release.mjs
 
 # 4. 生成 Chrome Web Store 上架包（自动剥离 manifest.key）
 node scripts/pack-release.mjs --cws
