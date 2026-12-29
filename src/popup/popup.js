@@ -439,41 +439,7 @@ if ($("inheritPairBtn")) {
             statusEl.hidden = false;
           }
           if (res.pairing) ui.pairing = res.pairing;
-          await function scheduleActiveTabRefresh(delayMs = 250) {
-  if (activeTabRefreshTimer) clearTimeout(activeTabRefreshTimer);
-  activeTabRefreshTimer = setTimeout(async () => {
-    activeTabRefreshTimer = null;
-    if (!ui.pairing || ui.authState === "invalid") return;
-    try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab) return;
-      ui.tab = tab;
-      renderVaultPanel();
-      await loadRoute({ keepReceipt: false });
-    } catch {
-      /* ignore transient tab switch errors */
-    }
-  }, delayMs);
-}
-
-if (typeof chrome !== "undefined" && chrome.tabs) {
-  if (chrome.tabs.onActivated && typeof chrome.tabs.onActivated.addListener === "function") {
-    chrome.tabs.onActivated.addListener(() => {
-      if (ui.pairing) scheduleActiveTabRefresh(250);
-    });
-  }
-  if (chrome.tabs.onUpdated && typeof chrome.tabs.onUpdated.addListener === "function") {
-    chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-      if (!ui.pairing || !changeInfo) return;
-      if (!changeInfo.url && changeInfo.status !== "complete") return;
-      const isCurrentActive = Boolean((tab && tab.active) || (ui.tab && tabId === ui.tab.id));
-      if (!isCurrentActive) return;
-      scheduleActiveTabRefresh(250);
-    });
-  }
-}
-
-start();
+          await start();
           if (statusEl) statusEl.hidden = true;
         }
       })
@@ -591,41 +557,7 @@ $("pairForm").addEventListener("submit", (ev) => {
         role: normalizePairingRole(res.role),
       });
       $("codeInput").value = "";
-      await function scheduleActiveTabRefresh(delayMs = 250) {
-  if (activeTabRefreshTimer) clearTimeout(activeTabRefreshTimer);
-  activeTabRefreshTimer = setTimeout(async () => {
-    activeTabRefreshTimer = null;
-    if (!ui.pairing || ui.authState === "invalid") return;
-    try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab) return;
-      ui.tab = tab;
-      renderVaultPanel();
-      await loadRoute({ keepReceipt: false });
-    } catch {
-      /* ignore transient tab switch errors */
-    }
-  }, delayMs);
-}
-
-if (typeof chrome !== "undefined" && chrome.tabs) {
-  if (chrome.tabs.onActivated && typeof chrome.tabs.onActivated.addListener === "function") {
-    chrome.tabs.onActivated.addListener(() => {
-      if (ui.pairing) scheduleActiveTabRefresh(250);
-    });
-  }
-  if (chrome.tabs.onUpdated && typeof chrome.tabs.onUpdated.addListener === "function") {
-    chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-      if (!ui.pairing || !changeInfo) return;
-      if (!changeInfo.url && changeInfo.status !== "complete") return;
-      const isCurrentActive = Boolean((tab && tab.active) || (ui.tab && tabId === ui.tab.id));
-      if (!isCurrentActive) return;
-      scheduleActiveTabRefresh(250);
-    });
-  }
-}
-
-start();
+      await start();
     })
     .catch((err) => setError("pairError", (err && err.message) || "配对失败，请重试"))
     .finally(() => busy(btn, false));
@@ -781,6 +713,7 @@ function renderLocalPageView() {
   ui.consistency = null;
   const localData = buildLocalPageCardData(ui.tab);
   renderPurityCard(localData, null, null);
+  recomputePurityUI();
 }
 
 $("copyExitIpBtn").addEventListener("click", () => {
@@ -1580,41 +1513,7 @@ async function handleAuthError(err) {
     if (healed && healed.ok && healed.pairing) {
       ui.pairing = healed.pairing;
       ui.authState = "connected";
-      await function scheduleActiveTabRefresh(delayMs = 250) {
-  if (activeTabRefreshTimer) clearTimeout(activeTabRefreshTimer);
-  activeTabRefreshTimer = setTimeout(async () => {
-    activeTabRefreshTimer = null;
-    if (!ui.pairing || ui.authState === "invalid") return;
-    try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab) return;
-      ui.tab = tab;
-      renderVaultPanel();
-      await loadRoute({ keepReceipt: false });
-    } catch {
-      /* ignore transient tab switch errors */
-    }
-  }, delayMs);
-}
-
-if (typeof chrome !== "undefined" && chrome.tabs) {
-  if (chrome.tabs.onActivated && typeof chrome.tabs.onActivated.addListener === "function") {
-    chrome.tabs.onActivated.addListener(() => {
-      if (ui.pairing) scheduleActiveTabRefresh(250);
-    });
-  }
-  if (chrome.tabs.onUpdated && typeof chrome.tabs.onUpdated.addListener === "function") {
-    chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-      if (!ui.pairing || !changeInfo) return;
-      if (!changeInfo.url && changeInfo.status !== "complete") return;
-      const isCurrentActive = Boolean((tab && tab.active) || (ui.tab && tabId === ui.tab.id));
-      if (!isCurrentActive) return;
-      scheduleActiveTabRefresh(250);
-    });
-  }
-}
-
-start();
+      await start();
       return true;
     }
     renderHeaderStatus(ui.pairing, "invalid");
@@ -1661,7 +1560,6 @@ async function loadRoute({ keepReceipt = false, fromRetry = false } = {}) {
   ui.host = inspectableHost(ui.tab && ui.tab.url, ui.pairing.routerOrigin);
   if (!ui.host) {
     renderLocalPageView();
-    recomputePurityUI();
     return;
   }
   showState(`正在查询 ${ui.host} 的出口…`);
@@ -1734,41 +1632,7 @@ if (chrome.storage && chrome.storage.onChanged) {
       if (next && next.routerOrigin && next.token) {
         if (next.token !== curToken || next.routerOrigin !== curOrigin) {
           ui.pairing = next;
-          function scheduleActiveTabRefresh(delayMs = 250) {
-  if (activeTabRefreshTimer) clearTimeout(activeTabRefreshTimer);
-  activeTabRefreshTimer = setTimeout(async () => {
-    activeTabRefreshTimer = null;
-    if (!ui.pairing || ui.authState === "invalid") return;
-    try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab) return;
-      ui.tab = tab;
-      renderVaultPanel();
-      await loadRoute({ keepReceipt: false });
-    } catch {
-      /* ignore transient tab switch errors */
-    }
-  }, delayMs);
-}
-
-if (typeof chrome !== "undefined" && chrome.tabs) {
-  if (chrome.tabs.onActivated && typeof chrome.tabs.onActivated.addListener === "function") {
-    chrome.tabs.onActivated.addListener(() => {
-      if (ui.pairing) scheduleActiveTabRefresh(250);
-    });
-  }
-  if (chrome.tabs.onUpdated && typeof chrome.tabs.onUpdated.addListener === "function") {
-    chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-      if (!ui.pairing || !changeInfo) return;
-      if (!changeInfo.url && changeInfo.status !== "complete") return;
-      const isCurrentActive = Boolean((tab && tab.active) || (ui.tab && tabId === ui.tab.id));
-      if (!isCurrentActive) return;
-      scheduleActiveTabRefresh(250);
-    });
-  }
-}
-
-start();
+          start();
         }
       } else if (ui.pairing && !next) {
         ui.pairing = null;
@@ -1817,41 +1681,7 @@ async function start() {
     if (isPendingPairActive(pending)) {
       const check = await chrome.runtime.sendMessage({ type: "check-pending-pair" }).catch(() => null);
       if (check && check.pairing && check.pairing.token) {
-        return function scheduleActiveTabRefresh(delayMs = 250) {
-  if (activeTabRefreshTimer) clearTimeout(activeTabRefreshTimer);
-  activeTabRefreshTimer = setTimeout(async () => {
-    activeTabRefreshTimer = null;
-    if (!ui.pairing || ui.authState === "invalid") return;
-    try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab) return;
-      ui.tab = tab;
-      renderVaultPanel();
-      await loadRoute({ keepReceipt: false });
-    } catch {
-      /* ignore transient tab switch errors */
-    }
-  }, delayMs);
-}
-
-if (typeof chrome !== "undefined" && chrome.tabs) {
-  if (chrome.tabs.onActivated && typeof chrome.tabs.onActivated.addListener === "function") {
-    chrome.tabs.onActivated.addListener(() => {
-      if (ui.pairing) scheduleActiveTabRefresh(250);
-    });
-  }
-  if (chrome.tabs.onUpdated && typeof chrome.tabs.onUpdated.addListener === "function") {
-    chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-      if (!ui.pairing || !changeInfo) return;
-      if (!changeInfo.url && changeInfo.status !== "complete") return;
-      const isCurrentActive = Boolean((tab && tab.active) || (ui.tab && tabId === ui.tab.id));
-      if (!isCurrentActive) return;
-      scheduleActiveTabRefresh(250);
-    });
-  }
-}
-
-start();
+        return start();
       }
       if (check && !isPendingPairActive(check.pending)) {
         renderPendingPairState(null);

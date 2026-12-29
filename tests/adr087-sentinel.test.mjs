@@ -322,6 +322,12 @@ test("ADR-087 review fixes: forceProfile clears stale cache (no fake green), sit
   assert.match(popupJs, /function recomputePurityUI\(/);
   assert.match(popupJs, /chrome\.tabs\.onActivated\.addListener/);
   assert.match(popupJs, /chrome\.tabs\.onUpdated\.addListener/);
+  assert.equal((popupJs.match(/function scheduleActiveTabRefresh/g) || []).length, 1);
+  assert.equal((popupJs.match(/chrome\.tabs\.onActivated\.addListener\(/g) || []).length, 1);
+  assert.equal((popupJs.match(/chrome\.tabs\.onUpdated\.addListener\(/g) || []).length, 1);
+  assert.equal(/\b(?:await|return)\s+function\s+scheduleActiveTabRefresh/.test(popupJs), false);
+  const localViewSlice = popupJs.slice(popupJs.indexOf("function renderLocalPageView()"), popupJs.indexOf("function renderLocalPageView()") + 260);
+  assert.match(localViewSlice, /recomputePurityUI\(\)/);
 
   const popupHtml = readFileSync(join(ROOT, "src/popup/popup.html"), "utf8");
   assert.match(popupHtml, /id="vaultEnableToggle"[^>]*class="vault-switch-input"/);
