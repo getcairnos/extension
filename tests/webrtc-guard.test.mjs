@@ -192,12 +192,46 @@ test("kernel-locked WebRTC validation enforces zero-false-green session isolatio
     normalizeKernelWebRTCLock({ webrtc_kernel_locked: true }).verified,
     false,
   );
-  // Wrong policy value -> rejected
+  // Wrong, missing, or empty policy value -> strictly rejected (P1-1 zero-false-green)
   assert.equal(
     normalizeKernelWebRTCLock({
       webrtc_kernel_locked: true,
       isolated_vault_session: true,
       webrtc_policy: "default",
+    }).verified,
+    false,
+  );
+  assert.equal(
+    normalizeKernelWebRTCLock({
+      webrtc_kernel_locked: true,
+      isolated_vault_session: true,
+    }).verified,
+    false,
+  );
+  assert.equal(
+    normalizeKernelWebRTCLock({
+      webrtc_kernel_locked: true,
+      isolated_vault_session: true,
+      webrtc_policy: "",
+    }).verified,
+    false,
+  );
+  // Explicit isolated_vault_session: false vetoes immediately even with non-empty vault_id (P2-1)
+  assert.equal(
+    normalizeKernelWebRTCLock({
+      webrtc_kernel_locked: true,
+      webrtc_policy: "disable_non_proxied_udp",
+      isolated_vault_session: false,
+      vault_id: "vault-us-1",
+    }).verified,
+    false,
+  );
+  assert.equal(
+    normalizeKernelWebRTCLock({
+      webrtc_kernel_locked: true,
+      webrtc_policy: "disable_non_proxied_udp",
+      isolatedVaultSession: false,
+      vaultId: "vault-us-1",
     }).verified,
     false,
   );

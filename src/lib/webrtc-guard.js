@@ -41,8 +41,9 @@ const UNVERIFIED_KERNEL_LOCK = Object.freeze({
 // THIS browser session was launched with --force-webrtc-ip-handling-policy=disable_non_proxied_udp.
 // Zero-false-green invariants:
 //   1. Requires explicit boolean webrtc_kernel_locked === true.
-//   2. If webrtc_policy is provided, it MUST equal "disable_non_proxied_udp".
-//   3. Requires explicit session-isolation proof (isolated_vault_session === true, non-empty vault_id,
+//   2. Requires explicit webrtc_policy === "disable_non_proxied_udp" (missing/empty is rejected).
+//   3. Explicit isolated_vault_session === false vetoes immediately (even with non-empty vault_id);
+//      requires explicit session-isolation proof (isolated_vault_session === true, non-empty vault_id,
 //      or OS-wide policy_scope === "browser_policy") so an ordinary daily browser on the same PC
 //      never inherits a false green from a sibling vault window.
 //   4. If payload carries instance_id / vault_instance_id and expectedInstanceId is known, they MUST match.
@@ -56,7 +57,11 @@ export function normalizeKernelWebRTCLock(raw, { expectedInstanceId = "" } = {})
   }
 
   const rawPolicy = String(raw.webrtc_policy ?? raw.webrtcPolicy ?? raw.policyValue ?? "").trim();
-  if (rawPolicy && !isWebRTCPolicyProtected(rawPolicy)) {
+  if (!isWebRTCPolicyProtected(rawPolicy)) {
+    return { ...UNVERIFIED_KERNEL_LOCK };
+  }
+
+  if (raw.isolated_vault_session === false || raw.isolatedVaultSession === false) {
     return { ...UNVERIFIED_KERNEL_LOCK };
   }
 
@@ -82,7 +87,7 @@ export function normalizeKernelWebRTCLock(raw, { expectedInstanceId = "" } = {})
   return {
     locked: true,
     verified: true,
-    policyValue: rawPolicy || WEBRTC_PROTECTED_POLICY,
+    policyValue: rawPolicy,
     source: String(raw.source || "isolated_vault_kernel").trim() || "isolated_vault_kernel",
     vaultId,
     vaultName,
