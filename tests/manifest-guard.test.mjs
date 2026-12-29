@@ -51,6 +51,32 @@ test("display names follow the product naming spec", () => {
   assert.equal(manifest.action.default_title, DISPLAY_NAME);
 });
 
+test("toolbar action.default_icon omits 128 and all PNG icon assets match exact declared dimensions", () => {
+  assert.deepEqual(Object.keys(manifest.action.default_icon).sort((a, b) => Number(a) - Number(b)), ["16", "32", "48"]);
+  assert.equal(
+    manifest.action.default_icon["128"],
+    undefined,
+    "action.default_icon must NOT include 128 so high-DPI toolbars always use transparent 92%-bleed toolbar icons",
+  );
+  assert.deepEqual(Object.keys(manifest.icons).sort((a, b) => Number(a) - Number(b)), ["16", "32", "48", "128"]);
+
+  const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  for (const [sizeKey, relPath] of Object.entries(manifest.icons)) {
+    const expected = Number(sizeKey);
+    const buf = readFileSync(join(ROOT, relPath));
+    assert.ok(buf.length >= 24, `${relPath} is too small to be a valid PNG`);
+    assert.ok(buf.subarray(0, 8).equals(PNG_SIG), `${relPath} must have a valid PNG signature`);
+    assert.equal(buf.subarray(12, 16).toString("ascii"), "IHDR", `${relPath} must start with IHDR chunk`);
+    const width = buf.readUInt32BE(16);
+    const height = buf.readUInt32BE(20);
+    assert.equal(width, expected, `${relPath} width must be ${expected}px (got ${width})`);
+    assert.equal(height, expected, `${relPath} height must be ${expected}px (got ${height})`);
+    if (expected <= 48) {
+      assert.equal(manifest.action.default_icon[sizeKey], relPath, `action.default_icon[${sizeKey}] must match icons[${sizeKey}]`);
+    }
+  }
+});
+
 test("install requests no site access and keeps privacy/management as optional permissions", () => {
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/, "manifest version must follow MAJOR.MINOR.PATCH");
   const verParts = manifest.version.split(".").map(Number);
