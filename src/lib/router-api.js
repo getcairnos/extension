@@ -7,6 +7,7 @@ import {
   BRANDING_CACHE_KEY,
   INSTANCE_ID_KEY,
   LAST_ROUTER_ORIGIN_KEY,
+  LAST_SYNCED_ROUTER_THEME_KEY,
   PAIRING_STORAGE_KEY,
 } from "./storage-keys.js";
 
@@ -95,6 +96,7 @@ export async function savePairing(p) {
 
 export async function forgetPairing() {
   await chrome.storage.local.remove([CONFIG_KEY, BRANDING_CACHE_KEY]);
+  await chrome.storage.local.remove(LAST_SYNCED_ROUTER_THEME_KEY).catch(() => {});
 }
 
 export async function loadLastRouterOrigin() {

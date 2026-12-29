@@ -22,6 +22,7 @@ export const HANDSHAKE_CACHE_KEY = "router:handshake";
 
 // Preferences & OEM branding
 export const THEME_PREF_KEY = "cairn_theme_v1";
+export const LAST_SYNCED_ROUTER_THEME_KEY = "cairn_last_synced_router_theme_v1";
 export const BRANDING_CACHE_KEY = "cairn_branding_v1";
 export const BRANDING_PROBE_MISS_KEY = "cairn_branding_probe_miss_v1";
 export const WEBRTC_GUARD_PREF_KEY = "webrtc:guard_pref";

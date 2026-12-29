@@ -10,6 +10,7 @@ import {
   compareLanguageAndLocale,
   evaluateEnvSelfCheck,
   normalizeSelfCheckProfile,
+  resolveEffectiveSelfCheckProfile,
 } from "../src/lib/env-selfcheck.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -210,6 +211,67 @@ test("pure-white self-check removes all third-party external audit links", () =>
     assert.doesNotMatch(content, /THIRD_PARTY_AUDIT_LINKS|thirdPartyAuditDetails|third-party-audit/i, `${rel} must not retain third-party audit links`);
     assert.doesNotMatch(content, new RegExp("browser" + "leaks\\.com|pixel" + "scan\\.net|ping0\\.cc|scamalytics\\.com", "i"), `${rel} must never reference third-party IP/fingerprint sites`);
   }
+});
+
+test("HIGH-2 & MED-1: forceProfile never falls back to stale cache, and unhealthy/pin-tripped site slot turns exit_ip red", () => {
+  const cached = { ok: true, bound: true, online: true, fixed_residential: true, exit_ip: "198.51.100.42" };
+  assert.equal(resolveEffectiveSelfCheckProfile({ forceProfile: false, freshProfile: null, cachedProfile: cached }), cached);
+  assert.equal(resolveEffectiveSelfCheckProfile({ forceProfile: true, freshProfile: null, cachedProfile: cached }), null);
+  assert.equal(resolveEffectiveSelfCheckProfile({ forceProfile: true, freshProfile: cached, cachedProfile: null }), cached);
+
+  // Site-level independent slot offline -> exit_ip item turns red even when device exit_profile is online
+  const siteSlotOffline = evaluateEnvSelfCheck({
+    pairing: PAIRING,
+    rawProfile: {
+      ok: true,
+      ready: true,
+      bound: true,
+      online: true,
+      fixed_residential: true,
+      exit_ip: "198.51.100.42",
+      country_code: "US",
+      iana_timezone: "America/Los_Angeles",
+    },
+    inspectResult: {
+      ok: true,
+      decision: "slot",
+      slot: { id: "slot-jp-1", label: "JP-Fixed-01", exit_ip: "203.0.113.5", healthy: false },
+    },
+    browserTimeZone: "America/Los_Angeles",
+    browserLanguage: "en-US",
+    browserLocale: "en-US",
+    webrtcPolicyState: { protected: true, permissionGranted: true, policyValue: "disable_non_proxied_udp" },
+  });
+  assert.equal(siteSlotOffline.items[0].status, "error");
+  assert.equal(siteSlotOffline.items[0].shortValue, "出口离线");
+  assert.equal(siteSlotOffline.summary.overallTone, "error");
+
+  // Site-level independent slot pin_tripped -> exit_ip item turns red "出口 IP 漂移"
+  const siteSlotTripped = evaluateEnvSelfCheck({
+    pairing: PAIRING,
+    rawProfile: {
+      ok: true,
+      ready: true,
+      bound: true,
+      online: true,
+      fixed_residential: true,
+      exit_ip: "198.51.100.42",
+      country_code: "US",
+      iana_timezone: "America/Los_Angeles",
+    },
+    inspectResult: {
+      ok: true,
+      decision: "slot",
+      slot: { id: "slot-jp-1", label: "JP-Fixed-01", exit_ip: "203.0.113.9", healthy: true, pin_tripped: "203.0.113.9" },
+    },
+    browserTimeZone: "America/Los_Angeles",
+    browserLanguage: "en-US",
+    browserLocale: "en-US",
+    webrtcPolicyState: { protected: true, permissionGranted: true, policyValue: "disable_non_proxied_udp" },
+  });
+  assert.equal(siteSlotTripped.items[0].status, "error");
+  assert.equal(siteSlotTripped.items[0].shortValue, "出口 IP 漂移");
+  assert.equal(siteSlotTripped.summary.overallTone, "error");
 });
 
 test("ADR-061 Zero-Injection & UI structure static guards for v4.5.0 self-check", () => {

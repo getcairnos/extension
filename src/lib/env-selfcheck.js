@@ -86,7 +86,18 @@ function formatLocationLabel(profile) {
   return parts.join(" · ");
 }
 
-function evaluateExitIpItem(pairing, profile) {
+// When forceProfile is true ("重新体检"), NEVER fall back to stale cached profile so an
+// offline/unreachable router truthfully renders red/error instead of a false green light.
+export function resolveEffectiveSelfCheckProfile({
+  forceProfile = false,
+  freshProfile = null,
+  cachedProfile = null,
+} = {}) {
+  if (freshProfile) return freshProfile;
+  return forceProfile ? null : cachedProfile || null;
+}
+
+function evaluateExitIpItem(pairing, profile, inspectResult = null) {
   if (!pairing || !pairing.routerOrigin) {
     return {
       key: "exit_ip",
@@ -99,6 +110,39 @@ function evaluateExitIpItem(pairing, profile) {
       actionable: null,
     };
   }
+
+  // Site-level independent slot circuit-breaker / outage check (aligned 1:1 with top purity pill).
+  const activeSlot =
+    inspectResult && inspectResult.ok === true && inspectResult.decision === "slot" && inspectResult.slot
+      ? inspectResult.slot
+      : null;
+  if (activeSlot && String(activeSlot.pin_tripped || "").trim()) {
+    const slotLabel = String(activeSlot.label || activeSlot.id || "").trim();
+    return {
+      key: "exit_ip",
+      index: 1,
+      label: "指定固定出口 IP 与归属地",
+      status: "error",
+      shortValue: "出口 IP 漂移",
+      reason: `当前站点命中出口${slotLabel ? `（${slotLabel}）` : ""}已触发防漂移熔断，请先在路由器后台核验线路。`,
+      detail: [activeSlot.exit_ip, slotLabel].filter(Boolean).join(" · ") || "当前站点出口已触发防漂移告警",
+      actionable: null,
+    };
+  }
+  if (activeSlot && activeSlot.healthy === false) {
+    const slotLabel = String(activeSlot.label || activeSlot.id || "").trim();
+    return {
+      key: "exit_ip",
+      index: 1,
+      label: "指定固定出口 IP 与归属地",
+      status: "error",
+      shortValue: "出口离线",
+      reason: `当前站点命中出口${slotLabel ? `（${slotLabel}）` : ""}离线或不可达，请检查路由器线路状态。`,
+      detail: [activeSlot.exit_ip, slotLabel].filter(Boolean).join(" · ") || "当前站点出口离线",
+      actionable: null,
+    };
+  }
+
   if (!profile) {
     return {
       key: "exit_ip",
@@ -492,7 +536,7 @@ export function evaluateEnvSelfCheck({
 } = {}) {
   const profile = normalizeSelfCheckProfile(rawProfile, extStatus);
   const items = [
-    evaluateExitIpItem(pairing, profile),
+    evaluateExitIpItem(pairing, profile, inspectResult),
     evaluateDnsItem(pairing, profile, inspectResult),
     evaluateIpv6Item(pairing, profile),
     evaluateTimezoneItem(profile, browserTimeZone),

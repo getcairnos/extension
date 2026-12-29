@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   applyThemeAttr,
+  LAST_SYNCED_ROUTER_THEME_KEY,
   loadThemePref,
   normalizeThemePref,
   saveThemePref,
@@ -69,7 +70,7 @@ test("loadThemePref and saveThemePref persist cleanly to storage", async () => {
   assert.equal(await loadThemePref(store), "auto");
 });
 
-test("syncThemeFromRouterStatus syncs ui_theme ONLY when ui_theme_explicit === true", async () => {
+test("syncThemeFromRouterStatus deduplicates repeated router polls so user manual theme override is preserved", async () => {
   const mem = new Map();
   const store = {
     async get(key) {
@@ -79,19 +80,41 @@ test("syncThemeFromRouterStatus syncs ui_theme ONLY when ui_theme_explicit === t
       for (const [k, v] of Object.entries(obj)) mem.set(k, v);
     },
   };
+  // 1. Explicit false is ignored
   const ignored = await syncThemeFromRouterStatus({ ui_theme: "dark", ui_theme_explicit: false }, store);
   assert.equal(ignored.applied, false);
   assert.equal(mem.has(THEME_PREF_KEY), false);
 
+  // 2. First explicit router theme ("dark") syncs and records cairn_last_synced_router_theme_v1
   const appliedDark = await syncThemeFromRouterStatus({ ui_theme: "dark", ui_theme_explicit: true }, store);
   assert.equal(appliedDark.applied, true);
   assert.equal(appliedDark.mode, "dark");
   assert.equal(mem.get(THEME_PREF_KEY), "dark");
+  assert.equal(mem.get(LAST_SYNCED_ROUTER_THEME_KEY), "dark");
 
+  // 3. User manually overrides local theme to "light"
+  await saveThemePref("light", store);
+  assert.equal(mem.get(THEME_PREF_KEY), "light");
+
+  // 4. Repeated 30s router poll still reporting "dark" MUST NOT overwrite user's manual "light" choice!
+  const repeatedPoll = await syncThemeFromRouterStatus({ ui_theme: "dark", ui_theme_explicit: true }, store);
+  assert.equal(repeatedPoll.applied, false);
+  assert.equal(repeatedPoll.unchanged, true);
+  assert.equal(mem.get(THEME_PREF_KEY), "light");
+
+  // 5. Router genuinely changes to "system" (-> "auto") -> extension follows and updates baseline
   const appliedSys = await syncThemeFromRouterStatus({ ui_theme: "system", ui_theme_explicit: true }, store);
   assert.equal(appliedSys.applied, true);
   assert.equal(appliedSys.mode, "auto");
   assert.equal(mem.get(THEME_PREF_KEY), "auto");
+  assert.equal(mem.get(LAST_SYNCED_ROUTER_THEME_KEY), "auto");
+
+  // 6. Router genuinely changes back to "light" -> extension follows
+  const appliedLight = await syncThemeFromRouterStatus({ ui_theme: "light", ui_theme_explicit: true }, store);
+  assert.equal(appliedLight.applied, true);
+  assert.equal(appliedLight.mode, "light");
+  assert.equal(mem.get(THEME_PREF_KEY), "light");
+  assert.equal(mem.get(LAST_SYNCED_ROUTER_THEME_KEY), "light");
 });
 
 test("all extension HTML surfaces load theme-init.js synchronously in <head> before stylesheets", () => {

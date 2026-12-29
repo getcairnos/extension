@@ -7,9 +7,14 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import { buildContextMenuSpecs } from "../src/lib/context-menu.js";
-import { evaluateEnvSelfCheck } from "../src/lib/env-selfcheck.js";
+import { evaluateEnvSelfCheck, resolveEffectiveSelfCheckProfile } from "../src/lib/env-selfcheck.js";
 import { resolveUnifiedPurityStatus } from "../src/lib/popup-view.js";
-import { syncThemeFromRouterStatus, THEME_PREF_KEY } from "../src/lib/theme-pref.js";
+import {
+  LAST_SYNCED_ROUTER_THEME_KEY,
+  saveThemePref,
+  syncThemeFromRouterStatus,
+  THEME_PREF_KEY,
+} from "../src/lib/theme-pref.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PAIRING = { routerOrigin: "http://router.cairnos.net", token: "ext-tok-sentinel" };
@@ -250,4 +255,79 @@ test("ADR-087: cross-client ui_theme syncs when ui_theme_explicit=true and prese
     assert.match(code, /syncThemeFromRouterStatus/, `${rel} must wire cross-client ui_theme sync`);
     assert.match(code, /ui_theme_explicit/, `${rel} must check ui_theme_explicit`);
   }
+
+  // HIGH-1 dedup: user manually switches to light while router stays dark -> subsequent poll must NOT revert
+  await saveThemePref("light", store);
+  assert.equal(mem.get(THEME_PREF_KEY), "light");
+  assert.equal(mem.get(LAST_SYNCED_ROUTER_THEME_KEY), "dark");
+  const repeatDark = await syncThemeFromRouterStatus({ ui_theme: "dark", ui_theme_explicit: true }, store);
+  assert.equal(repeatDark.applied, false);
+  assert.equal(mem.get(THEME_PREF_KEY), "light");
+
+  // When router genuinely changes to auto -> extension follows
+  const routerChanged = await syncThemeFromRouterStatus({ ui_theme: "auto", ui_theme_explicit: true }, store);
+  assert.equal(routerChanged.applied, true);
+  assert.equal(mem.get(THEME_PREF_KEY), "auto");
+  assert.equal(mem.get(LAST_SYNCED_ROUTER_THEME_KEY), "auto");
+});
+
+// ---------- 5. Adversarial Review Regression Guards (HIGH-2, MED-1, MED-2) ----------
+
+test("ADR-087 review fixes: forceProfile clears stale cache (no fake green), site-slot outage aligns top+item, tab listeners & vault switch CSS", () => {
+  // HIGH-2: forceProfile=true + null fresh profile -> null effective profile -> red top badge + red exit item
+  const staleProfile = { ok: true, ready: true, bound: true, online: true, fixed_residential: true, exit_ip: "198.51.100.42" };
+  const effective = resolveEffectiveSelfCheckProfile({ forceProfile: true, freshProfile: null, cachedProfile: staleProfile });
+  assert.equal(effective, null);
+  const failedCheck = evaluateEnvSelfCheck({ pairing: PAIRING, rawProfile: effective });
+  const failedHeader = resolveUnifiedPurityStatus({
+    pairing: PAIRING,
+    cardData: { viewMode: "overseas", statusTone: "ok", isLocked: true },
+    exitProfile: effective,
+    envSelfCheck: failedCheck,
+  });
+  assert.equal(failedCheck.items[0].status, "error");
+  assert.equal(failedHeader.tone, "error");
+  assert.notEqual(failedHeader.tone, "ok");
+
+  // MED-1: site-level independent slot offline -> both top pill and item #1 agree error
+  const siteOfflineInspect = {
+    ok: true,
+    decision: "slot",
+    slot: { id: "slot-alt", label: "Alt-Exit", exit_ip: "203.0.113.7", healthy: false, pinned: true },
+  };
+  const siteCheck = evaluateEnvSelfCheck({
+    pairing: PAIRING,
+    rawProfile: staleProfile,
+    inspectResult: siteOfflineInspect,
+    browserTimeZone: "UTC",
+    browserLanguage: "en-US",
+    browserLocale: "en-US",
+    webrtcPolicyState: { protected: true, permissionGranted: true, policyValue: "disable_non_proxied_udp" },
+  });
+  const siteHeader = resolveUnifiedPurityStatus({
+    pairing: PAIRING,
+    cardData: { viewMode: "overseas", statusTone: "ok", isLocked: true },
+    exitProfile: staleProfile,
+    envSelfCheck: siteCheck,
+    inspectResult: siteOfflineInspect,
+  });
+  assert.equal(siteCheck.items[0].status, "error");
+  assert.equal(siteHeader.tone, "error");
+  assert.equal(siteHeader.text, "固定出口离线");
+
+  // Static guards for popup.js / popup.html / popup.css
+  const popupJs = readFileSync(join(ROOT, "src/popup/popup.js"), "utf8");
+  assert.match(popupJs, /fallbackProfile\s*=\s*forceProfile\s*\?\s*null/);
+  assert.match(popupJs, /ui\.lastRawExitProfile\s*=\s*null/);
+  assert.match(popupJs, /function recomputePurityUI\(/);
+  assert.match(popupJs, /chrome\.tabs\.onActivated\.addListener/);
+  assert.match(popupJs, /chrome\.tabs\.onUpdated\.addListener/);
+
+  const popupHtml = readFileSync(join(ROOT, "src/popup/popup.html"), "utf8");
+  assert.match(popupHtml, /id="vaultEnableToggle"[^>]*class="vault-switch-input"/);
+  assert.doesNotMatch(popupHtml, /feature-hub-toggle/);
+
+  const popupCss = readFileSync(join(ROOT, "src/popup/popup.css"), "utf8");
+  assert.match(popupCss, /\.vault-switch-input\s*\{/);
+  assert.match(popupCss, /\.vault-switch-input:checked::after\s*\{/);
 });
