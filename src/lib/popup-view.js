@@ -118,12 +118,12 @@ export function resolveUnifiedPurityStatus({
       return { tone: "ok", text: `本地直连 · ${summary.passCount}/${summary.total} 绿灯`, exitHealthy: true };
     }
     if (viewMode === "local") {
-      return { tone: "ok", text: `${summary.passCount}/${summary.total} 绿灯`, exitHealthy: true };
+      return { tone: "ok", text: `${summary.passCount}/${summary.total} · 全部就绪`, exitHealthy: true };
     }
     if (cardData && cardData.isLocked) {
       return { tone: "ok", text: `固定出口 · ${summary.passCount}/${summary.total} 绿灯`, exitHealthy: true };
     }
-    return { tone: "ok", text: `安全出口在线 · ${summary.passCount}/${summary.total}`, exitHealthy: true };
+    return { tone: "ok", text: `${summary.passCount}/${summary.total} · 全部就绪`, exitHealthy: true };
   }
 
   // 5. While 6-item self-check is still in flight (summary === null), never prematurely show green

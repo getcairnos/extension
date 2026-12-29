@@ -53,7 +53,7 @@ import {
   recordAndEvaluateExit,
 } from "./lib/exit-history.js";
 import { inspectableHost, jumpURL, summarizeSlowResources } from "./lib/host.js";
-import { tryAutoInheritLocalPairing, trySilentReinheritOn401 } from "./lib/local-pairing.js";
+import { probeKernelWebRTCLock, tryAutoInheritLocalPairing, trySilentReinheritOn401 } from "./lib/local-pairing.js";
 import { effectiveMuteState, loadNotifPrefs, NOTIF_PREF_KEY, shouldShowNotifBadge } from "./lib/notif-prefs.js";
 import {
   clearPendingPair,
@@ -964,9 +964,15 @@ async function fetchRouteDetailsCardData(host, { pairing = null, force = true, n
     readWebRTCProtectionState().catch(() => null),
   ]);
   const offline = !preflight && !inspectRes;
-  const webrtcStatus = webrtcPolicy && webrtcPolicy.protected
-    ? resolveEffectiveWebRTCStatus(null, webrtcPolicy)
-    : null;
+  let webrtcStatus = null;
+  if (webrtcPolicy && webrtcPolicy.protected) {
+    webrtcStatus = resolveEffectiveWebRTCStatus(null, webrtcPolicy);
+  } else if (!(webrtcPolicy && webrtcPolicy.permissionGranted)) {
+    const kernelLock = await probeKernelWebRTCLock({ timeoutMs: 350 }).catch(() => null);
+    if (kernelLock && kernelLock.verified && kernelLock.locked) {
+      webrtcStatus = resolveEffectiveWebRTCStatus(null, webrtcPolicy, kernelLock);
+    }
+  }
   return {
     ...buildRouteDetailsCardData({
       host: domain,
@@ -2024,9 +2030,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           probeRes = null;
         }
       }
+      const kernelLock =
+        !(policyState && policyState.permissionGranted) && !(probeRes && probeRes.leaked)
+          ? await probeKernelWebRTCLock({ timeoutMs: 350 }).catch(() => null)
+          : null;
       sendResponse({
         ok: true,
-        webrtcStatus: probeRes ? resolveEffectiveWebRTCStatus(probeRes, policyState) : null,
+        webrtcStatus: resolveEffectiveWebRTCStatus(probeRes, policyState, kernelLock),
       });
     })();
     return true;

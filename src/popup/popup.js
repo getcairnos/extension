@@ -38,6 +38,7 @@ import {
 import {
   executeInheritPairing,
   LOCAL_DESKTOP_HELPER_ORIGIN,
+  probeKernelWebRTCLock,
   probeLocalDesktopPairing,
   tryAutoInheritLocalPairing,
   trySilentReinheritOn401,
@@ -134,6 +135,7 @@ const ui = {
   lastRawExitProfile: null,
   webrtcPolicyState: null,
   webrtcProbeResult: null,
+  webrtcKernelLock: null,
   envSelfCheck: null,
   envSelfCheckSeq: 0,
   branding: { ...DEFAULT_BRANDING },
@@ -1374,6 +1376,7 @@ function recomputePurityUI() {
     browserLocale: getLocalBrowserLocale(),
     webrtcPolicyState: ui.webrtcPolicyState,
     webrtcProbeResult: ui.webrtcProbeResult,
+    webrtcKernelLock: ui.webrtcKernelLock,
     checkedAt: Date.now(),
   });
   ui.envSelfCheck = result;
@@ -1412,13 +1415,24 @@ async function runEnvSelfCheck({ forceProfile = false } = {}) {
     }
 
     let webrtcProbeResult = null;
+    let webrtcKernelLock = null;
     if (!webrtcPolicyState || !webrtcPolicyState.protected) {
-      webrtcProbeResult = await withSoftTimeout(runLocalWebRTCProbe(), 250, null);
+      const [probeRes, kernelRes] = await Promise.all([
+        withSoftTimeout(runLocalWebRTCProbe(), 250, null),
+        webrtcPolicyState && webrtcPolicyState.permissionGranted
+          ? Promise.resolve(null)
+          : withSoftTimeout(probeKernelWebRTCLock({ timeoutMs: 450 }), 500, null),
+      ]);
       if (seq !== ui.envSelfCheckSeq) return null;
+      webrtcProbeResult = probeRes;
+      webrtcKernelLock = kernelRes;
     }
 
     ui.webrtcPolicyState = webrtcPolicyState;
     ui.webrtcProbeResult = webrtcProbeResult;
+    ui.webrtcKernelLock = webrtcKernelLock;
+    const effectiveWebRTC = resolveEffectiveWebRTCStatus(webrtcProbeResult, webrtcPolicyState, webrtcKernelLock);
+    if (effectiveWebRTC) ui.webrtcStatus = effectiveWebRTC;
 
     const effectiveRawProfile = resolveEffectiveSelfCheckProfile({
       forceProfile,
@@ -1443,6 +1457,7 @@ async function runEnvSelfCheck({ forceProfile = false } = {}) {
       browserLocale: getLocalBrowserLocale(),
       webrtcPolicyState,
       webrtcProbeResult,
+      webrtcKernelLock,
       checkedAt: Date.now(),
     });
 

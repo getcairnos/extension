@@ -21,6 +21,7 @@ import {
 export { isDeviceIpMismatch403, isReinheritableAuthError };
 import { formatReadableError } from "./readable-text.js";
 import { REINHERIT_401_COOLDOWN_KEY } from "./storage-keys.js";
+import { normalizeKernelWebRTCLock, readManagedKernelWebRTCLock } from "./webrtc-guard.js";
 
 export const LOCAL_DESKTOP_HELPER_ORIGIN = "http://127.0.0.1:18618";
 export { REINHERIT_401_COOLDOWN_KEY };
@@ -60,14 +61,22 @@ export function normalizeSafeLocalRouterOrigin(raw) {
 
 // probeLocalDesktopPairing silently detects whether a same-machine Desktop Assistant is running
 // and already paired to a Cairn router. Never throws.
+// When instanceId is provided, passes ?instance_id=<id> so Desktop Helper can return per-profile
+// verified isolated-vault kernel hardening signals (e.g. webrtc_kernel_locked + isolated_vault_session)
+// without leaking green status to ordinary daily browsers on the same machine.
 export async function probeLocalDesktopPairing({
   timeoutMs = LOCAL_PAIRING_PROBE_TIMEOUT_MS,
   fetchImpl = fetch,
+  instanceId = "",
 } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), Math.max(200, Math.min(2500, Number(timeoutMs) || 900)));
+  const cleanId = String(instanceId || "").trim();
+  const statusUrl = cleanId
+    ? `${LOCAL_DESKTOP_HELPER_ORIGIN}/api/local/status?instance_id=${encodeURIComponent(cleanId)}`
+    : `${LOCAL_DESKTOP_HELPER_ORIGIN}/api/local/status`;
   try {
-    const resp = await fetchImpl(`${LOCAL_DESKTOP_HELPER_ORIGIN}/api/local/status`, {
+    const resp = await fetchImpl(statusUrl, {
       method: "GET",
       headers: { Accept: "application/json", "X-Cairn-Client": "browser" },
       credentials: "omit",
@@ -79,6 +88,10 @@ export async function probeLocalDesktopPairing({
     if (!data || data.ok === false) return { available: false, paired: false };
     const routerOrigin = normalizeSafeLocalRouterOrigin(data.router_origin || data.routerOrigin);
     const paired = Boolean((data.paired ?? Boolean(routerOrigin)) && routerOrigin);
+    const kernelWebRTCLock = normalizeKernelWebRTCLock(
+      { ...data, source: "desktop_local_status" },
+      { expectedInstanceId: cleanId },
+    );
     return {
       available: true,
       paired,
@@ -86,12 +99,53 @@ export async function probeLocalDesktopPairing({
       deviceName: String(data.device_name || data.client_name || "").trim(),
       helperVersion: String(data.version || "").trim(),
       supportsInheritPairing: Boolean(data.supports_inherit_pairing ?? true),
+      webrtcKernelLocked: kernelWebRTCLock.locked,
+      webrtcPolicy: kernelWebRTCLock.policyValue,
+      isolatedVaultSession: Boolean(data.isolated_vault_session === true || kernelWebRTCLock.vaultId),
+      vaultId: kernelWebRTCLock.vaultId,
+      vaultName: kernelWebRTCLock.vaultName,
+      kernelWebRTCLock,
     };
   } catch {
     return { available: false, paired: false };
   } finally {
     clearTimeout(timer);
   }
+}
+
+// probeKernelWebRTCLock checks verified isolated-vault kernel WebRTC lock status with zero new
+// manifest permissions:
+//   1. chrome.storage.managed (instant local check if enterprise/managed policy present)
+//   2. Local Desktop Helper GET http://127.0.0.1:18618/api/local/status?instance_id=<id>
+// Ordinary daily browsers receive verified=false (zero false green). Never throws.
+export async function probeKernelWebRTCLock({
+  timeoutMs = 450,
+  fetchImpl = fetch,
+  managedStorage,
+  getInstanceIdFn = getOrCreateInstanceId,
+} = {}) {
+  let instanceId = "";
+  if (typeof getInstanceIdFn === "function") {
+    try {
+      instanceId = String((await getInstanceIdFn()) || "").trim();
+    } catch {
+      instanceId = "";
+    }
+  }
+
+  const managedLock = await readManagedKernelWebRTCLock({
+    managedStorage,
+    expectedInstanceId: instanceId,
+  });
+  if (managedLock.verified && managedLock.locked) {
+    return managedLock;
+  }
+
+  const probe = await probeLocalDesktopPairing({ timeoutMs, fetchImpl, instanceId });
+  if (probe && probe.available && probe.kernelWebRTCLock && probe.kernelWebRTCLock.verified && probe.kernelWebRTCLock.locked) {
+    return probe.kernelWebRTCLock;
+  }
+  return normalizeKernelWebRTCLock(null);
 }
 
 // executeInheritPairing triggers Desktop Assistant tray confirmation and claims a fresh,

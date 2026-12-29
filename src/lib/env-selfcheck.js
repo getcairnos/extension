@@ -12,6 +12,7 @@ import {
   getLocalBrowserLocale,
   getLocalBrowserTimeZone,
 } from "./env-evaluator.js";
+import { normalizeKernelWebRTCLock } from "./webrtc-guard.js";
 
 export {
   compareLanguageAndLocale,
@@ -453,10 +454,11 @@ function evaluateLanguageItem(browserLanguage, browserLocale, profile = null) {
   };
 }
 
-function evaluateWebRTCItem(webrtcPolicyState, webrtcProbeResult) {
+function evaluateWebRTCItem(webrtcPolicyState, webrtcProbeResult, webrtcKernelLock = null) {
   const policy = webrtcPolicyState && typeof webrtcPolicyState === "object" ? webrtcPolicyState : null;
   const probe = webrtcProbeResult && typeof webrtcProbeResult === "object" ? webrtcProbeResult : null;
 
+  // 1. Highest source of truth: optional chrome.privacy permission granted and locked.
   if (policy && policy.protected) {
     return {
       key: "webrtc",
@@ -483,6 +485,7 @@ function evaluateWebRTCItem(webrtcPolicyState, webrtcProbeResult) {
     };
   }
 
+  // 2. Empirical local ICE leak ALWAYS overrides any external hint (fail-closed, zero false green).
   if (probe && probe.leaked) {
     return {
       key: "webrtc",
@@ -496,6 +499,7 @@ function evaluateWebRTCItem(webrtcPolicyState, webrtcProbeResult) {
     };
   }
 
+  // 3. If chrome.privacy IS granted and explicitly reports unprotected, trust live Chrome API.
   if (policy && policy.permissionGranted) {
     return {
       key: "webrtc",
@@ -509,6 +513,23 @@ function evaluateWebRTCItem(webrtcPolicyState, webrtcProbeResult) {
     };
   }
 
+  // 4. Without optional privacy permission: ONLY mark green when verified isolated-vault kernel lock
+  //    confirms --force-webrtc-ip-handling-policy=disable_non_proxied_udp on THIS browser session.
+  const kernel = normalizeKernelWebRTCLock(webrtcKernelLock);
+  if (kernel.verified && kernel.locked) {
+    return {
+      key: "webrtc",
+      index: 6,
+      label: "WebRTC 防泄露",
+      status: "ok",
+      shortValue: "内核级锁死 · 零泄露",
+      reason: "",
+      detail: "隔离安全舱启动参数已锁死 --force-webrtc-ip-handling-policy=disable_non_proxied_udp（零泄露）",
+      actionable: null,
+    };
+  }
+
+  // 5. Ordinary browser or unverified session without privacy permission: stay honest yellow.
   return {
     key: "webrtc",
     index: 6,
@@ -532,6 +553,7 @@ export function evaluateEnvSelfCheck({
   browserLocale = getLocalBrowserLocale(),
   webrtcPolicyState = null,
   webrtcProbeResult = null,
+  webrtcKernelLock = null,
   checkedAt = Date.now(),
 } = {}) {
   const profile = normalizeSelfCheckProfile(rawProfile, extStatus);
@@ -541,7 +563,7 @@ export function evaluateEnvSelfCheck({
     evaluateIpv6Item(pairing, profile),
     evaluateTimezoneItem(profile, browserTimeZone),
     evaluateLanguageItem(browserLanguage, browserLocale, profile),
-    evaluateWebRTCItem(webrtcPolicyState, webrtcProbeResult),
+    evaluateWebRTCItem(webrtcPolicyState, webrtcProbeResult, webrtcKernelLock),
   ];
 
   let passCount = 0;

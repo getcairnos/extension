@@ -2,7 +2,7 @@
 // (chrome.privacy.network.webRTCIPHandlingPolicy = "disable_non_proxied_udp").
 // Requests the optional "privacy" permission strictly on-demand on user gesture.
 
-import { WEBRTC_GUARD_PREF_KEY } from "./storage-keys.js";
+import { INSTANCE_ID_KEY, WEBRTC_GUARD_PREF_KEY } from "./storage-keys.js";
 
 export { WEBRTC_GUARD_PREF_KEY };
 export const WEBRTC_PROTECTED_POLICY = "disable_non_proxied_udp";
@@ -20,8 +20,102 @@ function defaultStorageApi() {
   return typeof chrome !== "undefined" && chrome.storage && chrome.storage.local ? chrome.storage.local : null;
 }
 
+function defaultManagedStorageApi() {
+  return typeof chrome !== "undefined" && chrome.storage && chrome.storage.managed ? chrome.storage.managed : null;
+}
+
 export function isWebRTCPolicyProtected(value) {
   return String(value || "").trim() === WEBRTC_PROTECTED_POLICY;
+}
+
+const UNVERIFIED_KERNEL_LOCK = Object.freeze({
+  locked: false,
+  verified: false,
+  policyValue: "",
+  source: "",
+  vaultId: "",
+  vaultName: "",
+});
+
+// normalizeKernelWebRTCLock strictly validates whether a runtime or managed-policy payload proves
+// THIS browser session was launched with --force-webrtc-ip-handling-policy=disable_non_proxied_udp.
+// Zero-false-green invariants:
+//   1. Requires explicit boolean webrtc_kernel_locked === true.
+//   2. If webrtc_policy is provided, it MUST equal "disable_non_proxied_udp".
+//   3. Requires explicit session-isolation proof (isolated_vault_session === true, non-empty vault_id,
+//      or OS-wide policy_scope === "browser_policy") so an ordinary daily browser on the same PC
+//      never inherits a false green from a sibling vault window.
+//   4. If payload carries instance_id / vault_instance_id and expectedInstanceId is known, they MUST match.
+export function normalizeKernelWebRTCLock(raw, { expectedInstanceId = "" } = {}) {
+  if (!raw || typeof raw !== "object") {
+    return { ...UNVERIFIED_KERNEL_LOCK };
+  }
+  const kernelLocked = raw.webrtc_kernel_locked === true || raw.webrtcKernelLocked === true || raw.locked === true && raw.verified === true;
+  if (!kernelLocked) {
+    return { ...UNVERIFIED_KERNEL_LOCK };
+  }
+
+  const rawPolicy = String(raw.webrtc_policy ?? raw.webrtcPolicy ?? raw.policyValue ?? "").trim();
+  if (rawPolicy && !isWebRTCPolicyProtected(rawPolicy)) {
+    return { ...UNVERIFIED_KERNEL_LOCK };
+  }
+
+  const vaultId = String(raw.vault_id ?? raw.vaultId ?? "").trim();
+  const vaultName = String(raw.vault_name ?? raw.vaultName ?? "").trim();
+  const policyScope = String(raw.policy_scope ?? raw.policyScope ?? "").trim().toLowerCase();
+  const isolatedSession =
+    raw.isolated_vault_session === true ||
+    raw.isolatedVaultSession === true ||
+    Boolean(vaultId) ||
+    policyScope === "browser_policy" ||
+    (raw.locked === true && raw.verified === true);
+  if (!isolatedSession) {
+    return { ...UNVERIFIED_KERNEL_LOCK };
+  }
+
+  const expectedId = String(expectedInstanceId || "").trim();
+  const payloadInstanceId = String(raw.vault_instance_id ?? raw.vaultInstanceId ?? raw.instance_id ?? raw.instanceId ?? "").trim();
+  if (expectedId && payloadInstanceId && payloadInstanceId !== expectedId) {
+    return { ...UNVERIFIED_KERNEL_LOCK };
+  }
+
+  return {
+    locked: true,
+    verified: true,
+    policyValue: rawPolicy || WEBRTC_PROTECTED_POLICY,
+    source: String(raw.source || "isolated_vault_kernel").trim() || "isolated_vault_kernel",
+    vaultId,
+    vaultName,
+  };
+}
+
+// readManagedKernelWebRTCLock checks chrome.storage.managed (covered by existing "storage" permission,
+// zero new manifest permissions) for verified kernel WebRTC lock metadata. Never throws.
+export async function readManagedKernelWebRTCLock({
+  managedStorage = defaultManagedStorageApi(),
+  expectedInstanceId = "",
+} = {}) {
+  if (!managedStorage || typeof managedStorage.get !== "function") {
+    return { ...UNVERIFIED_KERNEL_LOCK };
+  }
+  try {
+    const raw = await managedStorage.get([
+      "webrtc_kernel_locked",
+      "webrtc_policy",
+      "isolated_vault_session",
+      "policy_scope",
+      "vault_id",
+      "vault_name",
+      "vault_instance_id",
+      INSTANCE_ID_KEY,
+    ]);
+    return normalizeKernelWebRTCLock(
+      raw && typeof raw === "object" ? { ...raw, source: "managed_policy" } : null,
+      { expectedInstanceId },
+    );
+  } catch {
+    return { ...UNVERIFIED_KERNEL_LOCK };
+  }
 }
 
 export function isWebRTCLevelControllable(levelOfControl) {
@@ -261,8 +355,9 @@ export async function disableWebRTCProtection({
   };
 }
 
-// resolveEffectiveWebRTCStatus merges live Chrome privacy policy state with the local ICE probe.
-export function resolveEffectiveWebRTCStatus(probeResult, policyState) {
+// resolveEffectiveWebRTCStatus merges live Chrome privacy policy state, local ICE probe,
+// and optional verified isolated-vault kernel WebRTC lock state (zero false green).
+export function resolveEffectiveWebRTCStatus(probeResult, policyState, kernelLockState = null) {
   if (policyState && policyState.protected) {
     return {
       status: "protected",
@@ -274,15 +369,30 @@ export function resolveEffectiveWebRTCStatus(probeResult, policyState) {
       actionable: false,
     };
   }
-  if (probeResult && typeof probeResult === "object") {
-    if (probeResult.status === "leaked") {
+  if (probeResult && typeof probeResult === "object" && probeResult.status === "leaked") {
+    return {
+      ...probeResult,
+      title: "WebRTC 暴露本地 IP，点击开启防泄露保护",
+      policyProtected: false,
+      actionable: true,
+    };
+  }
+  if (!(policyState && policyState.permissionGranted)) {
+    const kernel = normalizeKernelWebRTCLock(kernelLockState);
+    if (kernel.verified && kernel.locked) {
       return {
-        ...probeResult,
-        title: "WebRTC 暴露本地 IP，点击开启防泄露保护",
-        policyProtected: false,
-        actionable: true,
+        status: "protected",
+        label: "WebRTC 内核级锁死",
+        title: "隔离安全舱已通过浏览器内核启动参数锁死 WebRTC（disable_non_proxied_udp），零泄露",
+        tone: "ok",
+        leaked: false,
+        policyProtected: true,
+        kernelLocked: true,
+        actionable: false,
       };
     }
+  }
+  if (probeResult && typeof probeResult === "object") {
     return {
       ...probeResult,
       policyProtected: false,

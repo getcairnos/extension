@@ -12,6 +12,7 @@ import {
   normalizeSelfCheckProfile,
   resolveEffectiveSelfCheckProfile,
 } from "../src/lib/env-selfcheck.js";
+import { resolveUnifiedPurityStatus } from "../src/lib/popup-view.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PAIRING = { routerOrigin: "http://192.168.123.1", token: "ext-tok-demo" };
@@ -283,4 +284,107 @@ test("ADR-061 Zero-Injection & UI structure static guards for v4.5.0 self-check"
   assert.match(html, /id="purityCard"/);
   assert.match(html, /id="envSelfCheckBtn"/);
   assert.match(html, /id="envSelfCheckList"/);
+});
+
+test("isolated vault kernel-locked WebRTC auto-greens to 6/6 without privacy permission while ordinary browser stays yellow (zero false green)", () => {
+  const baseInput = {
+    pairing: PAIRING,
+    rawProfile: {
+      ok: true,
+      exit_profile: {
+        ready: true,
+        fixed_residential: true,
+        online: true,
+        bound: true,
+        exit_ip: "203.0.113.42",
+        country_code: "US",
+        city: "Los Angeles",
+        iana_timezone: "America/Los_Angeles",
+        slot_label: "US-LA-Res-01",
+      },
+    },
+    browserTimeZone: "America/Los_Angeles",
+    browserLanguage: "en-US",
+    browserLocale: "en-US",
+  };
+
+  // (a) privacy permission granted + policy locked -> green "No Leak · 已锁死" & 6/6
+  const privacyRes = evaluateEnvSelfCheck({
+    ...baseInput,
+    webrtcPolicyState: { permissionGranted: true, protected: true, policyValue: "disable_non_proxied_udp" },
+    webrtcProbeResult: null,
+    webrtcKernelLock: null,
+  });
+  const wPrivacy = privacyRes.items.find((it) => it.key === "webrtc");
+  assert.equal(wPrivacy.status, "ok");
+  assert.equal(wPrivacy.shortValue, "No Leak · 已锁死");
+  assert.equal(wPrivacy.actionable, null);
+  assert.equal(privacyRes.summary.passCount, 6);
+
+  // (b) No privacy permission + ordinary browser (no kernel lock or isolated_vault_session=false) -> yellow "待开启防护" + fix button, 5/6
+  const dailyRes = evaluateEnvSelfCheck({
+    ...baseInput,
+    webrtcPolicyState: { permissionGranted: false, protected: false, policyValue: "" },
+    webrtcProbeResult: { status: "protected", leaked: false },
+    webrtcKernelLock: { webrtc_kernel_locked: true, isolated_vault_session: false },
+  });
+  const wDaily = dailyRes.items.find((it) => it.key === "webrtc");
+  assert.equal(wDaily.status, "warn");
+  assert.equal(wDaily.shortValue, "待开启防护");
+  assert.equal(wDaily.actionable, "fix_webrtc");
+  assert.equal(dailyRes.summary.passCount, 5);
+  assert.equal(dailyRes.summary.warnCount, 1);
+  const dailyTop = resolveUnifiedPurityStatus({
+    pairing: PAIRING,
+    cardData: { viewMode: "overseas", statusTone: "ok", isLocked: false },
+    exitProfile: baseInput.rawProfile,
+    envSelfCheck: dailyRes,
+  });
+  assert.equal(dailyTop.tone, "warn");
+  assert.equal(dailyTop.text, "5/6 · 1 项待优化");
+
+  // (c) No privacy permission + verified isolated vault kernel lock -> auto-green "内核级锁死 · 零泄露", hides fix button, 6/6 · 全部就绪
+  const vaultRes = evaluateEnvSelfCheck({
+    ...baseInput,
+    webrtcPolicyState: { permissionGranted: false, protected: false, policyValue: "" },
+    webrtcProbeResult: { status: "protected", leaked: false },
+    webrtcKernelLock: {
+      webrtc_kernel_locked: true,
+      isolated_vault_session: true,
+      webrtc_policy: "disable_non_proxied_udp",
+      vault_id: "vault-default",
+    },
+  });
+  const wVault = vaultRes.items.find((it) => it.key === "webrtc");
+  assert.equal(wVault.status, "ok");
+  assert.equal(wVault.shortValue, "内核级锁死 · 零泄露");
+  assert.equal(wVault.actionable, null);
+  assert.equal(vaultRes.summary.passCount, 6);
+  assert.equal(vaultRes.summary.warnCount, 0);
+  assert.equal(vaultRes.summary.errorCount, 0);
+  assert.equal(vaultRes.summary.overallTone, "ok");
+  const vaultTop = resolveUnifiedPurityStatus({
+    pairing: PAIRING,
+    cardData: { viewMode: "overseas", statusTone: "ok", isLocked: false },
+    exitProfile: baseInput.rawProfile,
+    envSelfCheck: vaultRes,
+  });
+  assert.equal(vaultTop.tone, "ok");
+  assert.equal(vaultTop.text, "6/6 · 全部就绪");
+
+  // (d) Empirical local ICE leak ALWAYS overrides kernel lock (fail-closed)
+  const leakedEvenWithHint = evaluateEnvSelfCheck({
+    ...baseInput,
+    webrtcPolicyState: { permissionGranted: false, protected: false, policyValue: "" },
+    webrtcProbeResult: { status: "leaked", leaked: true },
+    webrtcKernelLock: {
+      webrtc_kernel_locked: true,
+      isolated_vault_session: true,
+      webrtc_policy: "disable_non_proxied_udp",
+      vault_id: "vault-default",
+    },
+  });
+  const wLeaked = leakedEvenWithHint.items.find((it) => it.key === "webrtc");
+  assert.equal(wLeaked.status, "error");
+  assert.equal(wLeaked.actionable, "fix_webrtc");
 });

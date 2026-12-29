@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { buildRouteDetailsCardData, classifyWebRTCCandidates } from "../src/lib/context-menu.js";
+import { probeKernelWebRTCLock } from "../src/lib/local-pairing.js";
 import {
   disableWebRTCProtection,
   enableWebRTCProtection,
   isWebRTCPolicyProtected,
+  normalizeKernelWebRTCLock,
+  readManagedKernelWebRTCLock,
   readWebRTCProtectionState,
   resolveEffectiveWebRTCStatus,
   WEBRTC_GUARD_PREF_KEY,
@@ -177,4 +180,111 @@ test("resolveEffectiveWebRTCStatus flips leaked pill to green protected pill onc
   const okPill = okCard.securityItems.find((i) => i.key === "webrtc");
   assert.equal(okPill.tone, "ok");
   assert.match(okPill.title, /防泄露/);
+});
+
+test("kernel-locked WebRTC validation enforces zero-false-green session isolation and instance binding", async () => {
+  // Ordinary daily browser (no isolated_vault_session / no vault_id) -> rejected even if flag set
+  assert.equal(
+    normalizeKernelWebRTCLock({ webrtc_kernel_locked: true, isolated_vault_session: false }).verified,
+    false,
+  );
+  assert.equal(
+    normalizeKernelWebRTCLock({ webrtc_kernel_locked: true }).verified,
+    false,
+  );
+  // Wrong policy value -> rejected
+  assert.equal(
+    normalizeKernelWebRTCLock({
+      webrtc_kernel_locked: true,
+      isolated_vault_session: true,
+      webrtc_policy: "default",
+    }).verified,
+    false,
+  );
+  // Mismatched instance_id -> rejected (prevents cross-profile bleed)
+  assert.equal(
+    normalizeKernelWebRTCLock(
+      {
+        webrtc_kernel_locked: true,
+        isolated_vault_session: true,
+        webrtc_policy: "disable_non_proxied_udp",
+        instance_id: "inst-vault-a",
+      },
+      { expectedInstanceId: "inst-daily-b" },
+    ).verified,
+    false,
+  );
+
+  // Verified isolated vault session with matching instance_id -> accepted
+  const okKernel = normalizeKernelWebRTCLock(
+    {
+      webrtc_kernel_locked: true,
+      isolated_vault_session: true,
+      webrtc_policy: "disable_non_proxied_udp",
+      vault_id: "vault-us-1",
+      instance_id: "inst-vault-a",
+    },
+    { expectedInstanceId: "inst-vault-a" },
+  );
+  assert.equal(okKernel.verified, true);
+  assert.equal(okKernel.locked, true);
+  assert.equal(okKernel.vaultId, "vault-us-1");
+
+  // Empirical ICE leak NEVER overridden by kernel lock
+  const leaked = classifyWebRTCCandidates(["candidate:1 1 udp 2122260223 192.168.123.55 54321 typ host"]);
+  const stillLeaked = resolveEffectiveWebRTCStatus(leaked, { permissionGranted: false, protected: false }, okKernel);
+  assert.equal(stillLeaked.status, "leaked");
+  assert.equal(stillLeaked.actionable, true);
+
+  // No leak + no privacy permission + verified kernel lock -> green kernel-locked status
+  const cleanProbe = classifyWebRTCCandidates([]);
+  const kernelGreen = resolveEffectiveWebRTCStatus(cleanProbe, { permissionGranted: false, protected: false }, okKernel);
+  assert.equal(kernelGreen.status, "protected");
+  assert.equal(kernelGreen.tone, "ok");
+  assert.equal(kernelGreen.kernelLocked, true);
+  assert.equal(kernelGreen.actionable, false);
+
+  // probeKernelWebRTCLock queries /api/local/status?instance_id=<id> and verifies isolated vault session
+  let seenUrl = "";
+  const desktopLocked = await probeKernelWebRTCLock({
+    getInstanceIdFn: async () => "inst-vault-a",
+    managedStorage: { async get() { return {}; } },
+    fetchImpl: async (url) => {
+      seenUrl = url;
+      return {
+        ok: true,
+        async json() {
+          return {
+            ok: true,
+            paired: true,
+            router_origin: "http://192.168.123.1",
+            webrtc_kernel_locked: true,
+            isolated_vault_session: true,
+            webrtc_policy: "disable_non_proxied_udp",
+            vault_id: "vault-us-1",
+          };
+        },
+      };
+    },
+  });
+  assert.equal(seenUrl, "http://127.0.0.1:18618/api/local/status?instance_id=inst-vault-a");
+  assert.equal(desktopLocked.verified, true);
+  assert.equal(desktopLocked.locked, true);
+  assert.equal(desktopLocked.source, "desktop_local_status");
+
+  // Managed storage policy fallback (zero extra permissions)
+  const managedLocked = await readManagedKernelWebRTCLock({
+    expectedInstanceId: "inst-vault-a",
+    managedStorage: {
+      async get() {
+        return {
+          webrtc_kernel_locked: true,
+          webrtc_policy: "disable_non_proxied_udp",
+          policy_scope: "browser_policy",
+        };
+      },
+    },
+  });
+  assert.equal(managedLocked.verified, true);
+  assert.equal(managedLocked.source, "managed_policy");
 });
