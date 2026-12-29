@@ -218,7 +218,7 @@ test("ADR-061 Zero-Injection & UI structure static guards for v4.5.0 self-check"
   assert.doesNotMatch(modSrc, /\.innerHTML\s*=/, "env-selfcheck.js must never use innerHTML");
 
   const html = readFileSync(join(ROOT, "src/popup/popup.html"), "utf8");
-  assert.match(html, /id="envSelfCheckCard"/);
+  assert.match(html, /id="purityCard"/);
   assert.match(html, /id="envSelfCheckBtn"/);
   assert.match(html, /id="envSelfCheckList"/);
 });

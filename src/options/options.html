@@ -8,7 +8,6 @@
   <link rel="stylesheet" href="../styles/cairn-tokens.css">
   <link rel="stylesheet" href="options.css">
   <script type="module" src="options.js"></script>
-  <script type="module" src="options-open-api.js"></script>
 </head>
 <body>
   <main class="wrap">
@@ -50,7 +49,7 @@
         </div>
       </div>
       <div id="pairingUnpairedHint" hidden>
-        <p class="hint">当前尚未与局域网 <span data-brand-name>成蹊</span> 路由器配对（默认地址 <code data-brand-lan-domain>cairn.lan</code>），配对表单统一位于工具栏“AI浏览器助手”主面板。</p>
+        <p class="hint">当前尚未与局域网 <span data-brand-name>成蹊</span> 路由器配对（默认地址 <code data-brand-lan-domain>router.cairnos.net</code>），配对表单统一位于工具栏“AI浏览器助手”主面板。</p>
         <div class="tpl-actions" style="margin-top:6px;">
           <button id="optOpenPairBtn" type="button" class="primary">前往主面板配对</button>
         </div>
@@ -64,51 +63,7 @@
       <p id="pairingStatus" class="status" hidden aria-live="polite"></p>
     </section>
 
-    <!-- AI model tier & cost-saving preferences (v4.2.3) -->
-    <section id="aiModelPrefsSection" class="card" aria-labelledby="aiModelPrefsTitle">
-      <div class="row-between">
-        <h2 id="aiModelPrefsTitle">AI 模型分档与省钱策略</h2>
-        <button id="aiModelsRefreshBtn" type="button">拉取路由器模型列表</button>
-      </div>
-      <p class="hint">将轻问答、摘要等轻量任务与网页监控规则生成、改版自愈等重任务分档路由，既提速又省 Token。</p>
-      <p id="aiModelsFetchStatus" class="status" hidden aria-live="polite"></p>
-
-      <div class="model-pref-grid">
-        <div class="model-pref-item">
-          <label class="model-pref-label" for="fastModelSelect">极速省钱档（轻问答 / 摘要 / 快速诊断）</label>
-          <div class="model-pref-controls">
-            <select id="fastModelSelect" class="model-select" aria-label="极速省钱档模型选择">
-              <option value="">cairn-fast（自动极速档）</option>
-            </select>
-            <input id="fastModelInput" class="model-input" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="留空使用 cairn-fast，或手动填写模型 ID">
-          </div>
-        </div>
-
-        <div class="model-pref-item">
-          <label class="model-pref-label" for="strongModelSelect">强力推理档（网页监控规则生成 / 改版自愈 / 复杂诊断）</label>
-          <div class="model-pref-controls">
-            <select id="strongModelSelect" class="model-select" aria-label="强力推理档模型选择">
-              <option value="">cairn-strong（自动强力档）</option>
-            </select>
-            <input id="strongModelInput" class="model-input" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="留空使用 cairn-strong，或手动填写模型 ID">
-          </div>
-        </div>
-      </div>
-
-      <label class="switch model-thinking-row">
-        <input id="fastDisableThinkingToggle" type="checkbox" checked>
-        <span>极速档默认关闭深度思考（减少轻任务延迟与思考 Token 消耗）</span>
-      </label>
-
-      <div class="model-pref-actions">
-        <button id="aiModelPrefsSaveBtn" type="button" class="primary">保存模型偏好</button>
-        <button id="aiModelPrefsResetBtn" type="button">恢复默认</button>
-      </div>
-      <p id="aiModelPrefsStatus" class="status" hidden aria-live="polite"></p>
-      <p id="aiModelPrefsError" class="error" role="alert" hidden></p>
-    </section>
-
-    <!-- Theme preference (auto / light / dark) -->
+    <!-- Theme preference (auto / light / dark, synced with router ui_theme) -->
     <section id="themePrefSection" class="card" aria-labelledby="themePrefTitle">
       <div class="row-between">
         <h2 id="themePrefTitle">外观主题</h2>
@@ -118,7 +73,7 @@
           <button type="button" class="seg-btn" data-theme-opt="dark" role="radio" aria-checked="false">深色</button>
         </div>
       </div>
-      <p class="hint">默认跟随系统深浅色自动切换，也可手动锁定为经典浅色或极客深色；切换后立即同步到弹窗、侧边栏与网页浮层。</p>
+      <p class="hint">默认跟随系统深浅色自动切换，也可手动锁定为经典浅色或极客深色；支持与路由器主题设置三端同步，立即生效于主面板与网页浮层。</p>
     </section>
 
     <!-- Auto-floating exit IP capsule preference -->
@@ -140,7 +95,7 @@
       <p id="capsulePermStatus" class="status" hidden></p>
     </section>
 
-    <!-- Browser WebRTC IP leak protection (canonical setting, synced 1:1 with Popup pill) -->
+    <!-- Browser WebRTC IP leak protection -->
     <section id="webrtcGuardSection" class="card" aria-labelledby="webrtcGuardTitle">
       <div class="row-between">
         <h2 id="webrtcGuardTitle">安全防护 · 浏览器 WebRTC 防泄露</h2>
@@ -154,18 +109,6 @@
       <p id="webrtcGuardError" class="error" role="alert" hidden></p>
     </section>
 
-    <!-- AI Sidepanel DLP Read-Only Status (SSOT lives in router native-ai-dlp plugin, ADR-008) -->
-    <section id="dlpStatusSection" class="card" aria-labelledby="dlpStatusTitle">
-      <div class="row-between">
-        <h2 id="dlpStatusTitle">AI 侧栏对话隐私防护（DLP）</h2>
-        <span id="dlpStatusBadge" class="badge">检测中</span>
-      </div>
-      <p id="dlpStatusDetail" class="hint">作用范围：AI 侧栏对话隐私防护。检测模式、敏感词与拦截策略统一由路由器 AI 防泄露插件（native-ai-dlp）管理。</p>
-      <div id="dlpRouterLinkRow" class="tpl-actions" style="margin-top:8px;" hidden>
-        <button id="openRouterDlpBtn" type="button">前往路由器配置 DLP</button>
-      </div>
-    </section>
-
     <!-- AI Vault Shield: daily browser reverse guide (ADR-061) -->
     <section id="vaultPrefsSection" class="card" aria-labelledby="vaultPrefsTitle">
       <div class="row-between">
@@ -175,70 +118,7 @@
           <span id="vaultReverseGuideText">已开启</span>
         </label>
       </div>
-      <p class="hint">安全舱主开关位于工具栏弹窗。开启后，在日常浏览器访问路由器下发的受保护工作区站点时，通过非注入式角标与弹窗提醒切换至专用安全舱（绝不向网页注入 DOM）。</p>
-    </section>
-
-    <section class="card" aria-labelledby="residentTitle">
-      <div class="row-between">
-        <h2 id="residentTitle">常驻模式</h2>
-        <label class="switch">
-          <input id="residentToggle" type="checkbox">
-          <span id="residentToggleText">已关闭</span>
-        </label>
-      </div>
-      <p class="hint">适合 24 小时开机的电脑：打开后，路由器可以请这台电脑在后台标签页打开下面已允许的官方后台页面，读出页面上的数字交回路由器。</p>
-      <ul class="hint rules">
-        <li>只打开插件内置白名单里的页面，路由器只能指定模板，不能给网址或脚本。</li>
-        <li>只看不改：只点模板里写死的查看类控件（比如把时间范围切到“今天”），不充值、不编辑、不提交、不导出，不填写任何内容，不读 Cookie 和密码；读完立刻关掉标签页，最长 60 秒。</li>
-        <li>碰到登录页或人机验证就停下报告，不重试、不自动登录。</li>
-        <li>读数只交给局域网里的路由器，不上传其它地方。</li>
-      </ul>
-      <p id="residentStatus" class="status" hidden aria-live="polite"></p>
-    </section>
-
-    <section class="card" aria-labelledby="tplTitle">
-      <h2 id="tplTitle">允许读取的页面</h2>
-      <p class="hint">每一项都要单独点“允许”，浏览器会请你确认该网站的访问权限；随时可以撤销。没允许的项目路由器派来也一律拒绝。读取前请先在这台电脑的浏览器里登录对应网站。</p>
-      <div id="tplList" class="tpl-list"></div>
-      <p id="tplError" class="error" role="alert" hidden></p>
-    </section>
-
-    <section class="card" aria-labelledby="siteTitle">
-      <h2 id="siteTitle">允许交互查看的站点</h2>
-      <p class="hint">允许后，路由器上的 AI 可以请这台电脑在该站点内只读查看：在站内允许查看的页面之间切换，点 Tab、下拉、筛选、展开、翻页这类查看控件，读出页面文字。同样受上面“常驻模式”开关控制，默认都不允许，随时可以撤销。</p>
-      <ul class="hint rules">
-        <li>只在插件内置的站点和页面范围内，跳出站点或进到 API Key、充值、设置等页面立即停止。</li>
-        <li>充值、删除、创建、编辑、导出、退出登录等按钮一律拒绝，不输入文字、不提交表单。</li>
-        <li>回传前去掉 API Key、卡号、手机号、邮箱等敏感内容，页面文字按不可信数据交给路由器。</li>
-      </ul>
-      <div id="siteList" class="tpl-list"></div>
-      <p id="siteError" class="error" role="alert" hidden></p>
-    </section>
-
-    <section class="card" aria-labelledby="openApiTitle">
-      <h2 id="openApiTitle">开放接口（给局域网里的程序只读浏览）</h2>
-      <p class="hint">常驻模式开启时，路由器管理员授权过的程序（比如电脑上的 AI 工具）可以请这台电脑的浏览器只读浏览下面列出的网站：在后台打开网址、读页面文字和结构、截当前画面。同样受上面“常驻模式”开关控制，关掉常驻模式会立即关闭程序打开的所有标签页。</p>
-      <ul class="hint rules">
-        <li>只能在后台打开和读取下面允许的网站，打开时去掉网址里的查询参数；程序默认只能读它自己打开的标签页，你自己开的标签页要在该网站上单独勾选才可读。</li>
-        <li>只读：不点击、不输入、不提交，不运行程序给的脚本，不读 Cookie、存储、密码和输入框里的内容。</li>
-        <li>浏览器内部页、插件页、路由器后台、密码管理、支付页面，以及退出登录、导出、下载、删除、密钥这类地址一律拒绝。</li>
-        <li>截图是当前画面原样，不做脱敏；只截在前台显示的标签页。</li>
-        <li>每个程序最多同时开 5 个标签页，30 分钟不用自动关闭；读取时插件图标显示“读”。</li>
-        <li>访问记录只记时间、程序、动作、网站和结果，不记页面内容，最近 200 条可在下方“外部程序访问记录”查看。</li>
-      </ul>
-      <form id="openApiAdd" class="add-row">
-        <input id="openApiSite" type="text" placeholder="example.com 或 *.example.com" aria-label="要允许的网站" autocomplete="off" spellcheck="false">
-        <button type="submit" class="primary">允许这个网站</button>
-      </form>
-      <div id="openApiList" class="tpl-list"></div>
-      <p id="openApiError" class="error" role="alert" hidden></p>
-    </section>
-
-    <!-- Browser open API access log (moved from Popup) -->
-    <section id="openApiLogSection" class="card" aria-labelledby="openApiLogTitle">
-      <h2 id="openApiLogTitle">外部程序访问记录</h2>
-      <p id="openApiSummary" class="hint"></p>
-      <ol id="openApiLog" class="access-log"></ol>
+      <p class="hint">安全舱主开关位于工具栏面板。开启后，在日常浏览器访问路由器下发的受保护工作区站点时，通过非注入式角标与面板提醒切换至专用安全舱（绝不向网页注入 DOM）。</p>
     </section>
 
     <!-- About & OEM Branding Support (GET /api/branding dynamic inheritance) -->
@@ -254,7 +134,7 @@
         <div class="tpl">
           <div class="tpl-main">
             <span class="tpl-name">默认局域网域名</span>
-            <span class="tpl-meta" data-brand-lan-domain>cairn.lan</span>
+            <span class="tpl-meta" data-brand-lan-domain>router.cairnos.net</span>
           </div>
         </div>
         <div class="tpl" data-brand-support-wechat-row hidden>

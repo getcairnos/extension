@@ -15,7 +15,7 @@ export const DEFAULT_BRANDING = Object.freeze({
   os_badge: "OS",
   logo_svg: "",
   slogan: "稳定、高效的团队 AI 办公网络底座",
-  lan_domain: "cairn.lan",
+  lan_domain: "router.cairnos.net",
   support_wechat: "",
   support_qr_data_url: "",
   support_url: "https://cairnos.net/",

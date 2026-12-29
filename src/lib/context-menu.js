@@ -28,12 +28,12 @@ export const MENU_LOCK_RESIDENTIAL = "cairn-lock-residential";
 export const MENU_DIAGNOSE_PAGE = "cairn-diagnose-page";
 export const MENU_SEP_PRIMARY = "cairn-sep-primary";
 export const MENU_COPY_DIAG = "cairn-copy-diag";
-export const MENU_OPEN_SIDEPANEL = "cairn-open-sidepanel";
 
-const DEFAULT_CONTEXTS = ["page", "selection"];
+// @FROZEN[ADR-087]: 4 practical browser-native context menu items on "page" context only (zero redundant "selection" trigger).
+const DEFAULT_CONTEXTS = ["page"];
 
 // buildContextMenuSpecs returns the ordered chrome.contextMenus.create descriptors:
-// 5 in-place closed-loop actions + 1 separator directly under the root menu.
+// 4 in-place closed-loop actions + 1 separator directly under the root menu.
 // For read-only "member" pairings, write-only MENU_LOCK_RESIDENTIAL is omitted.
 export function buildContextMenuSpecs({ role = "admin" } = {}) {
   const isMember = String(role || "").trim().toLowerCase() === "member";
@@ -75,12 +75,6 @@ export function buildContextMenuSpecs({ role = "admin" } = {}) {
       id: MENU_COPY_DIAG,
       parentId: MENU_ROOT,
       title: "复制脱敏排障信息",
-      contexts: [...DEFAULT_CONTEXTS],
-    },
-    {
-      id: MENU_OPEN_SIDEPANEL,
-      parentId: MENU_ROOT,
-      title: "打开 AI 助手",
       contexts: [...DEFAULT_CONTEXTS],
     },
   );

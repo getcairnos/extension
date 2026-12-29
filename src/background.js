@@ -1,6 +1,7 @@
-// Service worker: keeps the toolbar badge in step with the active tab's egress,
-// sends lightweight notification heartbeats (for cross-channel dedup), and passively
-// notes slow-loading tabs without requesting extra browser permissions.
+// Service worker (ADR-087 Lightweight Security Sentinel):
+// Keeps toolbar country-code/circuit-breaker badges synced, enforces pre-flight navigation
+// guard and Zero-Injection AI Vault Shield, manages context menus, auto-floating exit capsule,
+// OEM branding, cross-client ui_theme sync, and lightweight router notifications.
 
 import {
   AI_VAULT_EXIT_PROFILE_CACHE_KEY,
@@ -20,17 +21,31 @@ import {
   shouldShowDailyReverseGuide,
   vaultBadgeFor,
 } from "./lib/ai-vault.js";
-import { HANDSHAKE_CACHE_KEY } from "./lib/client-handshake.js";
+import { badgeFor, exitSummary } from "./lib/badge.js";
 import {
   clearCachedBranding,
   DEFAULT_BRANDING,
   fetchRouterBranding,
   loadCachedBranding,
 } from "./lib/branding.js";
-import { badgeFor, exitSummary } from "./lib/badge.js";
 import { detectPasswordFieldInPage, mountCairnCapsule } from "./lib/capsule-overlay.js";
-import { loadThemePref } from "./lib/theme-pref.js";
 import { shouldTriggerCapsule } from "./lib/capsule-trigger.js";
+import { HANDSHAKE_CACHE_KEY } from "./lib/client-handshake.js";
+import {
+  buildContextMenuSpecs,
+  buildRouteDetailsCardData,
+  copyTextAndToastInPage,
+  evaluateSafeResidentialLock,
+  formatSanitizedDiagText,
+  getLocalBrowserLanguage,
+  getLocalBrowserTimeZone,
+  MENU_COPY_DIAG,
+  MENU_DIAGNOSE_PAGE,
+  MENU_LOCK_RESIDENTIAL,
+  MENU_ROUTE_DETAILS,
+  showCairnRouteCardInPage,
+  showCairnToastInPage,
+} from "./lib/context-menu.js";
 import {
   consistencyBadgeMeta,
   formatIpTypeLabel,
@@ -38,8 +53,8 @@ import {
   recordAndEvaluateExit,
 } from "./lib/exit-history.js";
 import { inspectableHost, jumpURL, summarizeSlowResources } from "./lib/host.js";
+import { tryAutoInheritLocalPairing, trySilentReinheritOn401 } from "./lib/local-pairing.js";
 import { effectiveMuteState, loadNotifPrefs, NOTIF_PREF_KEY, shouldShowNotifBadge } from "./lib/notif-prefs.js";
-import { isFeatureEnabled } from "./lib/feature-hub.js";
 import {
   clearPendingPair,
   loadPendingPair,
@@ -52,31 +67,25 @@ import {
   savePendingPair,
 } from "./lib/pending-pair.js";
 import {
-  buildContextMenuSpecs,
-  buildRouteDetailsCardData,
-  copyTextAndToastInPage,
-  evaluateSafeResidentialLock,
-  formatSanitizedDiagText,
-  getLocalBrowserLanguage,
-  getLocalBrowserTimeZone,
-  MENU_COPY_DIAG,
-  MENU_DIAGNOSE_PAGE,
-  MENU_LOCK_RESIDENTIAL,
-  MENU_OPEN_SIDEPANEL,
-  MENU_ROUTE_DETAILS,
-  showCairnRouteCardInPage,
-  showCairnToastInPage,
-} from "./lib/context-menu.js";
+  extractRouterProtectedGroups,
+  extractSanitizedPageErrorSignals,
+  findHighRiskGroup,
+  GUARD_ALLOW_ONCE_KEY,
+  GUARD_DIAG_RESULT_KEY,
+  GUARD_PROTECTED_CACHE_KEY,
+  isLocalAllowOnceActive,
+  isProtectedDomain,
+  normalizeDomain,
+  shouldInterceptPreflight,
+} from "./lib/preflight-guard.js";
+import { formatReadableError, formatReadableText } from "./lib/readable-text.js";
 import {
   defaultClientName,
-  deleteMonitorRecipe,
   EXTENSION_VERSION,
-  extBusHeartbeat,
   fetchClientHandshake,
   fetchExitProfile,
+  fetchExtStatus,
   fetchGuardProtectedList,
-  fetchMonitorPendingTasks,
-  fetchMonitorRecipes,
   fetchNotifications,
   getOrCreateInstanceId,
   guardDiagnose,
@@ -89,62 +98,12 @@ import {
   pollCodeFreePairStatus,
   pollExtBus,
   registerExtBus,
-  reportMonitorResult,
   requestCodeFreePair,
   RouterError,
   saveLastRouterOrigin,
-  saveMonitorRecipe,
   savePairing,
   submitExtBusResult,
 } from "./lib/router-api.js";
-import { formatReadableError, formatReadableText } from "./lib/readable-text.js";
-import {
-  clearMonitorAuthAlert,
-  closeLeftoverMonitorTabs,
-  loadMonitorAuthAlerts,
-  MONITOR_AUTH_ALERTS_KEY,
-  recordMonitorAuthAlert,
-  runBrowserMonitorTask,
-  trackMonitorTab,
-  untrackMonitorTab,
-} from "./lib/monitor-runner.js";
-import {
-  extractRouterProtectedGroups,
-  extractSanitizedPageErrorSignals,
-  findHighRiskGroup,
-  GUARD_ALLOW_ONCE_KEY,
-  GUARD_DIAG_RESULT_KEY,
-  GUARD_PROTECTED_CACHE_KEY,
-  isLocalAllowOnceActive,
-  isProtectedDomain,
-  normalizeDomain,
-  shouldInterceptPreflight,
-} from "./lib/preflight-guard.js";
-import {
-  autoEnableWebRTCProtectionIfPermitted,
-  readWebRTCProtectionState,
-  resolveEffectiveWebRTCStatus,
-} from "./lib/webrtc-guard.js";
-import { tryAutoInheritLocalPairing, trySilentReinheritOn401 } from "./lib/local-pairing.js";
-import { WEB_AI_PLATFORMS } from "./lib/web-ai-assist.js";
-import { clickResidentControl, readVisibleText, runResidentTemplate } from "./lib/resident-runner.js";
-import {
-  closeLeftoverResidentTabs,
-  loadResidentSettings,
-  RESIDENT_SETTINGS_KEY,
-  saveResidentLast,
-  trackResidentTab,
-  untrackResidentTab,
-} from "./lib/resident-state.js";
-import {
-  inspectToolDef,
-  RESIDENT_INSPECT_TOOL_NAME,
-  RESIDENT_READ_CHARS,
-  RESIDENT_TOOL_NAME,
-  residentToolDef,
-} from "./lib/resident-templates.js";
-import { runResidentInspect } from "./lib/resident-inspect.js";
-import { withKeepAlive } from "./lib/resident-keepalive.js";
 import {
   CONSISTENCY_CACHE_PREFIX,
   INSPECT_CACHE_PREFIX,
@@ -152,17 +111,13 @@ import {
   PAIRING_STORAGE_KEY,
   SLOW_TAB_PREFIX,
 } from "./lib/storage-keys.js";
-import { runLocalWebRTCProbeInPage } from "./lib/webrtc-probe.js";
+import { loadThemePref, syncThemeFromRouterStatus } from "./lib/theme-pref.js";
 import {
-  appendAccessLog,
-  closeOrphanTabs,
-  closeOwnedTabs,
-  loadOpenApiSettings,
-  OPEN_API_TOOL_NAME,
-  openApiToolDef,
-  runOpenApiTask,
-  updateOwnedTabs,
-} from "./lib/open-api.js";
+  autoEnableWebRTCProtectionIfPermitted,
+  readWebRTCProtectionState,
+  resolveEffectiveWebRTCStatus,
+} from "./lib/webrtc-guard.js";
+import { runLocalWebRTCProbeInPage } from "./lib/webrtc-probe.js";
 
 const CACHE_TTL_MS = 30 * 1000;
 const CACHE_PREFIX = INSPECT_CACHE_PREFIX;
@@ -170,31 +125,27 @@ const CONSISTENCY_PREFIX = CONSISTENCY_CACHE_PREFIX;
 const SLOW_PREFIX = SLOW_TAB_PREFIX;
 const NOTIF_INTERVAL_MS = 30 * 1000;
 const SLOW_LOAD_THRESHOLD_MS = 8 * 1000;
-
 const GUARD_SYNC_TTL_MS = 60 * 1000;
-const preflightInflight = new Map(); // tabId -> lastUrl checked
-
-const inflight = new Map();
-const loadingTabs = new Map(); // tabId -> { host, startedAt, timer }
-const deferredCapsuleTimers = new Map(); // tabId -> timerId
 const SPA_PWD_RETRY_DELAY_MS = 1500;
+const HANDSHAKE_SYNC_TTL_MS = 60 * 1000;
+const VAULT_EXIT_PROFILE_TTL_MS = 30 * 1000;
+
+const preflightInflight = new Map();
+const inflight = new Map();
+const loadingTabs = new Map();
+const deferredCapsuleTimers = new Map();
+
 let lastNotifPollAt = 0;
 let notifPollInflight = null;
 let lastActiveWasRouter = false;
 let extBusClientId = "";
 let extBusLoopActive = false;
 let extBusRetryTimer = null;
-// Signature of the tool list last registered, so a resident-mode change re-registers.
-let extBusToolsSig = "";
-// Persistent code-free pairing background poller (survives popup close & SW sleep via alarms).
 let pendingPairTimer = null;
 let pendingPairPollInflight = false;
-// Background tabs opened by a resident run in this worker: no badge or slow tracking.
-const residentTabIds = new Set();
-// Unified web monitor Track-B heartbeat alarm (every 5 minutes).
-const MONITOR_TICK_ALARM = "cairn-monitor-tick";
-const MONITOR_TICK_MINUTES = 5;
-let monitorTickInflight = false;
+let handshakeSyncInflight = null;
+let vaultExitProfileInflight = null;
+let vaultManagementListenersBound = false;
 
 async function cachedInspect(host, force) {
   const key = CACHE_PREFIX + host;
@@ -223,11 +174,7 @@ async function getCachedNotifications() {
 }
 
 async function clearBadge(tabId, title) {
-  const [notif, pref, authAlerts] = await Promise.all([
-    getCachedNotifications(),
-    loadNotifPrefs(),
-    loadMonitorAuthAlerts(chrome.storage.local).catch(() => []),
-  ]);
+  const [notif, pref] = await Promise.all([getCachedNotifications(), loadNotifPrefs()]);
   if (shouldShowNotifBadge(notif, pref)) {
     const muteSt = effectiveMuteState(pref);
     await chrome.action.setBadgeBackgroundColor({ tabId, color: "#d97706" });
@@ -237,16 +184,6 @@ async function clearBadge(tabId, title) {
       ? title || "AI浏览器助手"
       : `${title || "AI浏览器助手"} · ${notif.activeCount} 条未读告警`;
     await chrome.action.setTitle({ tabId, title: fullTitle });
-    return;
-  }
-  if (authAlerts.length > 0) {
-    await chrome.action.setBadgeBackgroundColor({ tabId, color: "#d97706" });
-    if (chrome.action.setBadgeTextColor) await chrome.action.setBadgeTextColor({ tabId, color: "#ffffff" });
-    await chrome.action.setBadgeText({ tabId, text: "!" });
-    await chrome.action.setTitle({
-      tabId,
-      title: `${title || "AI浏览器助手"} · ${authAlerts.length} 项网页监控需刷新登录态`,
-    });
     return;
   }
   await chrome.action.setBadgeText({ tabId, text: "" });
@@ -276,6 +213,9 @@ function hasNotifSummaryFields(res) {
 }
 
 async function applyNotificationsFromServer(res, { refreshIfChangedOnly = false } = {}) {
+  if (res && typeof res === "object" && res.ui_theme_explicit === true) {
+    syncThemeFromRouterStatus(res).catch(() => {});
+  }
   if (!hasNotifSummaryFields(res)) return null;
   const prev = await getCachedNotifications();
   const nextSeq = Number(res.notif_seq) || 0;
@@ -292,12 +232,12 @@ async function applyNotificationsFromServer(res, { refreshIfChangedOnly = false 
   const prevSeverity = (prev && prev.highestSeverity) || "";
   const prevIds = Array.isArray(prev && prev.notifications) ? prev.notifications.map((n) => n && n.id).join(",") : "";
   const nextIds = nextList.map((n) => n && n.id).join(",");
-  const changed = !prev
-    || prevSeq !== nextSeq
-    || prevCount !== nextCount
-    || prevSeverity !== nextSeverity
-    || prevIds !== nextIds
-    || prev.dispatchHint !== nextDispatchHint;
+  const changed = !prev ||
+    prevSeq !== nextSeq ||
+    prevCount !== nextCount ||
+    prevSeverity !== nextSeverity ||
+    prevIds !== nextIds ||
+    prev.dispatchHint !== nextDispatchHint;
 
   const payload = {
     ts: Date.now(),
@@ -431,7 +371,7 @@ function clearDeferredCapsuleRetry(tabId) {
 }
 
 // Zero-Injection Shield gate (ADR-061): EVERY scripting injection in background.js
-// must pass through guardedExecuteScript so Vault Mode stays 100% invisible on AI pages.
+// must pass through guardedExecuteScript so Vault Mode stays 100% invisible on protected pages.
 async function guardedExecuteScript(injection, urlOrHost = "") {
   if (!chrome.scripting || !chrome.scripting.executeScript) return null;
   const vault = await loadVaultSettings(chrome.storage.local).catch(() => ({ enabled: false }));
@@ -458,7 +398,6 @@ async function mountCapsuleIfTriggered(tabId, host, result, consistency, trigger
     }, host);
     return Boolean(res);
   } catch {
-    /* tab may have navigated or restricted scripting */
     return false;
   }
 }
@@ -494,8 +433,6 @@ async function maybeShowCapsuleForTab(tab, host, result, consistency, { allowDef
     return;
   }
 
-  // Modern SPA login pages often mount input[type="password"]
-  // asynchronously after status === "complete". Schedule one lightweight deferred probe.
   if (allowDeferredRetry) {
     const tabId = tab.id;
     const timer = setTimeout(async () => {
@@ -525,7 +462,7 @@ async function maybeShowCapsuleForTab(tab, host, result, consistency, { allowDef
         });
         await mountCapsuleIfTriggered(tabId, host, result, consistency, retryTrigger);
       } catch {
-        /* ignore transient tab/scripting errors */
+        /* ignore transient errors */
       }
     }, SPA_PWD_RETRY_DELAY_MS);
     deferredCapsuleTimers.set(tabId, timer);
@@ -559,7 +496,6 @@ async function refreshTab(tab, force = false, { evaluateCapsule = false } = {}) 
   }
   try {
     const result = await cachedInspect(host, force);
-    // The tab may have navigated elsewhere while the request was running.
     const now = await chrome.tabs.get(tab.id).catch(() => null);
     if (!now || inspectableHost(now.url, pairing.routerOrigin) !== host) return;
     const isCriticalAlert =
@@ -613,7 +549,7 @@ async function refreshAllTabs(force = false) {
   await Promise.all(tabs.map((t) => refreshTab(t, force).catch(() => {})));
 }
 
-// ---------- Persistent code-free pairing poller (background.js) ----------
+// ---------- Persistent code-free pairing poller ----------
 
 async function stopPendingPairPolling() {
   if (pendingPairTimer) {
@@ -717,17 +653,12 @@ async function startCodeFreePairInBackground({ candidates = [], rawName = "", ex
 
 if (chrome.alarms && chrome.alarms.onAlarm) {
   chrome.alarms.onAlarm.addListener((alarm) => {
-    if (!alarm) return;
-    if (alarm.name === PENDING_PAIR_ALARM) {
+    if (alarm && alarm.name === PENDING_PAIR_ALARM) {
       ensurePendingPairPolling()
         .then((active) => {
           if (active) return runPendingPairPoll();
         })
         .catch(() => {});
-      return;
-    }
-    if (alarm.name === MONITOR_TICK_ALARM) {
-      runPendingMonitorTasks().catch(() => {});
     }
   });
 }
@@ -751,7 +682,6 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  if (residentTabIds.has(tabId)) return;
   const candidateUrl = changeInfo.url || (tab && tab.url) || "";
   if (changeInfo.url || changeInfo.status === "loading") {
     checkVaultPitfallForTab(tab, candidateUrl).catch(() => {});
@@ -775,7 +705,6 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   clearSlowTracker(tabId);
   clearDeferredCapsuleRetry(tabId);
   chrome.storage.session.remove(SLOW_PREFIX + tabId).catch(() => {});
-  dropOwnedTab(tabId).catch(() => {});
 });
 
 chrome.windows.onFocusChanged.addListener(async (windowId) => {
@@ -802,18 +731,14 @@ if (chrome.windows && chrome.windows.onCreated) {
 }
 
 chrome.storage.onChanged.addListener(async (changes, area) => {
-  // Resident mode off: every tab a program opened is closed at once (#202).
-  if (area === "local" && changes[RESIDENT_SETTINGS_KEY] && !(changes[RESIDENT_SETTINGS_KEY].newValue || {}).enabled) {
-    closeOwnedTabs(chrome.storage.local, (id) => chrome.tabs.remove(id), Date.now(), "all").catch(() => {});
-  }
   if (area === "local" && changes[PAIRING_STORAGE_KEY]) {
     const oldP = changes[PAIRING_STORAGE_KEY].oldValue || null;
     const newP = changes[PAIRING_STORAGE_KEY].newValue || null;
     const roleChanged = (oldP && oldP.role) !== (newP && newP.role);
-    const credChanged = !oldP || !newP
-      || oldP.token !== newP.token
-      || oldP.routerOrigin !== newP.routerOrigin
-      || oldP.pairingId !== newP.pairingId;
+    const credChanged = !oldP || !newP ||
+      oldP.token !== newP.token ||
+      oldP.routerOrigin !== newP.routerOrigin ||
+      oldP.pairingId !== newP.pairingId;
     if (roleChanged || credChanged) {
       registerContextMenus(newP && newP.role ? newP.role : "admin");
     }
@@ -838,12 +763,10 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
     if (newP) {
       syncRouterHandshake(true).catch(() => {});
       syncRouterBranding({ force: true, routerOrigin: newP.routerOrigin }).catch(() => {});
+      syncRouterThemeFromStatus().catch(() => {});
     }
   }
   if (area === "local" && changes[NOTIF_PREF_KEY]) {
-    await refreshActive(false);
-  }
-  if (area === "local" && changes[MONITOR_AUTH_ALERTS_KEY]) {
     await refreshActive(false);
   }
   if (area === "local" && changes[AI_VAULT_SETTINGS_KEY]) {
@@ -851,438 +774,13 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   }
 });
 
-// Lightweight periodic heartbeat while the service worker is active (no extra alarms permission needed).
 setInterval(() => {
   pollNotifications(false);
 }, NOTIF_INTERVAL_MS);
 
-// Initial sync when service worker wakes up.
 pollNotifications(false);
 
-// The popup reports a fresh inspection or notification change so the badge follows at once.
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (!msg || sender.id !== chrome.runtime.id) return false;
-  if (msg.type === "inspection") {
-    (async () => {
-      const { tabId, host, result } = msg;
-      if (host && result) {
-        await chrome.storage.session.set({ [CACHE_PREFIX + host]: { ts: Date.now(), result } });
-      }
-      if (typeof tabId === "number") await applyBadge(tabId, result);
-      sendResponse({ ok: true });
-    })();
-    return true;
-  }
-  if (msg.type === "poll-notifications") {
-    (async () => {
-      const payload = await pollNotifications(!!msg.force);
-      sendResponse({ ok: true, payload });
-    })();
-    return true;
-  }
-  if (msg.type === "notifications-updated") {
-    (async () => {
-      if (msg.payload) await chrome.storage.session.set({ [NOTIF_STORAGE_KEY]: msg.payload });
-      await refreshActive(false);
-      sendResponse({ ok: true });
-    })();
-    return true;
-  }
-  if (msg.type === "web-ai-assist-launch") {
-    (async () => {
-      const res = await openAndPrefillWebAiAssist(msg.targetId, msg.prompt);
-      sendResponse(res);
-    })();
-    return true;
-  }
-  if (msg.type === "open-router-verify") {
-    (async () => {
-      const pairing = await loadPairing();
-      if (!pairing) {
-        sendResponse({ ok: false });
-        return;
-      }
-      const loc = (msg.loc && msg.loc.target_tab)
-        ? msg.loc
-        : { target_tab: "settings", target_sub_tab: "policy", target_selector: "#domainSlotRulesCard" };
-      const url = jumpURL(pairing.routerOrigin, loc) || `${pairing.routerOrigin}/#overview`;
-      await chrome.tabs.create({ url });
-      sendResponse({ ok: true });
-    })();
-    return true;
-  }
-  if (msg.type === "capsule-check-tab") {
-    (async () => {
-      const tab = typeof msg.tabId === "number" ? await chrome.tabs.get(msg.tabId).catch(() => null) : null;
-      if (tab) await refreshTab(tab, !!msg.force, { evaluateCapsule: true });
-      sendResponse({ ok: true });
-    })();
-    return true;
-  }
-  if (msg.type === "start-code-free-pair") {
-    (async () => {
-      try {
-        const res = await startCodeFreePairInBackground({
-          candidates: msg.candidates,
-          rawName: msg.rawName,
-          explicitName: !!msg.explicitName,
-        });
-        sendResponse(res);
-      } catch (err) {
-        sendResponse({ ok: false, error: (err && err.message) || "发起授权失败，请重试" });
-      }
-    })();
-    return true;
-  }
-  if (msg.type === "cancel-code-free-pair") {
-    (async () => {
-      await clearPendingPair(chrome.storage.local).catch(() => {});
-      await stopPendingPairPolling();
-      await chrome.storage.session.remove(PENDING_PAIR_NOTICE_KEY).catch(() => {});
-      sendResponse({ ok: true });
-    })();
-    return true;
-  }
-  if (msg.type === "check-pending-pair") {
-    (async () => {
-      await ensurePendingPairPolling();
-      const pollRes = await runPendingPairPoll();
-      const [pending, pairing] = await Promise.all([
-        loadPendingPair(chrome.storage.local).catch(() => null),
-        loadPairing().catch(() => null),
-      ]);
-      sendResponse({ ok: true, pollRes, pending, pairing });
-    })();
-    return true;
-  }
-  if (msg.type === "route-card-lock") {
-    (async () => {
-      const pairing = await loadPairing();
-      const domain = normalizeDomain(msg.domain || "");
-      if (!pairing) {
-        sendResponse({ ok: false, error: "浏览器助手尚未与路由器配对，请先点击工具栏图标配对。" });
-        return;
-      }
-      if (!domain) {
-        sendResponse({ ok: false, error: "当前页面不支持锁定出口线路。" });
-        return;
-      }
-      const res = await performSafeResidentialLock(domain);
-      const cardData = await fetchRouteDetailsCardData(domain, {
-        pairing,
-        force: true,
-        notice: res.detail || res.error || "",
-        noticeTone: res.ok ? (res.tone || "ok") : "error",
-      });
-      if (sender && sender.tab && typeof sender.tab.id === "number") {
-        if (res.ok) {
-          await flashBadge(sender.tab.id, "锁", res.tone === "warn" ? "#d97706" : "#2e8540", res.detail);
-          setTimeout(() => {
-            refreshTab(sender.tab, true).catch(() => {});
-          }, 1500);
-        }
-      }
-      sendResponse(res.ok ? { ok: true, cardData } : { ok: false, error: res.error, cardData });
-    })();
-    return true;
-  }
-  if (msg.type === "route-card-probe-webrtc") {
-    (async () => {
-      const policyState = await readWebRTCProtectionState().catch(() => null);
-      if (policyState && policyState.protected) {
-        sendResponse({ ok: true, webrtcStatus: resolveEffectiveWebRTCStatus(null, policyState) });
-        return;
-      }
-      const tab = sender && sender.tab ? sender.tab : null;
-      let probeRes = null;
-      if (tab && typeof tab.id === "number" && chrome.scripting && chrome.scripting.executeScript) {
-        try {
-          const injected = await guardedExecuteScript(
-            {
-              target: { tabId: tab.id },
-              func: runLocalWebRTCProbeInPage,
-              args: [150],
-            },
-            tab.url || "",
-          );
-          probeRes = (injected && injected[0] && injected[0].result) || null;
-        } catch {
-          probeRes = null;
-        }
-      }
-      sendResponse({
-        ok: true,
-        webrtcStatus: probeRes ? resolveEffectiveWebRTCStatus(probeRes, policyState) : null,
-      });
-    })();
-    return true;
-  }
-  if (msg.type === "route-card-copy-diag") {
-    (async () => {
-      const pairing = await loadPairing();
-      const tab = sender && sender.tab ? sender.tab : null;
-      const host = normalizeDomain(msg.domain || "") ||
-        (tab ? inspectableHost(tab.url || "", pairing ? pairing.routerOrigin : "") : "");
-      const protectedCache = pairing ? await syncGuardProtectedList(false).catch(() => null) : null;
-      const routerGroups = (protectedCache && protectedCache.groups) || null;
-      const grp = host ? findHighRiskGroup(host, routerGroups) : null;
-      const [preflightRes, inspectRes, exitProfile, telemetry] = await Promise.all([
-        pairing && host
-          ? guardPreflight(host, {
-              relatedDomains: grp ? grp.domains : [],
-              highRiskHint: !!grp,
-              serviceGroup: grp ? grp.name : "",
-            }).catch(() => null)
-          : Promise.resolve(null),
-        pairing && host ? cachedInspect(host, false).catch(() => null) : Promise.resolve(null),
-        pairing ? syncVaultExitProfile(false).catch(() => null) : Promise.resolve(null),
-        tab && typeof tab.id === "number"
-          ? collectSanitizedTabTelemetry(tab.id).catch(() => ({ failedRequests: [], errorSignals: [] }))
-          : Promise.resolve({ failedRequests: [], errorSignals: [] }),
-      ]);
-      const text = formatSanitizedDiagText({
-        host,
-        preflight: preflightRes,
-        inspectResult: inspectRes,
-        exitProfile,
-        routerGroups,
-        failedRequests: telemetry.failedRequests,
-        errorSignals: telemetry.errorSignals,
-        paired: Boolean(pairing),
-        browserTimeZone: getLocalBrowserTimeZone(),
-        browserLanguage: getLocalBrowserLanguage(),
-        webrtcStatus: msg.webrtcStatus || null,
-        timestamp: new Date().toISOString().replace("T", " ").slice(0, 19),
-      });
-      sendResponse({ ok: true, text });
-    })();
-    return true;
-  }
-  if (msg.type === "monitor:list") {
-    (async () => {
-      try {
-        const clientId = await getOrCreateInstanceId(chrome.storage.local);
-        const [res, authAlerts] = await Promise.all([
-          fetchMonitorRecipes(clientId),
-          loadMonitorAuthAlerts(chrome.storage.local).catch(() => []),
-        ]);
-        const recipes = Array.isArray(res && res.recipes) ? res.recipes : Array.isArray(res) ? res : [];
-        sendResponse({ ok: true, recipes, authAlerts, clientId });
-      } catch (err) {
-        const authAlerts = await loadMonitorAuthAlerts(chrome.storage.local).catch(() => []);
-        sendResponse({
-          ok: false,
-          status: err instanceof RouterError ? err.status : 0,
-          error: (err && err.message) || "加载监控列表失败",
-          authAlerts,
-        });
-      }
-    })();
-    return true;
-  }
-  if (msg.type === "monitor:save") {
-    (async () => {
-      try {
-        const res = await saveMonitorRecipe(msg.recipe);
-        sendResponse({ ok: true, result: res });
-      } catch (err) {
-        sendResponse({ ok: false, error: (err && err.message) || "保存监控规则失败" });
-      }
-    })();
-    return true;
-  }
-  if (msg.type === "monitor:delete") {
-    (async () => {
-      try {
-        const clientId = await getOrCreateInstanceId(chrome.storage.local);
-        const res = await deleteMonitorRecipe(msg.id, clientId);
-        await clearMonitorAuthAlert(msg.id, chrome.storage.local).catch(() => {});
-        sendResponse({ ok: true, result: res });
-      } catch (err) {
-        sendResponse({ ok: false, error: (err && err.message) || "删除监控规则失败" });
-      }
-    })();
-    return true;
-  }
-  if (msg.type === "monitor:run-pending") {
-    (async () => {
-      try {
-        const res = await runPendingMonitorTasks();
-        sendResponse(res);
-      } catch (err) {
-        sendResponse({ ok: false, error: (err && err.message) || "执行监控任务失败" });
-      }
-    })();
-    return true;
-  }
-  if (msg.type === "monitor:clear-auth-alert") {
-    (async () => {
-      const next = await clearMonitorAuthAlert(msg.recipeId, chrome.storage.local).catch(() => []);
-      await refreshActive(false);
-      sendResponse({ ok: true, authAlerts: next });
-    })();
-    return true;
-  }
-  return false;
-});
-
-function waitForTabLoadComplete(tabId, timeoutMs = 8000) {
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      try {
-        chrome.tabs.onUpdated.removeListener(onUpdated);
-      } catch {
-        /* ignore */
-      }
-      resolve();
-    };
-    const onUpdated = (updatedId, info) => {
-      if (updatedId === tabId && info.status === "complete") finish();
-    };
-    const timer = setTimeout(finish, timeoutMs);
-    chrome.tabs.onUpdated.addListener(onUpdated);
-    chrome.tabs.get(tabId).then(
-      (t) => {
-        if (t && t.status === "complete") finish();
-      },
-      () => finish(),
-    );
-  });
-}
-
-// Opens or reuses a target web AI tab and prefills the prompt ONLY if host permission was granted.
-// Security invariant: strictly NEVER clicks send or presses Enter — 100% human-confirmed send.
-async function openAndPrefillWebAiAssist(targetId, promptText) {
-  const key = String(targetId || "").trim().toLowerCase();
-  const target = WEB_AI_PLATFORMS[key];
-  if (!target) return { ok: false, error: "不支持的目标 AI 网页平台" };
-  const cleanPrompt = String(promptText || "").trim();
-  if (!cleanPrompt) return { ok: false, error: "诊断上下文为空" };
-
-  let tab = null;
-  let reused = false;
-  try {
-    const existing = await chrome.tabs.query({ url: target.matchUrls });
-    const candidate = existing.find((t) => t.id && !t.discarded) || existing[0];
-    if (candidate && candidate.id !== undefined) {
-      tab = await chrome.tabs.update(candidate.id, { active: true });
-      if (candidate.windowId !== undefined) {
-        await chrome.windows.update(candidate.windowId, { focused: true }).catch(() => {});
-      }
-      reused = true;
-    } else {
-      tab = await chrome.tabs.create({ url: target.url, active: true });
-    }
-  } catch (err) {
-    return { ok: false, error: (err && err.message) || `无法打开 ${target.label} 网页` };
-  }
-
-  if (!tab || typeof tab.id !== "number") {
-    return { ok: true, label: target.label, reused, prefilled: false, fallbackClipboard: true };
-  }
-
-  await waitForTabLoadComplete(tab.id, reused ? 1500 : 8000);
-
-  let hasHostPerm = false;
-  try {
-    if (chrome.permissions && chrome.permissions.contains) {
-      hasHostPerm = await chrome.permissions.contains({ origins: [`${target.origin}/*`] });
-    }
-  } catch {
-    hasHostPerm = false;
-  }
-
-  if (!hasHostPerm || !chrome.scripting || !chrome.scripting.executeScript) {
-    return { ok: true, label: target.label, reused, prefilled: false, fallbackClipboard: true };
-  }
-
-  try {
-    const injected = await guardedExecuteScript({
-      target: { tabId: tab.id },
-      func: async (selectors, text) => {
-        const isVisible = (el) => {
-          if (!el || typeof el.getBoundingClientRect !== "function") return false;
-          const rect = el.getBoundingClientRect();
-          if (rect.width <= 0 || rect.height <= 0) return false;
-          const style = window.getComputedStyle(el);
-          return style.visibility !== "hidden" && style.display !== "none";
-        };
-        const findInput = () => {
-          for (const sel of selectors) {
-            try {
-              for (const el of document.querySelectorAll(sel)) {
-                if (isVisible(el)) return el;
-              }
-            } catch {
-              /* ignore invalid selector */
-            }
-          }
-          return null;
-        };
-
-        const deadline = Date.now() + 4500;
-        let inputEl = findInput();
-        while (!inputEl && Date.now() < deadline) {
-          await new Promise((r) => setTimeout(r, 250));
-          inputEl = findInput();
-        }
-        if (!inputEl) return { filled: false, reason: "input_not_found" };
-
-        try {
-          inputEl.focus();
-          const tag = (inputEl.tagName || "").toUpperCase();
-          if (tag === "TEXTAREA" || tag === "INPUT") {
-            const proto = tag === "TEXTAREA" ? window.HTMLTextAreaElement?.prototype : window.HTMLInputElement?.prototype;
-            const setter = proto && Object.getOwnPropertyDescriptor(proto, "value")?.set;
-            if (setter) setter.call(inputEl, text);
-            else inputEl.value = text;
-            inputEl.dispatchEvent(new Event("input", { bubbles: true }));
-            inputEl.dispatchEvent(new Event("change", { bubbles: true }));
-            return { filled: true };
-          }
-          if (inputEl.isContentEditable) {
-            try {
-              const sel = window.getSelection();
-              const range = document.createRange();
-              range.selectNodeContents(inputEl);
-              sel.removeAllRanges();
-              sel.addRange(range);
-              if (document.execCommand("insertText", false, text)) {
-                inputEl.dispatchEvent(new Event("input", { bubbles: true }));
-                return { filled: true };
-              }
-            } catch {
-              /* fallback below */
-            }
-            inputEl.textContent = text;
-            inputEl.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
-            return { filled: true };
-          }
-        } catch (err) {
-          return { filled: false, reason: (err && err.message) || "fill_error" };
-        }
-        return { filled: false, reason: "unsupported_element" };
-      },
-      args: [target.inputSelectors, cleanPrompt],
-    });
-    const res = injected && injected[0] && injected[0].result;
-    return {
-      ok: true,
-      label: target.label,
-      reused,
-      prefilled: !!(res && res.filled),
-      fallbackClipboard: !(res && res.filled),
-    };
-  } catch {
-    return { ok: true, label: target.label, reused, prefilled: false, fallbackClipboard: true };
-  }
-}
-
-// ---------- Context Menus (右键快捷操作) ----------
+// ---------- Context Menus (4 practical browser-native items, page context only) ----------
 
 let contextMenuSyncSeq = 0;
 let contextMenuSyncChain = Promise.resolve();
@@ -1608,20 +1106,34 @@ function ensureSidePanelBehavior() {
   }
 }
 
+async function syncRouterThemeFromStatus() {
+  const pairing = await loadPairing().catch(() => null);
+  if (!pairing) return null;
+  try {
+    const st = await fetchExtStatus();
+    if (st && st.ui_theme_explicit === true) {
+      await syncThemeFromRouterStatus(st);
+    }
+    return st;
+  } catch {
+    return null;
+  }
+}
+
 async function autoBootstrapZeroTouch() {
   ensureSidePanelBehavior();
-  // Silently lock WebRTC UDP leak if privacy permission is granted and user did not opt out.
   autoEnableWebRTCProtectionIfPermitted().catch(() => {});
-  // Silently inherit pairing from same-machine Cairn Desktop Helper when unpaired.
   const pairing = await loadPairing().catch(() => null);
   if (!pairing) {
     const res = await tryAutoInheritLocalPairing().catch(() => null);
     if (res && res.ok && res.pairing) {
       syncRouterBranding({ force: false, routerOrigin: res.pairing.routerOrigin }).catch(() => {});
+      syncRouterThemeFromStatus().catch(() => {});
       await syncVaultShieldState({ forceProfile: true }).catch(() => {});
     }
   } else if (pairing.routerOrigin) {
     syncRouterBranding({ force: false, routerOrigin: pairing.routerOrigin }).catch(() => {});
+    syncRouterThemeFromStatus().catch(() => {});
   }
 }
 
@@ -1643,13 +1155,6 @@ ensureSidePanelBehavior();
 if (chrome.contextMenus && chrome.contextMenus.onClicked) {
   chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     const id = info.menuItemId;
-    if (id === MENU_OPEN_SIDEPANEL) {
-      if (chrome.sidePanel && chrome.sidePanel.open && tab && typeof tab.windowId === "number") {
-        chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
-      }
-      return;
-    }
-
     const pairing = await loadPairing();
 
     if (id === MENU_ROUTE_DETAILS) {
@@ -1691,8 +1196,7 @@ if (chrome.contextMenus && chrome.contextMenus.onClicked) {
     }
 
     if (id === MENU_LOCK_RESIDENTIAL) {
-      const pairing = await loadPairing().catch(() => null);
-      if (pairing && String(pairing.role || "").toLowerCase() === "member") {
+      if (String(pairing.role || "").toLowerCase() === "member") {
         await notifyTabToast(tab.id, {
           tone: "warn",
           title: "当前为普通成员授权，仅管理员可执行此修改",
@@ -1701,14 +1205,13 @@ if (chrome.contextMenus && chrome.contextMenus.onClicked) {
         return;
       }
       await runContextSafeResidentialLock(tab, host);
-      return;
     }
   });
 }
 
-// ---------- Thin ext-bus Client (路由器 AI 助手 ↔ 浏览器眼手互通) ----------
+// ---------- Thin ext-bus Client (3 browser-native diagnostic tools only) ----------
 
-const EXT_BUS_TOOLS = [
+const EXT_BUS_TOOLS = Object.freeze([
   {
     name: "browser_get_active_tab",
     description: "获取浏览器当前活动标签页的域名、标题、路由器出口线路与慢加载状态",
@@ -1724,234 +1227,7 @@ const EXT_BUS_TOOLS = [
     description: "刷新浏览器当前活动标签页以验证线路调整效果",
     input_schema: { type: "object", properties: {} },
   },
-];
-
-// currentExtBusTools adds resident.read_template while resident mode is on, and
-// resident.inspect_site (#415) when at least one site is allowed for interactive inspection.
-// The open API tool (#202) rides the same resident switch; its site allow-list is a sub-authorization.
-async function currentExtBusTools() {
-  const [settings, openApi] = await Promise.all([loadResidentSettings(chrome.storage.local), loadOpenApiSettings(chrome.storage.local)]);
-  const tools = [...EXT_BUS_TOOLS];
-  if (settings.enabled) {
-    tools.push(residentToolDef(settings.authorized));
-    if (settings.inspect_sites.length) tools.push(inspectToolDef(settings.inspect_sites));
-    tools.push(openApiToolDef(openApi));
-  }
-  return tools;
-}
-
-// ---------- browser open API (#202) ----------
-
-// Tabs an open API task is reading right now (tab id -> count): they, and the window's active
-// tab, show the "读" badge until the last task on them ends.
-const openApiReading = new Map();
-let openApiActiveMarked = new Set();
-
-function dropOwnedTab(tabId) {
-  return updateOwnedTabs(chrome.storage.local, (owned) => {
-    delete owned[String(tabId)];
-  });
-}
-
-// sweepOpenApiTabs closes tabs a caller opened and left unused for 30 minutes, and every such
-// tab once resident mode is off.
-async function sweepOpenApiTabs() {
-  const resident = await loadResidentSettings(chrome.storage.local);
-  await closeOwnedTabs(chrome.storage.local, (id) => chrome.tabs.remove(id), Date.now(), resident.enabled ? "idle" : "all");
-}
-
-async function markOpenApiReading(tabId, on) {
-  const n = (openApiReading.get(tabId) || 0) + (on ? 1 : -1);
-  if (n > 0) openApiReading.set(tabId, n);
-  else openApiReading.delete(tabId);
-  const restore = new Set();
-  if (on) {
-    await flashBadge(tabId, "读", "#1565c0", "AI浏览器助手 · 外部程序正在读取这个标签页");
-    const active = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
-    for (const t of active) {
-      if (typeof t.id !== "number" || t.id === tabId) continue;
-      openApiActiveMarked.add(t.id);
-      await flashBadge(t.id, "读", "#1565c0", "AI浏览器助手 · 外部程序正在读取其他标签页");
-    }
-    return;
-  }
-  if (!openApiReading.size) {
-    openApiActiveMarked.forEach((id) => restore.add(id));
-    openApiActiveMarked = new Set();
-  }
-  if (!openApiReading.has(tabId)) restore.add(tabId);
-  for (const id of restore) {
-    if (openApiReading.has(id)) continue;
-    const tab = await chrome.tabs.get(id).catch(() => null);
-    if (!tab) continue;
-    await clearBadge(id, "AI浏览器助手");
-    await refreshTab(tab);
-  }
-}
-
-async function executeOpenApiTool(args) {
-  await openApiOrphansClosed;
-  const pairing = await loadPairing();
-  const deps = {
-    enabled: async () => (await loadResidentSettings(chrome.storage.local)).enabled,
-    settings: () => loadOpenApiSettings(chrome.storage.local),
-    routerOrigin: pairing ? pairing.routerOrigin : "",
-    getTab: (id) => chrome.tabs.get(id).catch(() => null),
-    queryTabs: () => chrome.tabs.query({}),
-    createTab: (opts) => chrome.tabs.create(opts),
-    removeTab: (id) => chrome.tabs.remove(id),
-    hasPermission: (origins) => chrome.permissions.contains({ origins }),
-    inject: async (tabId, func, fnArgs) => {
-      const injected = await guardedExecuteScript({ target: { tabId }, func, args: fnArgs });
-      return (injected && injected[0] && injected[0].result) || null;
-    },
-    capture: (windowId, quality) => chrome.tabs.captureVisibleTab(windowId, { format: "jpeg", quality }),
-    ownedArea: chrome.storage.local,
-    now: () => Date.now(),
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    mark: (tabId, on) => markOpenApiReading(tabId, on).catch(() => {}),
-  };
-  let result;
-  try {
-    result = await withKeepAlive(() => runOpenApiTask(args, deps), { beat: residentBeat });
-  } catch (err) {
-    result = { status: "error", message: String((err && err.message) || "执行失败").slice(0, 200) };
-  }
-  const data = result.data ? JSON.stringify(result.data) : "";
-  await appendAccessLog(chrome.storage.local, {
-    at: new Date().toISOString(),
-    caller: args && args.caller,
-    action: args && args.action,
-    site: result.site || "",
-    status: result.status,
-    bytes: data.length,
-  }).catch(() => {});
-  return { ok: result.status === "ok", result, error: result.status === "ok" ? "" : result.status };
-}
-
-async function answerExtBusInvocation(inv) {
-  const execRes = await executeExtBusTool(inv.tool, inv.args || {}).catch((err) => ({
-    ok: false,
-    error: (err && err.message) || "执行工具异常",
-  }));
-  await submitExtBusResult({
-    clientId: extBusClientId,
-    invocationId: inv.invocation_id,
-    ok: !!execRes.ok,
-    result: execRes.result || null,
-    error: execRes.error || "",
-  }).catch(() => {});
-}
-
-// residentSiteAuthorized: resident mode on, interactive inspection allowed for this site, and the
-// browser still holds the site's host permission.
-async function residentSiteAuthorized(site) {
-  const settings = await loadResidentSettings(chrome.storage.local);
-  if (!settings.enabled || !settings.inspect_sites.includes(site.origin)) return false;
-  return chrome.permissions.contains({ origins: [...site.permissionOrigins] });
-}
-
-// injectResidentPage loads resident-page.js into the tab's isolated world (once per page), then
-// runs one call of it.
-const RESIDENT_PAGE_FILE = "src/lib/resident-page.js";
-async function callResidentPage(tabId, fn, args) {
-  const loaded = await guardedExecuteScript({ target: { tabId }, files: [RESIDENT_PAGE_FILE] });
-  if (!loaded) return null;
-  const injected = await guardedExecuteScript({ target: { tabId }, func: fn, args });
-  return (injected && injected[0] && injected[0].result) || null;
-}
-function residentPageAct(action, cfg) {
-  return globalThis.__cairnResidentPage ? globalThis.__cairnResidentPage.act(action, cfg) : null;
-}
-function residentPageRead(region, maxChars) {
-  return globalThis.__cairnResidentPage ? globalThis.__cairnResidentPage.readRegion(region, maxChars) : null;
-}
-
-// residentTemplateAuthorized: resident mode on, this template allowed by the owner, and the
-// browser still holds the template's host permission (the owner may revoke it in Chrome).
-async function residentTemplateAuthorized(template) {
-  const settings = await loadResidentSettings(chrome.storage.local);
-  if (!settings.enabled || !settings.authorized.includes(template.id)) return false;
-  return chrome.permissions.contains({ origins: [...template.permissionOrigins] });
-}
-
-const residentDeps = {
-  createTab: (url) => chrome.tabs.create({ url, active: false }),
-  getTab: (id) => chrome.tabs.get(id).catch(() => null),
-  removeTab: (id) => chrome.tabs.remove(id),
-  readPage: async (id) => {
-    const injected = await guardedExecuteScript({
-      target: { tabId: id },
-      func: readVisibleText,
-      args: [RESIDENT_READ_CHARS],
-    });
-    return (injected && injected[0] && injected[0].result) || null;
-  },
-  // View-only clicks named by the template; the deny list is checked again inside the page.
-  clickControl: async (id, step, denySource) => {
-    const injected = await guardedExecuteScript({
-      target: { tabId: id },
-      func: clickResidentControl,
-      args: [step, denySource],
-    });
-    return (injected && injected[0] && injected[0].result) || null;
-  },
-  isAuthorized: residentTemplateAuthorized,
-  trackTab: (id) => {
-    residentTabIds.add(id);
-    return trackResidentTab(chrome.storage.session, id);
-  },
-  untrackTab: (id) => {
-    residentTabIds.delete(id);
-    return untrackResidentTab(chrome.storage.session, id);
-  },
-  now: () => Date.now(),
-  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-};
-
-// residentBeat keeps this client fresh on the bus during a run. Until the router serves
-// /api/ext/bus/heartbeat (404), re-registering with the same tools refreshes LastSeen instead; it
-// does not touch the invocation being run. Errors are ignored.
-async function residentBeat() {
-  if (!extBusClientId) return;
-  try {
-    await extBusHeartbeat({ clientId: extBusClientId });
-  } catch (err) {
-    if (!(err instanceof RouterError) || err.status !== 404) return;
-    const pairing = await loadPairing();
-    if (!pairing) return;
-    await registerExtBus({
-      clientName: pairing.name || "AI浏览器助手",
-      version: EXTENSION_VERSION,
-      tools: await currentExtBusTools(),
-    }).catch(() => {});
-  }
-}
-
-const inspectDeps = {
-  ...residentDeps,
-  isSiteAuthorized: residentSiteAuthorized,
-  navigate: (id, url) => chrome.tabs.update(id, { url }),
-  act: (id, action, cfg) => callResidentPage(id, residentPageAct, [action, cfg]),
-  readRegion: (id, region, maxChars) => callResidentPage(id, residentPageRead, [region, maxChars]),
-};
-
-async function executeInspectTool(args) {
-  const result = await withKeepAlive(() => runResidentInspect(args, inspectDeps), { beat: residentBeat });
-  await saveResidentLast(chrome.storage.local, { origin: result.origin, status: result.status, at: result.read_at }).catch(() => {});
-  return { ok: result.status === "ok", result, error: result.status === "ok" ? "" : result.status };
-}
-
-async function executeResidentTool(args) {
-  const result = await withKeepAlive(() => runResidentTemplate(args, residentDeps), { beat: residentBeat });
-  await saveResidentLast(chrome.storage.local, {
-    templateId: result.template_id,
-    status: result.status,
-    at: result.read_at,
-  }).catch(() => {});
-  // The structured status always travels in `result`; `ok` mirrors status === "ok".
-  return { ok: result.status === "ok", result, error: result.status === "ok" ? "" : result.status };
-}
+]);
 
 async function getActiveTabContext(pairing) {
   const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -1961,13 +1237,9 @@ async function getActiveTabContext(pairing) {
   return { tab, host };
 }
 
-async function executeExtBusTool(toolName, args = {}) {
+async function executeExtBusTool(toolName) {
   const pairing = await loadPairing();
   if (!pairing) return { ok: false, error: "浏览器助手尚未与路由器配对" };
-  // Resident templates never touch the active tab, so they are handled before it is looked up.
-  if (toolName === RESIDENT_TOOL_NAME) return executeResidentTool(args);
-  if (toolName === RESIDENT_INSPECT_TOOL_NAME) return executeInspectTool(args);
-  if (toolName === OPEN_API_TOOL_NAME) return executeOpenApiTool(args);
   const { tab, host } = await getActiveTabContext(pairing);
   if (!tab) return { ok: false, error: "当前没有活动的浏览器标签页" };
 
@@ -2046,7 +1318,7 @@ async function executeExtBusTool(toolName, args = {}) {
         result: {
           host,
           degraded: true,
-          reason: "当前页面尚未授予脚本读取权限，请用户在浏览器助手弹窗点击“深度诊断卡顿子域名”触发一次性授权",
+          reason: "当前页面尚未授予脚本读取权限，请在浏览器助手主面板点击“网页异常诊断”触发一次性授权",
           slow_sub_hosts: [],
         },
       };
@@ -2059,6 +1331,20 @@ async function executeExtBusTool(toolName, args = {}) {
   }
 
   return { ok: false, error: `未知浏览器工具：${toolName}` };
+}
+
+async function answerExtBusInvocation(inv) {
+  const execRes = await executeExtBusTool(inv.tool).catch((err) => ({
+    ok: false,
+    error: (err && err.message) || "执行工具异常",
+  }));
+  await submitExtBusResult({
+    clientId: extBusClientId,
+    invocationId: inv.invocation_id,
+    ok: !!execRes.ok,
+    result: execRes.result || null,
+    error: execRes.error || "",
+  }).catch(() => {});
 }
 
 function scheduleExtBusRestart(delayMs) {
@@ -2083,17 +1369,13 @@ async function startExtBusLoop() {
         break;
       }
       lastAttemptedPairing = curPairing;
-      // (Re-)register when unregistered or when resident mode / authorizations changed.
-      const tools = await currentExtBusTools();
-      const toolsSig = JSON.stringify(tools);
-      if (!extBusClientId || toolsSig !== extBusToolsSig) {
+      if (!extBusClientId) {
         const reg = await registerExtBus({
           clientName: curPairing.name || "AI浏览器助手",
           version: EXTENSION_VERSION,
-          tools,
+          tools: EXT_BUS_TOOLS,
         });
         extBusClientId = (reg && reg.client_id) || "";
-        extBusToolsSig = toolsSig;
         await applyNotificationsFromServer(reg, { refreshIfChangedOnly: false });
       }
       const cachedNotif = await getCachedNotifications();
@@ -2101,13 +1383,7 @@ async function startExtBusLoop() {
       const polled = await pollExtBus({ clientId: extBusClientId, timeoutSec: 15, notifSeq });
       await applyNotificationsFromServer(polled, { refreshIfChangedOnly: true });
       const invs = (polled && Array.isArray(polled.invocations)) ? polled.invocations : [];
-      sweepOpenApiTabs().catch(() => {});
       for (const inv of invs) {
-        // Open API tasks run side by side (the router allows two per browser); the rest stay serial.
-        if (inv.tool === OPEN_API_TOOL_NAME) {
-          answerExtBusInvocation(inv);
-          continue;
-        }
         await answerExtBusInvocation(inv);
       }
     }
@@ -2141,14 +1417,7 @@ async function startExtBusLoop() {
   }
 }
 
-// A previous service-worker instance may have been stopped mid-run: close its resident tabs.
-closeLeftoverResidentTabs(chrome.storage.session, (id) => chrome.tabs.remove(id)).catch(() => {});
-closeLeftoverMonitorTabs(chrome.storage.session, (id) => chrome.tabs.remove(id)).catch(() => {});
-// After an extension reload or a browser restart, close the tabs programs had opened (#202).
-// Open API tasks wait for this, so a tab opened by a new task is never taken for an orphan.
-const openApiOrphansClosed = closeOrphanTabs(chrome.storage.local, chrome.storage.session, (id) => chrome.tabs.get(id).catch(() => null), (id) => chrome.tabs.remove(id)).catch(() => {});
-
-// ---------- Pre-flight Route Policy Guard & Right-Click AI Page Diagnose ----------
+// ---------- Pre-flight Route Policy Guard & Page Diagnose ----------
 
 async function syncGuardProtectedList(force = false) {
   const pairing = await loadPairing();
@@ -2190,13 +1459,11 @@ async function maybeRunPreflightGuard(tabId, rawUrl) {
     return false;
   }
 
-  // Respect local ephemeral allow-once token.
   const allowGot = await chrome.storage.session.get(GUARD_ALLOW_ONCE_KEY);
   if (isLocalAllowOnceActive(allowGot && allowGot[GUARD_ALLOW_ONCE_KEY], host, Date.now())) {
     return false;
   }
 
-  // Deduplicate rapid onUpdated events for the same tab + URL.
   const dedupKey = `${tabId}:${rawUrl}`;
   if (preflightInflight.get(tabId) === dedupKey) return false;
   preflightInflight.set(tabId, dedupKey);
@@ -2232,8 +1499,6 @@ async function maybeRunPreflightGuard(tabId, rawUrl) {
 }
 
 async function collectSanitizedTabTelemetry(tabId) {
-  // Strict zero-privacy-leakage: only collect resource hostnames with zero transfer / error timing
-  // and matched generic error keywords from visible text. Never read cookies, headers, or form values.
   try {
     const injected = await guardedExecuteScript({
       target: { tabId },
@@ -2313,95 +1578,6 @@ async function runContextPageDiagnose(tab, host) {
   }
 }
 
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (!msg || !sender || sender.id !== chrome.runtime.id) return false;
-  if (msg && msg.type === "guard_refresh_protected") {
-    syncGuardProtectedList(true)
-      .then(() => sendResponse({ ok: true }))
-      .catch(() => sendResponse({ ok: false }));
-    return true;
-  }
-  return undefined;
-});
-
-// ---------- Unified Web Monitor Track-B Scheduler (cairn.monitor.recipe/v1) ----------
-
-const monitorRunnerDeps = {
-  fetchImpl: (...args) => fetch(...args),
-  createTab: (url) => chrome.tabs.create({ url, active: false }),
-  getTab: (id) => chrome.tabs.get(id).catch(() => null),
-  removeTab: (id) => chrome.tabs.remove(id),
-  execInTab: async (tabId, func, args) => {
-    const injected = await guardedExecuteScript({ target: { tabId }, func, args });
-    return (injected && injected[0] && injected[0].result) || null;
-  },
-  trackTab: (id) => {
-    residentTabIds.add(id);
-    return trackMonitorTab(chrome.storage.session, id);
-  },
-  untrackTab: (id) => {
-    residentTabIds.delete(id);
-    return untrackMonitorTab(chrome.storage.session, id);
-  },
-  now: () => Date.now(),
-  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-};
-
-function ensureMonitorTickAlarm() {
-  if (chrome.alarms && chrome.alarms.create) {
-    chrome.alarms.create(MONITOR_TICK_ALARM, { periodInMinutes: MONITOR_TICK_MINUTES });
-  }
-}
-
-async function runPendingMonitorTasks() {
-  if (monitorTickInflight) return { ok: true, skipped: true, ran: 0 };
-  const monitorOn = await isFeatureEnabled("web-monitor").catch(() => true);
-  if (!monitorOn) return { ok: true, skipped: true, disabled: true, ran: 0 };
-  const pairing = await loadPairing();
-  if (!pairing) return { ok: false, skipped: true, ran: 0 };
-  monitorTickInflight = true;
-  try {
-    const clientId = await getOrCreateInstanceId(chrome.storage.local);
-    const res = await fetchMonitorPendingTasks(clientId);
-    const tasks = Array.isArray(res && res.tasks) ? res.tasks : Array.isArray(res) ? res : [];
-    let ran = 0;
-    for (const task of tasks) {
-      const outcome = await runBrowserMonitorTask(task, monitorRunnerDeps);
-      ran += 1;
-      const reportRes = await reportMonitorResult({
-        recipe_id: outcome.recipe_id,
-        client_id: clientId,
-        status: outcome.status,
-        values: outcome.values,
-        error_hint: outcome.error_hint || "",
-      }).catch(() => null);
-
-      if (outcome.status === "auth_expired") {
-        await recordMonitorAuthAlert(
-          {
-            recipe_id: outcome.recipe_id,
-            name: (task && task.meta && task.meta.name) || outcome.recipe_id,
-            url: (task && task.source && task.source.url) || "",
-            detected_at: new Date().toISOString(),
-          },
-          chrome.storage.local,
-        ).catch(() => {});
-        await refreshActive(false);
-      } else if (outcome.status === "ok") {
-        await clearMonitorAuthAlert(outcome.recipe_id, chrome.storage.local).catch(() => {});
-      }
-    }
-    return { ok: true, ran };
-  } catch (err) {
-    return { ok: false, ran: 0, error: (err && err.message) || "拉取监控任务失败" };
-  } finally {
-    monitorTickInflight = false;
-  }
-}
-
-const HANDSHAKE_SYNC_TTL_MS = 60 * 1000;
-let handshakeSyncInflight = null;
-
 async function syncRouterHandshake(force = false) {
   const pairing = await loadPairing();
   if (!pairing) return null;
@@ -2434,10 +1610,6 @@ async function syncRouterHandshake(force = false) {
 }
 
 // ---------- Zero-Injection AI Vault Shield Runtime (ADR-061) ----------
-
-const VAULT_EXIT_PROFILE_TTL_MS = 30 * 1000;
-let vaultExitProfileInflight = null;
-let vaultManagementListenersBound = false;
 
 async function syncVaultExitProfile(force = false) {
   const pairing = await loadPairing();
@@ -2557,7 +1729,7 @@ async function checkVaultIncognitoWindows(vaultEnabled) {
       await maybeNotifyVaultPitfall({ kind: "incognito", vaultEnabled: true }).catch(() => {});
     }
   } catch {
-    /* ignore window query errors */
+    /* ignore */
   }
 }
 
@@ -2576,11 +1748,9 @@ async function syncVaultShieldState({ forceProfile = false } = {}) {
       () => settings,
     );
   }
-
   if (settings.enabled) {
     await checkVaultIncognitoWindows(true);
   }
-
   const health = evaluateVaultHealth({
     pairing,
     exitProfile,
@@ -2607,8 +1777,6 @@ if (chrome.permissions && chrome.permissions.onRemoved) {
   });
 }
 
-// Syncs OEM branding strictly in the MV3 Service Worker ONLY when host permission for the paired
-// router origin is granted (bypassing CORS cleanly so legacy routers never emit foreground CORS errors).
 async function syncRouterBranding({ force = false, routerOrigin = "" } = {}) {
   const pairing = await loadPairing().catch(() => null);
   const origin = String(routerOrigin || (pairing && pairing.routerOrigin) || "").trim();
@@ -2633,8 +1801,222 @@ async function syncRouterBranding({ force = false, routerOrigin = "" } = {}) {
   );
 }
 
+// ---------- Unified Message Router ----------
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || !sender || sender.id !== chrome.runtime.id) return false;
+
+  if (msg.type === "inspection") {
+    (async () => {
+      const { tabId, host, result } = msg;
+      if (host && result) {
+        await chrome.storage.session.set({ [CACHE_PREFIX + host]: { ts: Date.now(), result } });
+      }
+      if (typeof tabId === "number") await applyBadge(tabId, result);
+      sendResponse({ ok: true });
+    })();
+    return true;
+  }
+  if (msg.type === "poll-notifications") {
+    (async () => {
+      const payload = await pollNotifications(!!msg.force);
+      sendResponse({ ok: true, payload });
+    })();
+    return true;
+  }
+  if (msg.type === "notifications-updated") {
+    (async () => {
+      if (msg.payload) await chrome.storage.session.set({ [NOTIF_STORAGE_KEY]: msg.payload });
+      await refreshActive(false);
+      sendResponse({ ok: true });
+    })();
+    return true;
+  }
+  if (msg.type === "open-router-verify") {
+    (async () => {
+      const pairing = await loadPairing();
+      if (!pairing) {
+        sendResponse({ ok: false });
+        return;
+      }
+      const loc = (msg.loc && msg.loc.target_tab)
+        ? msg.loc
+        : { target_tab: "settings", target_sub_tab: "policy", target_selector: "#domainSlotRulesCard" };
+      const url = jumpURL(pairing.routerOrigin, loc) || `${pairing.routerOrigin}/#overview`;
+      await chrome.tabs.create({ url });
+      sendResponse({ ok: true });
+    })();
+    return true;
+  }
+  if (msg.type === "capsule-check-tab") {
+    (async () => {
+      const tab = typeof msg.tabId === "number" ? await chrome.tabs.get(msg.tabId).catch(() => null) : null;
+      if (tab) await refreshTab(tab, !!msg.force, { evaluateCapsule: true });
+      sendResponse({ ok: true });
+    })();
+    return true;
+  }
+  if (msg.type === "start-code-free-pair") {
+    (async () => {
+      try {
+        const res = await startCodeFreePairInBackground({
+          candidates: msg.candidates,
+          rawName: msg.rawName,
+          explicitName: !!msg.explicitName,
+        });
+        sendResponse(res);
+      } catch (err) {
+        sendResponse({ ok: false, error: (err && err.message) || "发起授权失败，请重试" });
+      }
+    })();
+    return true;
+  }
+  if (msg.type === "cancel-code-free-pair") {
+    (async () => {
+      await clearPendingPair(chrome.storage.local).catch(() => {});
+      await stopPendingPairPolling();
+      await chrome.storage.session.remove(PENDING_PAIR_NOTICE_KEY).catch(() => {});
+      sendResponse({ ok: true });
+    })();
+    return true;
+  }
+  if (msg.type === "check-pending-pair") {
+    (async () => {
+      await ensurePendingPairPolling();
+      const pollRes = await runPendingPairPoll();
+      const [pending, pairing] = await Promise.all([
+        loadPendingPair(chrome.storage.local).catch(() => null),
+        loadPairing().catch(() => null),
+      ]);
+      sendResponse({ ok: true, pollRes, pending, pairing });
+    })();
+    return true;
+  }
+  if (msg.type === "route-card-lock") {
+    (async () => {
+      const pairing = await loadPairing();
+      const domain = normalizeDomain(msg.domain || "");
+      if (!pairing) {
+        sendResponse({ ok: false, error: "浏览器助手尚未与路由器配对，请先点击工具栏图标配对。" });
+        return;
+      }
+      if (!domain) {
+        sendResponse({ ok: false, error: "当前页面不支持锁定出口线路。" });
+        return;
+      }
+      const res = await performSafeResidentialLock(domain);
+      const cardData = await fetchRouteDetailsCardData(domain, {
+        pairing,
+        force: true,
+        notice: res.detail || res.error || "",
+        noticeTone: res.ok ? (res.tone || "ok") : "error",
+      });
+      if (sender && sender.tab && typeof sender.tab.id === "number" && res.ok) {
+        await flashBadge(sender.tab.id, "锁", res.tone === "warn" ? "#d97706" : "#2e8540", res.detail);
+        setTimeout(() => {
+          refreshTab(sender.tab, true).catch(() => {});
+        }, 1500);
+      }
+      sendResponse(res.ok ? { ok: true, cardData } : { ok: false, error: res.error, cardData });
+    })();
+    return true;
+  }
+  if (msg.type === "route-card-probe-webrtc") {
+    (async () => {
+      const policyState = await readWebRTCProtectionState().catch(() => null);
+      if (policyState && policyState.protected) {
+        sendResponse({ ok: true, webrtcStatus: resolveEffectiveWebRTCStatus(null, policyState) });
+        return;
+      }
+      const tab = sender && sender.tab ? sender.tab : null;
+      let probeRes = null;
+      if (tab && typeof tab.id === "number" && chrome.scripting && chrome.scripting.executeScript) {
+        try {
+          const injected = await guardedExecuteScript(
+            {
+              target: { tabId: tab.id },
+              func: runLocalWebRTCProbeInPage,
+              args: [150],
+            },
+            tab.url || "",
+          );
+          probeRes = (injected && injected[0] && injected[0].result) || null;
+        } catch {
+          probeRes = null;
+        }
+      }
+      sendResponse({
+        ok: true,
+        webrtcStatus: probeRes ? resolveEffectiveWebRTCStatus(probeRes, policyState) : null,
+      });
+    })();
+    return true;
+  }
+  if (msg.type === "route-card-copy-diag") {
+    (async () => {
+      const pairing = await loadPairing();
+      const tab = sender && sender.tab ? sender.tab : null;
+      const host = normalizeDomain(msg.domain || "") ||
+        (tab ? inspectableHost(tab.url || "", pairing ? pairing.routerOrigin : "") : "");
+      const protectedCache = pairing ? await syncGuardProtectedList(false).catch(() => null) : null;
+      const routerGroups = (protectedCache && protectedCache.groups) || null;
+      const grp = host ? findHighRiskGroup(host, routerGroups) : null;
+      const [preflightRes, inspectRes, exitProfile, telemetry] = await Promise.all([
+        pairing && host
+          ? guardPreflight(host, {
+              relatedDomains: grp ? grp.domains : [],
+              highRiskHint: !!grp,
+              serviceGroup: grp ? grp.name : "",
+            }).catch(() => null)
+          : Promise.resolve(null),
+        pairing && host ? cachedInspect(host, false).catch(() => null) : Promise.resolve(null),
+        pairing ? syncVaultExitProfile(false).catch(() => null) : Promise.resolve(null),
+        tab && typeof tab.id === "number"
+          ? collectSanitizedTabTelemetry(tab.id).catch(() => ({ failedRequests: [], errorSignals: [] }))
+          : Promise.resolve({ failedRequests: [], errorSignals: [] }),
+      ]);
+      const text = formatSanitizedDiagText({
+        host,
+        preflight: preflightRes,
+        inspectResult: inspectRes,
+        exitProfile,
+        routerGroups,
+        failedRequests: telemetry.failedRequests,
+        errorSignals: telemetry.errorSignals,
+        paired: Boolean(pairing),
+        browserTimeZone: getLocalBrowserTimeZone(),
+        browserLanguage: getLocalBrowserLanguage(),
+        webrtcStatus: msg.webrtcStatus || null,
+        timestamp: new Date().toISOString().replace("T", " ").slice(0, 19),
+      });
+      sendResponse({ ok: true, text });
+    })();
+    return true;
+  }
+  if (msg.type === "guard_refresh_protected") {
+    syncGuardProtectedList(true)
+      .then(() => sendResponse({ ok: true }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+  if (msg.type === "run-page-diagnose") {
+    (async () => {
+      const tab = typeof msg.tabId === "number" ? await chrome.tabs.get(msg.tabId).catch(() => null) : null;
+      const pairing = await loadPairing().catch(() => null);
+      if (!tab || !pairing) {
+        sendResponse({ ok: false });
+        return;
+      }
+      const host = normalizeDomain(msg.host || "") || inspectableHost(tab.url || "", pairing.routerOrigin);
+      if (!host) {
+        sendResponse({ ok: false });
+        return;
+      }
+      await runContextPageDiagnose(tab, host);
+      sendResponse({ ok: true });
+    })();
+    return true;
+  }
   if (msg.type === "branding-sync") {
     syncRouterBranding({ force: Boolean(msg.force), routerOrigin: msg.routerOrigin || "" })
       .then((branding) => sendResponse({ ok: true, branding }))
@@ -2663,20 +2045,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     })();
     return true;
   }
-  return undefined;
+  return false;
 });
 
-ensureMonitorTickAlarm();
-
-// Start ext-bus loop when service worker wakes up (no-op if unpaired).
 autoBootstrapZeroTouch().catch(() => {});
 startExtBusLoop();
 syncGuardProtectedList(false).catch(() => {});
 syncRouterHandshake(false).catch(() => {});
 bindVaultManagementListeners();
 syncVaultShieldState({ forceProfile: false }).catch(() => {});
-
-// Resume any pending code-free pairing request persisted across SW sleep or popup close.
 ensurePendingPairPolling()
   .then((active) => {
     if (active) return runPendingPairPoll();

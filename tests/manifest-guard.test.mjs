@@ -74,16 +74,11 @@ test("install requests no site access and keeps privacy/management as optional p
   }
 });
 
-test("shipped files only reference private-network, RFC2606 example, CairnOS official, or domestic DeepSeek hosts (zero foreign AI/monitor/audit whitelists)", () => {
+test("shipped files only reference private-network, RFC2606 example, or CairnOS official hosts (zero foreign AI/monitor/audit whitelists)", () => {
   const allowed = new RegExp(
     "^(localhost|127\\.0\\.0\\.1|\\*|(?:[\\w-]+\\.)*(?:example|test|invalid|local|lan)|(?:[\\w-]+\\.)*example\\.(?:com|org|net)" +
-      "|cairnos\\.net|192\\.168\\.\\d+\\.\\d+|10\\.\\d+\\.\\d+\\.\\d+|172\\.(?:1[6-9]|2\\d|3[01])\\.\\d+\\.\\d+)$",
+      "|(?:[\\w-]+\\.)*cairnos\\.net|192\\.168\\.\\d+\\.\\d+|10\\.\\d+\\.\\d+\\.\\d+|172\\.(?:1[6-9]|2\\d|3[01])\\.\\d+\\.\\d+)$",
   );
-  const allowedDeepSeekByFile = new Map([
-    ["src/lib/web-ai-assist.js", new Set(["chat.deepseek.com"])],
-    ["src/lib/resident-templates.js", new Set(["platform.deepseek.com"])],
-    ["src/lib/monitor-builtin-templates.js", new Set(["status.deepseek.com"])],
-  ]);
 
   for (const { rel, text } of collectFiles()) {
     if (rel === "manifest.json") continue;
@@ -91,8 +86,6 @@ test("shipped files only reference private-network, RFC2606 example, CairnOS off
       const fullUrl = m[0];
       if ((rel === "src/lib/branding.js" || rel.endsWith(".svg")) && fullUrl === "http://www.w3.org/2000/svg") continue;
       const host = m[1].split("/")[0].toLowerCase();
-      const fileAllowed = allowedDeepSeekByFile.get(rel);
-      if (fileAllowed && fileAllowed.has(host)) continue;
       assert.match(host, allowed, `${rel} references non-whitelisted host ${host}`);
     }
   }

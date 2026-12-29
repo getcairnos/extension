@@ -1,5 +1,6 @@
 // Shared theme preference helpers for Cairn Browser Assistant.
-// Supports "auto" (follow OS prefers-color-scheme), "light" (Classic), and "dark" (Obsidian).
+// Supports "auto" (follow OS prefers-color-scheme), "light" (Classic), and "dark" (Obsidian),
+// plus cross-client ui_theme sync from router status payloads (ADR-087).
 
 import { THEME_PREF_KEY } from "./storage-keys.js";
 
@@ -64,4 +65,27 @@ export async function saveThemePref(mode, storage) {
     }
   }
   return next;
+}
+
+// Syncs router cross-client theme preference ONLY when the router explicitly flags
+// ui_theme_explicit === true with a valid ui_theme ("auto" | "light" | "dark" | "system").
+export async function syncThemeFromRouterStatus(statusPayload, storage) {
+  if (!statusPayload || typeof statusPayload !== "object") {
+    return { applied: false, mode: null };
+  }
+  if (statusPayload.ui_theme_explicit !== true) {
+    return { applied: false, mode: null };
+  }
+  const raw = String(statusPayload.ui_theme || "").trim().toLowerCase();
+  const normalized = raw === "system" ? "auto" : raw;
+  if (normalized !== "auto" && normalized !== "light" && normalized !== "dark") {
+    return { applied: false, mode: null };
+  }
+  const current = await loadThemePref(storage);
+  if (current === normalized) {
+    applyThemeAttr(normalized);
+    return { applied: false, mode: normalized };
+  }
+  await saveThemePref(normalized, storage);
+  return { applied: true, mode: normalized };
 }

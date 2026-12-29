@@ -11,11 +11,8 @@ import {
 } from "../src/lib/local-pairing.js";
 import {
   inspectDomain,
-  postAiBusChat,
-  resetAiBusEndpointCache,
   RouterError,
   setDomainExit,
-  streamAiChat,
 } from "../src/lib/router-api.js";
 
 function createMockChrome({ initialPairing = null, instanceId = "inst-dhcp-test" } = {}) {
@@ -183,9 +180,8 @@ test("Case 1: HTTP 401 triggers silent re-inherit from 127.0.0.1:18618 and singl
   }
 });
 
-test("Case 2: HTTP 403 (cross-day Wi-Fi DHCP device IP mismatch) triggers silent re-inherit and retries 200 across REST & AI chat", async () => {
+test("Case 2: HTTP 403 (cross-day Wi-Fi DHCP device IP mismatch) triggers silent re-inherit and retries 200", async () => {
   resetSilentReinheritStateForTest();
-  resetAiBusEndpointCache();
   const origChrome = globalThis.chrome;
   const origFetch = globalThis.fetch;
 
@@ -232,23 +228,14 @@ test("Case 2: HTTP 403 (cross-day Wi-Fi DHCP device IP mismatch) triggers silent
           403,
         );
       }
-      if (tok === "rebound-dhcp-ip-tok") {
-        if (u.includes("/api/ext/route-inspect")) {
-          return jsonResponse({ ok: true, domain: "api.example.com", decision: "proxy" }, 200);
-        }
-        if (u.includes("/api/ext/ai-chat")) {
-          return jsonResponse({ ok: true, reply: "网络诊断正常" }, 200);
-        }
-        if (u.includes("/api/ai-bus/chat")) {
-          return jsonResponse({ ok: true, reply: "总线对话正常", model: "cairn-fast" }, 200);
-        }
+      if (tok === "rebound-dhcp-ip-tok" && u.includes("/api/ext/route-inspect")) {
+        return jsonResponse({ ok: true, domain: "api.example.com", decision: "proxy" }, 200);
       }
     }
     throw new Error("Unexpected fetch URL: " + u);
   };
 
   try {
-    // 2a. Standard call() path heals on 403 IP mismatch and retries 200
     const inspectRes = await inspectDomain("api.example.com");
     assert.equal(inspectRes.ok, true);
     assert.equal(helperInheritCalls, 1);
@@ -256,37 +243,10 @@ test("Case 2: HTTP 403 (cross-day Wi-Fi DHCP device IP mismatch) triggers silent
     assert.equal(routerCalls[0].token, "stale-dhcp-ip-tok");
     assert.equal(routerCalls[1].token, "rebound-dhcp-ip-tok");
     assert.equal(mock.localMap.get("pairing").deviceIp, "192.168.123.188");
-
-    // 2b. streamAiChat() also heals on 403 IP mismatch when cooldown is cleared
-    resetSilentReinheritStateForTest();
-    mock.sessionMap.clear();
-    mock.localMap.set("pairing", {
-      routerOrigin: "http://192.168.123.1",
-      token: "stale-dhcp-ip-tok",
-      role: "admin",
-    });
-    const chatRes = await streamAiChat({ message: "检查当前线路" });
-    assert.equal(chatRes.ok, true);
-    assert.equal(chatRes.reply, "网络诊断正常");
-    assert.equal(helperInheritCalls, 2);
-
-    // 2c. postAiBusChat() (stored pairing) also heals on 403 IP mismatch
-    resetSilentReinheritStateForTest();
-    mock.sessionMap.clear();
-    mock.localMap.set("pairing", {
-      routerOrigin: "http://192.168.123.1",
-      token: "stale-dhcp-ip-tok",
-      role: "admin",
-    });
-    const busRes = await postAiBusChat({ message: "摘要", model: "cairn-fast" });
-    assert.equal(busRes.ok, true);
-    assert.equal(busRes.reply, "总线对话正常");
-    assert.equal(helperInheritCalls, 3);
   } finally {
     globalThis.fetch = origFetch;
     globalThis.chrome = origChrome;
     resetSilentReinheritStateForTest();
-    resetAiBusEndpointCache();
   }
 });
 

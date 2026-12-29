@@ -19,10 +19,10 @@ import {
 } from "./router-api.js";
 
 export { isDeviceIpMismatch403, isReinheritableAuthError };
-import { LOCAL_DESKTOP_HELPER_ORIGIN } from "./intent-handoff.js";
 import { formatReadableError } from "./readable-text.js";
 import { REINHERIT_401_COOLDOWN_KEY } from "./storage-keys.js";
 
+export const LOCAL_DESKTOP_HELPER_ORIGIN = "http://127.0.0.1:18618";
 export { REINHERIT_401_COOLDOWN_KEY };
 export const LOCAL_PAIRING_PROBE_TIMEOUT_MS = 900;
 export const LOCAL_PAIRING_INHERIT_TIMEOUT_MS = 35000;
@@ -48,6 +48,7 @@ export function normalizeSafeLocalRouterOrigin(raw) {
       /^172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(host) ||
       /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(host);
     const isLocalHost =
+      host === "router.cairnos.net" ||
       /^[a-z0-9-]+$/.test(host) ||
       /\.(?:local|lan|internal|home\.arpa)$/.test(host);
     if (!isLoopback && !isPrivateV4 && !isLocalHost) return "";

@@ -66,9 +66,6 @@ h2 {
   font-size: var(--text-body);
   line-height: 1.55;
 }
-.rules {
-  padding-left: 18px;
-}
 .status {
   margin: 0;
   font-size: var(--text-body);
@@ -126,14 +123,6 @@ h2 {
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-.tpl-state {
-  font-size: var(--text-badge);
-  color: var(--muted);
-}
-.tpl-state.on {
-  color: var(--green-text);
-  font-weight: 500;
-}
 
 .add-row {
   display: flex;
@@ -162,14 +151,6 @@ h2 {
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
-}
-.tpl-actions label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--text-body);
-  color: var(--text-2);
-  white-space: nowrap;
 }
 
 button {
@@ -250,28 +231,6 @@ button.danger-btn:hover:not(:disabled) {
   border: 1px dashed var(--primary-border);
 }
 
-.access-log {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  max-height: 220px;
-  overflow-y: auto;
-  display: grid;
-  gap: 4px;
-  font-size: var(--text-body);
-  font-variant-numeric: tabular-nums;
-}
-.access-log li {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--muted);
-}
-.access-log li.ok {
-  color: var(--text-2);
-}
-
 /* Segmented theme selector (aligned with Cairn Router WebUI) */
 .seg-group {
   display: inline-flex;
@@ -308,70 +267,4 @@ button.danger-btn:hover:not(:disabled) {
   border-color: var(--primary-border);
   font-weight: 600;
   box-shadow: var(--shadow-card);
-}
-
-/* AI model tier preferences card (v4.2.3, token-only colors) */
-.model-pref-grid {
-  display: grid;
-  gap: 10px;
-}
-
-.model-pref-item {
-  display: grid;
-  gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--card-alt);
-}
-
-.model-pref-label {
-  font-size: var(--text-action);
-  font-weight: 600;
-  color: var(--text);
-}
-
-.model-pref-controls {
-  display: grid;
-  grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr);
-  gap: 8px;
-}
-
-@media (max-width: 560px) {
-  .model-pref-controls {
-    grid-template-columns: 1fr;
-  }
-}
-
-.model-select,
-.model-input {
-  width: 100%;
-  box-sizing: border-box;
-  min-width: 0;
-  height: var(--h-btn);
-  font: inherit;
-  font-size: var(--text-action);
-  padding: 0 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  background: var(--input-bg);
-  color: var(--text);
-  transition: border-color 0.14s ease;
-}
-
-.model-select:focus,
-.model-input:focus {
-  border-color: var(--primary);
-  outline: none;
-}
-
-.model-thinking-row {
-  padding-top: 2px;
-}
-
-.model-pref-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
 }

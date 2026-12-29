@@ -10,6 +10,7 @@ import {
   loadThemePref,
   normalizeThemePref,
   saveThemePref,
+  syncThemeFromRouterStatus,
   THEME_MODES,
   THEME_PREF_KEY,
 } from "../src/lib/theme-pref.js";
@@ -68,10 +69,34 @@ test("loadThemePref and saveThemePref persist cleanly to storage", async () => {
   assert.equal(await loadThemePref(store), "auto");
 });
 
+test("syncThemeFromRouterStatus syncs ui_theme ONLY when ui_theme_explicit === true", async () => {
+  const mem = new Map();
+  const store = {
+    async get(key) {
+      return mem.has(key) ? { [key]: mem.get(key) } : {};
+    },
+    async set(obj) {
+      for (const [k, v] of Object.entries(obj)) mem.set(k, v);
+    },
+  };
+  const ignored = await syncThemeFromRouterStatus({ ui_theme: "dark", ui_theme_explicit: false }, store);
+  assert.equal(ignored.applied, false);
+  assert.equal(mem.has(THEME_PREF_KEY), false);
+
+  const appliedDark = await syncThemeFromRouterStatus({ ui_theme: "dark", ui_theme_explicit: true }, store);
+  assert.equal(appliedDark.applied, true);
+  assert.equal(appliedDark.mode, "dark");
+  assert.equal(mem.get(THEME_PREF_KEY), "dark");
+
+  const appliedSys = await syncThemeFromRouterStatus({ ui_theme: "system", ui_theme_explicit: true }, store);
+  assert.equal(appliedSys.applied, true);
+  assert.equal(appliedSys.mode, "auto");
+  assert.equal(mem.get(THEME_PREF_KEY), "auto");
+});
+
 test("all extension HTML surfaces load theme-init.js synchronously in <head> before stylesheets", () => {
   const pages = [
     "src/popup/popup.html",
-    "src/sidepanel/sidepanel.html",
     "src/options/options.html",
     "src/guard/guard.html",
     "src/guard/diagnose.html",
@@ -98,7 +123,6 @@ test("cairn-tokens.css supports auto OS follow plus explicit light/dark override
 test("extension page stylesheets contain zero hardcoded hex/rgb colors", () => {
   const sheets = [
     "src/popup/popup.css",
-    "src/sidepanel/sidepanel.css",
     "src/options/options.css",
     "src/guard/guard.css",
   ];

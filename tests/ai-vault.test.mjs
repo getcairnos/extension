@@ -92,7 +92,7 @@ test("Zero-Injection runtime gate blocks all page injection in Vault mode and us
   assert.equal(allowedDaily.blocked, false);
 });
 
-test("Zero-Injection static regression guard: every executeScript in background/popup/sidepanel is guarded", () => {
+test("Zero-Injection static regression guard: every executeScript in background/popup is guarded", () => {
   const bg = readFileSync(join(ROOT, "src/background.js"), "utf8");
   const rawBgCalls = bg.match(/chrome\.scripting\.executeScript\s*\(/g) || [];
   assert.equal(
@@ -105,20 +105,16 @@ test("Zero-Injection static regression guard: every executeScript in background/
   const gateFnSlice = bg.slice(gateFnIdx, gateFnIdx + 500);
   assert.match(gateFnSlice, /shouldBlockPageInjection/, "guardedExecuteScript must enforce shouldBlockPageInjection");
 
-  for (const rel of ["src/popup/popup.js", "src/sidepanel/sidepanel.js"]) {
-    const src = readFileSync(join(ROOT, rel), "utf8");
-    const matches = [...src.matchAll(/chrome\.scripting\.executeScript\s*\(/g)];
-    assert.ok(matches.length > 0, `${rel} expected to have scripting calls`);
-    for (const m of matches) {
-      const lookbehind = src.slice(Math.max(0, m.index - 450), m.index);
-      assert.match(
-        lookbehind,
-        /shouldBlockPageInjection/,
-        `${rel} chrome.scripting.executeScript at offset ${m.index} must be guarded by shouldBlockPageInjection`,
-      );
-    }
+  const popupSrc = readFileSync(join(ROOT, "src/popup/popup.js"), "utf8");
+  const popupMatches = [...popupSrc.matchAll(/chrome\.scripting\.executeScript\s*\(/g)];
+  for (const m of popupMatches) {
+    const lookbehind = popupSrc.slice(Math.max(0, m.index - 450), m.index);
+    assert.match(
+      lookbehind,
+      /shouldBlockPageInjection/,
+      `src/popup/popup.js chrome.scripting.executeScript at offset ${m.index} must be guarded by shouldBlockPageInjection`,
+    );
   }
-
 });
 
 // ---------- 2. Legacy Whitelist Settings Stripped Completely (v4.5.5) ----------

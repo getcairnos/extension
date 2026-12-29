@@ -3,8 +3,6 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
-  DEFAULT_HIGH_RISK_DOMAINS,
-  DEFAULT_HIGH_RISK_GROUPS,
   extractSanitizedPageErrorSignals,
   findHighRiskGroup,
   isLocalAllowOnceActive,
@@ -15,8 +13,6 @@ import {
 } from "../src/lib/preflight-guard.js";
 
 test("pure-white baseline has zero hardcoded protected domains and matches router-served groups dynamically", () => {
-  assert.deepEqual(DEFAULT_HIGH_RISK_GROUPS, []);
-  assert.deepEqual(DEFAULT_HIGH_RISK_DOMAINS, []);
   assert.equal(findHighRiskGroup("app.example.org"), null);
   assert.equal(isProtectedDomain("app.example.org", []), false);
 

@@ -16,19 +16,20 @@ import {
   MENU_COPY_DIAG,
   MENU_DIAGNOSE_PAGE,
   MENU_LOCK_RESIDENTIAL,
-  MENU_OPEN_SIDEPANEL,
   MENU_ROOT,
   MENU_ROUTE_DETAILS,
   MENU_SEP_PRIMARY,
 } from "../src/lib/context-menu.js";
 
-test("buildContextMenuSpecs builds 5 in-place items + 1 separator with zero router-admin jump items", () => {
+test("buildContextMenuSpecs builds 4 practical items + 1 separator on page context only (zero selection trigger, zero sidepanel item)", () => {
   const specs = buildContextMenuSpecs();
   assert.equal(specs[0].id, MENU_ROOT);
   assert.equal(specs[0].title, "AI浏览器助手");
+  assert.deepEqual(specs[0].contexts, ["page"]);
 
   const children = specs.slice(1);
   assert.ok(children.every((s) => s.parentId === MENU_ROOT), "all items must sit directly under root");
+  assert.ok(children.every((s) => Array.isArray(s.contexts) && s.contexts.length === 1 && s.contexts[0] === "page"), "all items must use page context only");
 
   assert.deepEqual(
     children.map((s) => ({ id: s.id, type: s.type || "normal", title: s.title || "" })),
@@ -38,14 +39,15 @@ test("buildContextMenuSpecs builds 5 in-place items + 1 separator with zero rout
       { id: MENU_DIAGNOSE_PAGE, type: "normal", title: "诊断并修复当前页面" },
       { id: MENU_SEP_PRIMARY, type: "separator", title: "" },
       { id: MENU_COPY_DIAG, type: "normal", title: "复制脱敏排障信息" },
-      { id: MENU_OPEN_SIDEPANEL, type: "normal", title: "打开 AI 助手" },
     ],
   );
 
   const normalItems = children.filter((s) => (s.type || "normal") === "normal");
   const separators = children.filter((s) => s.type === "separator");
-  assert.equal(normalItems.length, 5);
+  assert.equal(normalItems.length, 4);
   assert.equal(separators.length, 1);
+
+  assert.equal(ctxMenu.MENU_OPEN_SIDEPANEL, undefined);
 
   // Removed router-admin jump items & helpers must leave no dead code behind
   for (const removedTitle of ["我的线路与节点", "我的设备", "路由器首页", "当前网站分流规则"]) {

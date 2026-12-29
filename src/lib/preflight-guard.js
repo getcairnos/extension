@@ -1,17 +1,6 @@
-// Pure pre-flight policy consistency guard helpers (zero network / DOM side effects, unit-testable).
-// Dynamic protected domain matching lives in Single Source of Truth ./ai-sites-catalog.js.
+// Pure pre-flight policy consistency guard & dynamic router protected-group helpers.
+// Zero network / DOM side effects, 100% pure-white (zero hardcoded external domain catalogs).
 
-import {
-  DEFAULT_HIGH_RISK_DOMAINS,
-  DEFAULT_HIGH_RISK_GROUPS,
-  domainMatchesPattern,
-  extractRouterProtectedGroups,
-  findGroupById,
-  findHighRiskGroup,
-  isProtectedDomain,
-  mergeRouterProtectedGroups,
-  normalizeDomain,
-} from "./ai-sites-catalog.js";
 import {
   GUARD_ALLOW_ONCE_KEY,
   GUARD_DIAG_RESULT_KEY,
@@ -20,20 +9,153 @@ import {
 } from "./storage-keys.js";
 
 export {
-  DEFAULT_HIGH_RISK_DOMAINS,
-  DEFAULT_HIGH_RISK_GROUPS,
-  domainMatchesPattern,
-  extractRouterProtectedGroups,
-  findGroupById,
-  findHighRiskGroup,
   GUARD_ALLOW_ONCE_KEY,
   GUARD_DIAG_RESULT_KEY,
   GUARD_PREF_KEY,
   GUARD_PROTECTED_CACHE_KEY,
-  isProtectedDomain,
-  mergeRouterProtectedGroups,
-  normalizeDomain,
 };
+
+export function normalizeDomain(host) {
+  return String(host || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:\*\.|\+\.|\.)+/, "")
+    .replace(/\.+$/, "");
+}
+
+export function domainMatchesPattern(host, pattern) {
+  const h = normalizeDomain(host);
+  const p = normalizeDomain(pattern);
+  if (!h || !p) return false;
+  return h === p || h.endsWith("." + p);
+}
+
+export function canonicalizeGroupId(rawId) {
+  return String(rawId || "").trim().toLowerCase();
+}
+
+function normalizeRouterGroup(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const rawId = String(raw.id || "").trim().toLowerCase();
+  const id = canonicalizeGroupId(rawId);
+  const domains = Array.from(
+    new Set(
+      (Array.isArray(raw.domains) ? raw.domains : [])
+        .map((d) => normalizeDomain(d))
+        .filter(Boolean),
+    ),
+  );
+  if (!id || domains.length === 0) return null;
+  const aliases = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(raw.aliases) ? raw.aliases : []),
+        ...(rawId && rawId !== id ? [rawId] : []),
+      ]
+        .map((a) => String(a || "").trim().toLowerCase())
+        .filter((a) => a && a !== id),
+    ),
+  );
+  const rawMainDomains = Array.isArray(raw.main_domains)
+    ? raw.main_domains
+    : Array.isArray(raw.mainDomains)
+      ? raw.mainDomains
+      : [];
+  const primary = normalizeDomain(raw.primary || domains[0] || "");
+  const mainDomains = Array.from(
+    new Set(
+      (rawMainDomains.length > 0 ? rawMainDomains : primary ? [primary] : [])
+        .map((d) => normalizeDomain(d))
+        .filter(Boolean),
+    ),
+  );
+  const isAiPlatform =
+    typeof raw.is_ai_platform === "boolean"
+      ? raw.is_ai_platform
+      : typeof raw.isAiPlatform === "boolean"
+        ? raw.isAiPlatform
+        : true;
+  return {
+    id,
+    aliases,
+    name: String(raw.name || raw.display_name || id).trim(),
+    primary,
+    isAiPlatform,
+    mainDomains,
+    domains,
+    source: "router",
+  };
+}
+
+export function extractRouterProtectedGroups(payload) {
+  if (!payload || typeof payload !== "object") return [];
+  if (Array.isArray(payload.high_risk_groups)) return payload.high_risk_groups;
+  if (Array.isArray(payload.groups)) return payload.groups;
+  return [];
+}
+
+export function mergeRouterProtectedGroups(routerGroups = null) {
+  if (!Array.isArray(routerGroups) || routerGroups.length === 0) return [];
+  const merged = [];
+  const byId = new Map();
+  for (const raw of routerGroups) {
+    const norm = normalizeRouterGroup(raw);
+    if (!norm) continue;
+    const existing = byId.get(norm.id);
+    if (existing) {
+      existing.domains = Array.from(new Set([...existing.domains, ...norm.domains]));
+      existing.mainDomains = Array.from(new Set([...existing.mainDomains, ...norm.mainDomains]));
+      existing.aliases = Array.from(new Set([...existing.aliases, ...norm.aliases]));
+    } else {
+      byId.set(norm.id, norm);
+      merged.push(norm);
+    }
+  }
+  return merged;
+}
+
+export function findGroupById(id, routerGroups = null) {
+  const want = canonicalizeGroupId(id);
+  if (!want) return null;
+  for (const g of mergeRouterProtectedGroups(routerGroups)) {
+    if (canonicalizeGroupId(g.id) === want) return g;
+    if (Array.isArray(g.aliases) && g.aliases.some((a) => canonicalizeGroupId(a) === want)) {
+      return g;
+    }
+  }
+  return null;
+}
+
+export function findHighRiskGroup(host, routerGroups = null) {
+  const h = normalizeDomain(host);
+  if (!h) return null;
+  for (const g of mergeRouterProtectedGroups(routerGroups)) {
+    if (Array.isArray(g.domains) && g.domains.some((d) => domainMatchesPattern(h, d))) {
+      return g;
+    }
+  }
+  return null;
+}
+
+export function isProtectedDomain(
+  host,
+  lockedDomains = [],
+  extraHighRiskDomains = [],
+  routerGroups = null,
+) {
+  const h = normalizeDomain(host);
+  if (!h) return false;
+  for (const d of lockedDomains || []) {
+    if (domainMatchesPattern(h, d)) return true;
+  }
+  for (const d of extraHighRiskDomains || []) {
+    if (domainMatchesPattern(h, d)) return true;
+  }
+  if (Array.isArray(routerGroups) && routerGroups.length > 0) {
+    if (findHighRiskGroup(h, routerGroups)) return true;
+  }
+  return false;
+}
 
 export function shouldInterceptPreflight(preflight, { strictHighRisk = true } = {}) {
   if (!preflight || preflight.ok !== true) return false;

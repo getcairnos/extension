@@ -37,14 +37,16 @@ function makeMemoryStorage(initial = {}) {
   };
 }
 
-test("v4.5.2 sidepanel behavior, default collapsed monitor card, pure-white label, and 192.168.123.1 gateway", () => {
+test("v4.5.2 sidepanel behavior, 2-card ADR-087 layout, pure-white label, and router.cairnos.net / 192.168.123.1 gateway", () => {
   const bg = readFileSync(join(ROOT, "src/background.js"), "utf8");
   assert.match(bg, /setPanelBehavior\(\{\s*openPanelOnActionClick:\s*true\s*\}\)/);
 
   const popupHtml = readFileSync(join(ROOT, "src/popup/popup.html"), "utf8");
-  assert.match(popupHtml, /<details id="monitorCard" class="card fold more-tools-fold monitor-card">/);
-  assert.doesNotMatch(popupHtml, /<details id="monitorCard"[^>]*\bopen\b/);
+  assert.match(popupHtml, /id="purityCard"/);
+  assert.match(popupHtml, /id="vaultCard"/);
+  assert.doesNotMatch(popupHtml, /id="monitorCard"/);
 
+  assert.equal(COMMON_ROUTER_ORIGINS[0], "http://router.cairnos.net");
   assert.ok(COMMON_ROUTER_ORIGINS.includes("http://192.168.123.1"), "COMMON_ROUTER_ORIGINS must include 192.168.123.1");
 
   const check = evaluateEnvSelfCheck({ pairing: null, rawProfile: null });

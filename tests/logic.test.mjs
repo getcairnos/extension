@@ -36,14 +36,11 @@ import {
   buildLocalPageCardData,
   compactStatusBadge,
   formatLockBarState,
-  formatUsageSummaryHint,
   pickDefaultSwitchTarget,
   shouldShowEnvRow,
   shouldShowManualSwitch,
 } from "../src/lib/popup-view.js";
 import {
-  AI_CHAT_TIMEOUT_MESSAGE,
-  AI_CHAT_TIMEOUT_MS,
   defaultClientName,
   detectBrowserBrand,
   getOrCreateInstanceId,
@@ -51,14 +48,7 @@ import {
   pingRouter,
   resolvePairNamePayload,
   RouterError,
-  sendAiChat,
 } from "../src/lib/router-api.js";
-import {
-  buildWebAiDiagPrompt,
-  redactSecrets,
-  sanitizeDiagnosticUrl,
-  WEB_AI_PLATFORM_LIST,
-} from "../src/lib/web-ai-assist.js";
 
 const FIXED_ID = "njekkogjoepclckgldbhpmfijgnaabab";
 
@@ -93,6 +83,7 @@ test("inspectableHost skips pages without an egress", () => {
   assert.equal(inspectableHost("http://192.168.1.1/#overview"), "");
   assert.equal(inspectableHost("http://[2001:db8::1]/"), "");
   assert.equal(inspectableHost("http://printer.local/"), "");
+  assert.equal(inspectableHost("http://router.cairnos.net/"), "");
   assert.equal(inspectableHost("http://localhost:3000/"), "");
   assert.equal(inspectableHost("http://gw.example.net/", "http://gw.example.net:8080"), "");
   assert.equal(inspectableHost("not a url"), "");
@@ -174,45 +165,6 @@ test("exitSummary does not repeat a country the label already names", () => {
   assert.equal(exitSummary(null), "");
 });
 
-test("L3 web AI assist exposes neutral platform and redacts URLs and secrets", () => {
-  assert.deepEqual(
-    WEB_AI_PLATFORM_LIST.map((p) => p.id),
-    ["deepseek"],
-  );
-  const cleaned = sanitizeDiagnosticUrl("https://user:pw@example.org/app?tab=1&token=abc123456&api_key=xyz#frag");
-  assert.equal(cleaned, "https://example.org/app?tab=1");
-  assert.equal(redactSecrets("Authorization: Bearer tok_1234567890 and sk-abcdef12345678"), "Authorization: Bearer [REDACTED] and [REDACTED]");
-
-  const prompt = buildWebAiDiagPrompt({
-    question: "网页返回 403",
-    host: "example.org",
-    url: "https://example.org/login?ext_token=secret123456&page=2",
-    title: "Example Login",
-    routeSummary: "出口 US-01",
-    l7Summary: "403 拒绝访问",
-    routerDiagText: "- 路由器状态：正常",
-    extraSecrets: ["my-pairing-token-9999"],
-  });
-  assert.match(prompt, /example\.org/);
-  assert.match(prompt, /page=2/);
-  assert.doesNotMatch(prompt, /secret123456/);
-  assert.doesNotMatch(prompt, /my-pairing-token-9999/);
-});
-
-test("sidepanel unpaired banner supports inline code-free pairing and recheck feedback", () => {
-  const html = readFileSync(new URL("../src/sidepanel/sidepanel.html", import.meta.url), "utf8");
-  const js = readFileSync(new URL("../src/sidepanel/sidepanel.js", import.meta.url), "utf8");
-  for (const id of ["unpairedBanner", "spRouterInput", "spQuickPairBtn", "recheckPairBtn", "spPairWaitBox", "spOpenApproveBtn", "spPairStatus"]) {
-    assert.match(html, new RegExp(`id="${id}"`), `sidepanel.html missing #${id}`);
-  }
-  assert.match(html, /自动探测并申请授权/);
-  assert.match(html, /打开路由器管理页去点“允许”/);
-  assert.match(js, /pingRouter/);
-  assert.match(js, /requestCodeFreePair/);
-  assert.match(js, /pollCodeFreePairStatus/);
-  assert.match(js, /尚未检测到已配对路由器，请直接点击“自动探测并申请授权”/);
-});
-
 test("summarizeSlowResources aggregates slow third-party hosts", () => {
   const slow = summarizeSlowResources(
     [
@@ -248,82 +200,64 @@ test("notif-prefs enforces normal, badge_only, and 1-hour mute expiration", () =
   assert.equal(shouldShowNotifBadge(payload, muted, now + 3_600_001), true);
 });
 
-test("slim popup dashboard, sidepanel anomaly chips, options low-freq controls, and 360px overflow guard", () => {
+test("slim 2-card sentinel popup dashboard, lean options controls, and ext-bus browser tools", () => {
   const html = readFileSync(new URL("../src/popup/popup.html", import.meta.url), "utf8");
-  const css = readFileSync(new URL("../src/popup/popup.css", import.meta.url), "utf8");
-  const sidepanelHtml = readFileSync(new URL("../src/sidepanel/sidepanel.html", import.meta.url), "utf8");
   const optionsHtml = readFileSync(new URL("../src/options/options.html", import.meta.url), "utf8");
   const bg = readFileSync(new URL("../src/background.js", import.meta.url), "utf8");
 
-  // Slim Popup core elements
   for (const id of [
     "openSettingsBtn",
-    "siteCard",
+    "purityCard",
+    "purityStatusDot",
+    "domainText",
     "riskBadge",
     "statusPill",
+    "statusPillText",
     "exitLineText",
     "exitIpText",
     "copyExitIpBtn",
     "exitLatencyBadge",
-    "geoRow",
-    "securityRow",
-    "securityPills",
-    "envRow",
-    "envInfoBtn",
+    "envSelfCheckBtn",
+    "envSelfCheckList",
     "lockBar",
     "guardLockBtn",
     "guardUnlockBtn",
+    "vaultCard",
+    "vaultEnableToggle",
+    "vaultChecklist",
+    "openDesktopButlerBtn",
     "diagActionBtn",
-    "openSidePanelBtn",
-    "siteSummaryBar",
-    "siteDetailToggleBtn",
-    "monitorCard",
-    "monitorEnableToggle",
-    "moreToolsDetails",
-    "statsUsageHint",
     "switchForm",
     "notifDrawer",
     "muteModeSelect",
   ]) {
     assert.match(html, new RegExp(`id="${id}"`), `popup.html missing #${id}`);
   }
-  // Removed bloated elements must not remain in Popup
   for (const removed of [
-    "guardLockCard",
-    "diagCard",
-    "boostReportCard",
-    "quickBoostBtn",
-    "jumpRuleBtn",
-    "askAiBtn",
-    "capsulePrefCard",
-    "residentLine",
-    "footBar",
-    "renameSelfBox",
-    "openApiDetails",
+    "siteCard",
+    "siteSummaryBar",
+    "envSelfCheckCard",
+    "monitorCard",
+    "moreToolsDetails",
+    "openSidePanelBtn",
+    "dlpGuardPill",
+    "aiUsageSection",
   ]) {
-    assert.doesNotMatch(html, new RegExp(`id="${removed}"`), `popup.html should not keep deprecated #${removed}`);
+    assert.doesNotMatch(html, new RegExp(`id="${removed}"`), `popup.html must not keep removed #${removed}`);
   }
-  assert.match(css, /width:\s*100%;\s*min-width:\s*320px;\s*max-width:\s*100%;\s*overflow-x:\s*hidden;/);
 
-  // Sidepanel now hosts the 4 anomaly quick chips moved from Popup
-  for (const id of ["anomalyQuickBar", "spSubDiagBtn", "spSubDiagBox", "spSubHostList"]) {
-    assert.match(sidepanelHtml, new RegExp(`id="${id}"`), `sidepanel.html missing #${id}`);
-  }
-  assert.match(sidepanelHtml, /data-signal="timeout"/);
-  assert.match(sidepanelHtml, /data-signal="blocked_403"/);
-  assert.match(sidepanelHtml, /data-signal="region_mismatch"/);
-
-  // Options now hosts pairing self-rename/unpair, capsule preference, and open API access log
   for (const id of [
     "pairingSection",
     "renameSelfBtn",
     "renameSelfBox",
     "forgetBtn",
+    "themePrefSection",
     "capsulePrefSection",
     "autoCapsuleToggle",
     "grantSitePermBtn",
-    "openApiLogSection",
-    "openApiLog",
+    "webrtcGuardSection",
+    "vaultPrefsSection",
+    "aboutBrandingSection",
   ]) {
     assert.match(optionsHtml, new RegExp(`id="${id}"`), `options.html missing #${id}`);
   }
@@ -577,13 +511,10 @@ test("popup-view helpers enforce anti-misclick manual switch rules, lock bar sta
   const domesticLock = formatLockBarState({ viewMode: "domestic", managed: true, host: "baidu.com", isLocked: false });
   assert.equal(domesticLock.visible, false);
 
-  // Local/LAN minimal view & usage hint
+  // Local/LAN minimal view
   const local = buildLocalPageCardData({ url: "http://192.168.123.1/#overview", title: "成蹊路由器" });
   assert.equal(local.viewMode, "local");
   assert.equal(local.domain, "192.168.123.1");
-  assert.equal(formatUsageSummaryHint({ ok: true, requests: "12" }), "今日 AI 12 次");
-  assert.equal(formatUsageSummaryHint({ ok: true, requests: "0" }), "");
-  assert.equal(formatUsageSummaryHint({ ok: false, reason: "no_usage_today" }), "");
 });
 
 test("resolvePairNamePayload marks explicit_name only when user enters non-empty text", () => {
@@ -690,47 +621,19 @@ test("code-free pairing polling lives in background.js, never cancelled on popup
   assert.match(bgJs, /chrome\.alarms\.onAlarm/);
 });
 
-test("sendAiChat uses 125s timeout budget and distinct AI timeout message on AbortError", async () => {
-  assert.equal(AI_CHAT_TIMEOUT_MS, 125000);
-  assert.equal(AI_CHAT_TIMEOUT_MESSAGE, "AI 诊断响应超时，请稍后重试");
-
+test("pingRouter surfaces clear timeout error on AbortError", async () => {
   const origFetch = globalThis.fetch;
-  const origChrome = globalThis.chrome;
-  const origSetTimeout = globalThis.setTimeout;
-  const scheduledDelays = [];
   try {
-    globalThis.chrome = {
-      storage: {
-        local: {
-          async get() {
-            return { pairing: { routerOrigin: "http://192.168.123.1", token: "tok-test" } };
-          },
-        },
-      },
-    };
-    globalThis.setTimeout = (fn, ms, ...args) => {
-      scheduledDelays.push(ms);
-      return origSetTimeout(fn, ms, ...args);
-    };
     globalThis.fetch = async () => {
       const err = new Error("aborted");
       err.name = "AbortError";
       throw err;
     };
-
-    await assert.rejects(
-      () => sendAiChat({ message: "测试诊断" }),
-      (err) => err instanceof RouterError && err.message === "AI 诊断响应超时，请稍后重试" && err.status === 0,
-    );
-    assert.ok(scheduledDelays.includes(125000), `expected 125000ms timeout, got ${JSON.stringify(scheduledDelays)}`);
-
     await assert.rejects(
       () => pingRouter("http://192.168.123.1", 1500),
       (err) => err instanceof RouterError && err.message === "连接路由器超时" && err.status === 0,
     );
   } finally {
     globalThis.fetch = origFetch;
-    globalThis.chrome = origChrome;
-    globalThis.setTimeout = origSetTimeout;
   }
 });

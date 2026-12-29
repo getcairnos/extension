@@ -6,9 +6,7 @@ import {
   domainMatchesPattern,
   mergeRouterProtectedGroups,
   normalizeDomain,
-  OVERSEAS_AI_MAIN_SITES,
-  OVERSEAS_AI_PROTECTED_DOMAINS,
-} from "./ai-sites-catalog.js";
+} from "./preflight-guard.js";
 import {
   areTimezonesEquivalent,
   canonicalizeIanaTimezone,
@@ -28,8 +26,6 @@ export {
   AI_VAULT_SETTINGS_KEY,
   areTimezonesEquivalent,
   canonicalizeIanaTimezone,
-  OVERSEAS_AI_MAIN_SITES,
-  OVERSEAS_AI_PROTECTED_DOMAINS,
 };
 export const VAULT_PITFALL_COOLDOWN_MS = 60 * 1000;
 export const VAULT_MANAGEMENT_PERMISSION = "management";

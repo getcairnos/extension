@@ -54,7 +54,7 @@ test("normalizeBranding falls back to CairnOS default preset when fields are omi
   assert.equal(def.brand_name, "成蹊");
   assert.equal(def.brand_name_en, "CairnOS");
   assert.equal(def.os_badge, "OS");
-  assert.equal(def.lan_domain, "cairn.lan");
+  assert.equal(def.lan_domain, "router.cairnos.net");
   assert.equal(def.support_url, "https://cairnos.net/");
 
   // Omitted fields keep defaults
@@ -284,7 +284,6 @@ test("static wiring guards: zero innerHTML, background-only /api/branding sync, 
 
   for (const rel of [
     "src/popup/popup.js",
-    "src/sidepanel/sidepanel.js",
     "src/options/options.js",
     "src/guard/guard.js",
     "src/guard/diagnose.js",

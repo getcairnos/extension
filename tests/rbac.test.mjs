@@ -6,7 +6,6 @@ import {
   MENU_COPY_DIAG,
   MENU_DIAGNOSE_PAGE,
   MENU_LOCK_RESIDENTIAL,
-  MENU_OPEN_SIDEPANEL,
   MENU_ROUTE_DETAILS,
 } from "../src/lib/context-menu.js";
 import { formatLockBarState, shouldShowManualSwitch } from "../src/lib/popup-view.js";
@@ -73,7 +72,7 @@ test("popup lock bar hides write controls for member while showing read-only loc
   });
   assert.equal(adminUnlocked.visible, true);
   assert.equal(Boolean(adminUnlocked.readOnly), false);
-  assert.equal(adminUnlocked.actionText, "绑定指定固定业务出口");
+  assert.equal(adminUnlocked.actionText, "一键锁定固定出口");
 });
 
 test("context menu omits MENU_LOCK_RESIDENTIAL for member role while keeping read-only items", () => {
@@ -82,12 +81,10 @@ test("context menu omits MENU_LOCK_RESIDENTIAL for member role while keeping rea
   assert.ok(adminIds.includes(MENU_ROUTE_DETAILS));
   assert.ok(adminIds.includes(MENU_DIAGNOSE_PAGE));
   assert.ok(adminIds.includes(MENU_COPY_DIAG));
-  assert.ok(adminIds.includes(MENU_OPEN_SIDEPANEL));
 
   const memberIds = buildContextMenuSpecs({ role: "member" }).map((s) => s.id);
   assert.ok(!memberIds.includes(MENU_LOCK_RESIDENTIAL), "member must not see write-only lock menu item");
   assert.ok(memberIds.includes(MENU_ROUTE_DETAILS));
   assert.ok(memberIds.includes(MENU_DIAGNOSE_PAGE));
   assert.ok(memberIds.includes(MENU_COPY_DIAG));
-  assert.ok(memberIds.includes(MENU_OPEN_SIDEPANEL));
 });

@@ -60,9 +60,8 @@
       </div>
     </div>
 
-    <!-- Pairing -->
+    <!-- Pairing View -->
     <section id="pairView" hidden>
-      <!-- Same-machine Desktop Assistant code-free inherit pairing -->
       <div id="inheritPairCard" class="card inherit-pair-card" hidden>
         <div class="row-between">
           <p class="lead"><strong>一键免输码继承配对</strong></p>
@@ -80,7 +79,7 @@
         <label for="quickRouterInput">路由器地址（留空则自动探测）</label>
         <input id="quickRouterInput" type="text" inputmode="url" autocomplete="off" spellcheck="false"
                data-brand-lan-placeholder="auto"
-               placeholder="例如 cairn.lan 或 192.168.123.1（留空自动探测）">
+               placeholder="例如 router.cairnos.net 或 192.168.123.1（留空自动探测）">
         <label for="quickNameInput">本机名称（可选）</label>
         <input id="quickNameInput" type="text" maxlength="48" autocomplete="off" placeholder="例如 办公室电脑">
         <button id="quickPairBtn" type="button" class="primary">自动探测并申请授权</button>
@@ -101,7 +100,7 @@
           <label for="routerInput">路由器地址</label>
           <input id="routerInput" name="router" type="text" inputmode="url" autocomplete="off" spellcheck="false"
                  data-brand-lan-placeholder="manual"
-                 placeholder="例如 cairn.lan 或 192.168.123.1" required>
+                 placeholder="例如 router.cairnos.net 或 192.168.123.1" required>
           <label for="codeInput">配对码</label>
           <input id="codeInput" name="code" type="text" autocomplete="one-time-code" spellcheck="false"
                  placeholder="例如 ABCD-EFGH" required pattern="[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}">
@@ -112,8 +111,6 @@
           <p id="pairError" class="error" role="alert" hidden></p>
         </form>
       </details>
-
-      <button id="pairSidePanelBtn" type="button" class="action-btn">打开 AI 助手（零 Key 助诊）</button>
     </section>
 
     <!-- Status messages (loading / auth errors / retry) -->
@@ -127,115 +124,86 @@
       </div>
     </section>
 
-    <!-- Slim single-screen dashboard (v4.3.0) -->
+    <!-- @FROZEN[ADR-087]: 2-Card Security Sentinel Dashboard (Card 1 Purity + Card 2 Vault Guardrail) -->
     <section id="routeView" hidden>
       <div id="slowHint" class="warn row-between" hidden>
         <span id="slowHintText">检测到该网页加载较慢</span>
         <button id="slowDiagBtn" type="button" class="mini">立即诊断</button>
       </div>
 
-      <!-- 1. First-Visual-Weight Network Exit & DLP Guard Hero Bar (expands #siteCard on click) -->
-      <div id="siteSummaryBar" class="site-summary-bar hero-guard-bar">
-        <div class="site-summary-top">
-          <div class="site-summary-main">
-            <span id="siteSummaryDot" class="site-summary-dot muted" aria-hidden="true"></span>
-            <span id="siteSummaryText" class="site-summary-text">正在检测当前页网络状态…</span>
-          </div>
-          <button id="siteDetailToggleBtn" type="button" class="site-detail-toggle" aria-expanded="false">详情 ›</button>
-        </div>
-        <div class="site-guard-pills" aria-label="出口与脱敏护航状态">
-          <span id="exitGuardPill" class="guard-pill muted">出口检测中</span>
-          <span id="dlpGuardPill" class="guard-pill muted" title="正在同步路由器 AI 防泄露（DLP）策略，作用范围：AI 侧栏对话">侧栏隐私防护检测中…</span>
-        </div>
-      </div>
-
-      <!-- Expandable Core site status card -->
-      <div id="siteCard" class="card site-card" hidden>
-        <div class="site-head">
+      <!-- Card 1: Current Site Purity Self-Check (Single Source of Truth for exit & 6 purity metrics) -->
+      <div id="purityCard" class="card purity-card">
+        <div class="purity-head">
           <div class="site-domain-group">
-            <div class="domain" id="domainText"></div>
+            <span id="purityStatusDot" class="vault-light-dot muted" aria-hidden="true"></span>
+            <div class="domain" id="domainText">当前页面</div>
             <span id="riskBadge" class="risk-tag" hidden></span>
           </div>
           <span id="statusPill" class="status-pill muted">
             <span class="dot" aria-hidden="true"></span>
-            <span id="statusPillText">检测中</span>
+            <span id="statusPillText">体检中…</span>
           </span>
         </div>
 
-        <div class="site-rows">
-          <div id="exitRow" class="site-row">
-            <span class="site-label">出口</span>
-            <div class="site-val exit-val">
-              <span id="exitLineText" class="exit-line-text"></span>
-              <span id="exitSepDot" class="val-sep" hidden>·</span>
-              <code id="exitIpText" class="exit-ip-code" hidden></code>
-              <button id="copyExitIpBtn" type="button" class="copy-chip" title="点击复制出口 IP" hidden>复制</button>
-              <span id="exitLatencyBadge" class="lat-pill" hidden></span>
-            </div>
+        <div class="purity-route-strip">
+          <div class="purity-route-main">
+            <span id="exitLineText" class="exit-line-text">正在获取当前站出口…</span>
+            <span id="exitSepDot" class="val-sep" hidden>·</span>
+            <code id="exitIpText" class="exit-ip-code" hidden></code>
+            <button id="copyExitIpBtn" type="button" class="copy-chip" title="点击复制出口 IP" hidden>复制</button>
+            <span id="exitLatencyBadge" class="lat-pill" hidden></span>
           </div>
-
-          <div id="geoRow" class="site-row" hidden>
-            <span class="site-label">归属</span>
-            <div id="exitGeoText" class="site-val single-line"></div>
-          </div>
-
-          <div id="domesticGuardRow" class="site-row" hidden>
-            <span id="domesticGuardLabel" class="site-label">防护</span>
-            <div id="domesticGuardText" class="site-val single-line"></div>
-          </div>
-
-          <div id="securityRow" class="site-row" hidden>
-            <span class="site-label">安全</span>
-            <div id="securityPills" class="site-val sec-pills"></div>
-          </div>
-
-          <div id="envRow" class="site-row" hidden>
-            <span class="site-label">环境</span>
-            <div class="site-val env-val">
-              <span id="envCheckText" class="single-line"></span>
-              <button id="envInfoBtn" type="button" class="env-info-btn" title="查看建议" aria-label="查看环境建议" hidden>ⓘ</button>
-            </div>
-          </div>
-          <div id="envAdviceBox" class="env-advice" hidden></div>
+          <button id="envSelfCheckBtn" type="button" class="mini">重新体检</button>
         </div>
 
         <p id="ipChangeWarn" class="warn" hidden></p>
         <p id="pinWarn" class="warn" hidden></p>
         <p id="unmanagedHint" class="warn" hidden>当前设备尚未纳管，请先在路由器管理页“我的设备”中为本机分配出口线路。</p>
 
+        <!-- 6-item environment purity self-check list (Exit IP/Geo, DNS, IPv6, TZ, Lang, WebRTC + 1-click fix) -->
+        <div id="envSelfCheckList" class="selfcheck-list" aria-live="polite" aria-label="当前站环境纯净度 6 项体检"></div>
+        <p id="envSelfCheckError" class="error" role="alert" hidden></p>
+
+        <!-- One-click lock fixed exit bar -->
         <div id="lockBar" class="lock-bar" hidden>
           <span id="lockBarText" class="lock-bar-text"></span>
           <div class="lock-bar-actions">
-            <button id="guardLockBtn" type="button" class="mini primary" hidden>绑定指定固定业务出口</button>
+            <button id="guardLockBtn" type="button" class="mini primary" hidden>一键锁定固定出口</button>
             <button id="guardUnlockBtn" type="button" class="text-btn" hidden>解除</button>
           </div>
         </div>
         <p id="guardLockError" class="error" role="alert" hidden></p>
+
+        <!-- Manual exit switch: strictly hidden on high-risk, locked, domestic, local, or member role -->
+        <form id="switchForm" class="switch-inline" novalidate hidden>
+          <span class="switch-label">手动切换出口</span>
+          <div class="switch-row">
+            <select id="targetSelect" required></select>
+            <button id="applyBtn" type="submit" class="mini primary">应用</button>
+          </div>
+          <p id="switchError" class="error" role="alert" hidden></p>
+        </form>
       </div>
 
-      <!-- 1.5. Zero-Injection AI Vault Shield Compact Card (ADR-061) -->
+      <!-- Card 2: AI Vault Anti-Pitfall Guard Card (Zero-Injection + Extension Scan + Incognito/Clear-Data + Reverse Guide) -->
       <div id="vaultCard" class="card vault-card">
         <div class="row-between vault-head">
           <div class="vault-title-group">
             <span id="vaultLightDot" class="vault-light-dot muted" aria-hidden="true"></span>
-            <strong class="vault-title">AI 安全舱</strong>
+            <strong class="vault-title">AI 安全舱防坑守卫</strong>
             <span id="vaultStatusPill" class="vault-pill muted">未开启</span>
           </div>
-          <label class="vault-switch-label" title="开启后启用零页面注入护盾、出口与时区一致性核验及第三方插件检测">
+          <label class="vault-switch-label" title="开启后启用零页面注入护盾、第三方冲突扩展扫描及防无痕/清数据护栏">
             <input id="vaultEnableToggle" type="checkbox" class="feature-hub-toggle" aria-label="开启 AI 安全舱模式">
             <span id="vaultEnableLabel" class="vault-switch-text">关闭</span>
           </label>
         </div>
 
-        <div id="vaultProfileLine" class="vault-profile-line single-line" title="路由器固定出口配置概览">
-          正在获取出口画像…
-        </div>
-
-        <div id="vaultChecklist" class="vault-checklist" aria-label="安全舱防踩坑红绿灯"></div>
+        <div id="vaultChecklist" class="vault-checklist" aria-label="安全舱防坑守卫状态"></div>
 
         <div id="vaultActiveControls" class="vault-active-controls" hidden>
           <div class="row-between vault-mode-row">
-            <span class="vault-mode-hint">零注入 · 3 项护航</span>
+            <span class="vault-mode-hint">零页面注入 · 冲突扩展与防坑护栏</span>
             <div class="vault-mode-actions">
               <button id="vaultGrantMgmtBtn" type="button" class="mini primary" hidden>授权插件检测</button>
               <button id="vaultRefreshBtn" type="button" class="mini">复检</button>
@@ -263,25 +231,12 @@
         <p id="vaultError" class="error" role="alert" hidden></p>
       </div>
 
-      <!-- 1.6. Environment Purity 6-Item One-Click Self-Check (v4.5.0, ADR-061 Zero-Injection) -->
-      <div id="envSelfCheckCard" class="card selfcheck-card">
-        <div class="row-between selfcheck-head">
-          <div class="selfcheck-title-group">
-            <span id="envSelfCheckDot" class="vault-light-dot muted" aria-hidden="true"></span>
-            <strong class="selfcheck-title">环境纯净度自检</strong>
-            <span id="envSelfCheckBadge" class="vault-pill muted">体检中…</span>
-          </div>
-          <button id="envSelfCheckBtn" type="button" class="mini">重新体检</button>
-        </div>
-        <div id="envSelfCheckList" class="selfcheck-list" aria-live="polite" aria-label="环境纯净度 6 项自检清单"></div>
-        <p id="envSelfCheckError" class="error" role="alert" hidden></p>
-      </div>
-
-      <!-- 2. Primary actions: Unified AI Entry + Page Diagnose -->
+      <!-- Primary Actions: Open Desktop Assistant Butler + Native Page Diagnose -->
       <div class="primary-actions">
-        <button id="openSidePanelBtn" type="button" class="primary action-btn">✨ 有事只管开口</button>
+        <button id="openDesktopButlerBtn" type="button" class="primary action-btn">✨ 打开电脑助手管家</button>
         <button id="diagActionBtn" type="button" class="action-btn">网页异常诊断</button>
       </div>
+      <p id="butlerHandoffHint" class="hint handoff-hint" role="status" hidden aria-live="polite"></p>
 
       <!-- White-box receipt (shown only after an active lock/unlock/switch change) -->
       <div id="receiptCard" class="card receipt" hidden aria-live="polite">
@@ -297,200 +252,7 @@
         <p id="undoError" class="error" role="alert" hidden></p>
       </div>
 
-      <!-- 3. Web Monitor Card (with clean direct enable/disable toggle) -->
-      <div id="monitorAuthBanner" class="monitor-auth-banner" hidden>
-        <span id="monitorAuthText" class="monitor-auth-text"></span>
-        <div class="monitor-auth-actions">
-          <button id="monitorAuthOpenBtn" type="button" class="mini">去刷新登录</button>
-          <button id="monitorAuthDismissBtn" type="button" class="mini">忽略</button>
-        </div>
-      </div>
-
-      <details id="monitorCard" class="card fold more-tools-fold monitor-card">
-        <summary class="more-tools-summary">
-          <span class="more-tools-title">
-            <svg class="chevron-ico" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M4.5 2.5L8 6L4.5 9.5"></path>
-            </svg>
-            网页监控
-            <span id="monitorCountBadge" class="badge" hidden>0</span>
-            <span id="monitorBaseReadyPill" class="filter-ready-pill" hidden>24×7 已就绪</span>
-          </span>
-          <span id="monitorSummaryHint" class="more-tools-hint">默认收起 · 点击展开</span>
-        </summary>
-        <div class="more-tools-body">
-          <div class="row-between monitor-head">
-            <div class="monitor-title-group">
-              <label class="monitor-switch-label" title="开启或暂停本机网页监控">
-                <input id="monitorEnableToggle" type="checkbox" class="feature-hub-toggle" checked aria-label="开启网页监控">
-                <strong class="monitor-title">启用监控</strong>
-              </label>
-            </div>
-            <button id="monitorCreateBtn" type="button" class="mini primary">一键 AI 监控当前页</button>
-          </div>
-
-        <p id="monitorDisabledHint" class="hint monitor-empty" hidden>网页监控已暂停，开启左侧开关后恢复 24×7 巡检与 B 轨采集。</p>
-
-        <div id="monitorBody">
-          <!-- Router 24x7 Monitor Base Auto-Detect & One-Click Enable Strip -->
-          <div id="monitorBaseBar" class="monitor-base-bar" hidden>
-            <div class="monitor-base-info">
-              <span id="monitorBaseText" class="monitor-base-text"></span>
-              <button id="monitorBaseActionBtn" type="button" class="mini primary">一键为路由器启用 24×7 监控底座</button>
-            </div>
-            <p id="monitorBaseMsg" class="hint monitor-sample-info" hidden></p>
-          </div>
-
-          <!-- Inline AI One-Click Repair Panel for selector_broken recipes -->
-          <div id="monitorRepairPanel" class="monitor-repair-panel" hidden>
-            <div class="row-between monitor-repair-head">
-              <strong id="monitorRepairTitle" class="monitor-repair-title">AI 一键修复规则</strong>
-              <button id="monitorRepairCloseBtn" type="button" class="mini">关闭</button>
-            </div>
-            <div id="monitorRepairStatus" class="hint monitor-sample-info"></div>
-            <div id="monitorRepairNavRow" class="row wrap" hidden>
-              <button id="monitorRepairOpenTargetBtn" type="button" class="mini primary">打开目标页</button>
-              <button id="monitorRepairRetryBtn" type="button" class="mini">重新检测当前页</button>
-            </div>
-            <div id="monitorRepairPreview" class="monitor-preview" hidden>
-              <div class="monitor-preview-title">修复后试跑提取预览</div>
-              <div id="monitorRepairPreviewValues" class="monitor-preview-values"></div>
-              <div class="row wrap">
-                <button id="monitorRepairSaveBtn" type="button" class="mini primary">确认保存修复</button>
-                <button id="monitorRepairCancelBtn" type="button" class="mini">取消</button>
-              </div>
-            </div>
-            <p id="monitorRepairError" class="error" role="alert" hidden></p>
-          </div>
-
-          <div id="monitorList" class="monitor-list"></div>
-          <p id="monitorEmpty" class="hint monitor-empty" hidden>暂无运行中的监控，直接在下方说一句你想盯什么，或挑一个热门模板一键开启。</p>
-
-          <!-- Foolproof 2-Tab Monitor Workbench (v4.3.1) -->
-          <div id="monitorWorkbench" class="monitor-workbench">
-            <div class="monitor-seg-tabs" role="tablist" aria-label="新建网页监控">
-              <button id="monitorTabAi" type="button" class="monitor-seg-btn active" role="tab" aria-selected="true" data-monitor-tab="ai">✨ AI 一句话建监控</button>
-              <button id="monitorTabTemplates" type="button" class="monitor-seg-btn" role="tab" aria-selected="false" data-monitor-tab="templates">📚 热门大站模板</button>
-            </div>
-
-            <!-- Tab 1 (Default): One-sentence AI monitor creation -->
-            <div id="monitorPaneAi" class="monitor-subpane" role="tabpanel">
-              <div class="monitor-url-row">
-                <input id="monitorAiUrlInput" type="text" inputmode="url" autocomplete="off" spellcheck="false"
-                       placeholder="目标网址（默认自动填入当前网页）">
-                <button id="monitorFillCurrentUrlBtn" type="button" class="mini" title="填入当前浏览器标签页网址">填当前页</button>
-              </div>
-              <textarea id="monitorAiGoalInput" class="monitor-goal-textarea" rows="2"
-                        placeholder="说一句你想盯什么，比如：有新版本发布或价格变动时提醒我"></textarea>
-              <div class="monitor-chips" aria-label="快捷灵感">
-                <button type="button" class="mini monitor-chip" data-goal="盯住这个网页的最新博客或官方公告，有新文章或重要发布时提醒我">盯博客/公告更新</button>
-                <button type="button" class="mini monitor-chip" data-goal="盯住这个网页的价格、套餐优惠或免费额度，有降价或变动时提醒我">盯价格/优惠变化</button>
-                <button type="button" class="mini monitor-chip" data-goal="盯住这个网页的最新版本号或服务运行状态，有新版本发布或状态异常时提醒我">盯版本/状态异常</button>
-              </div>
-              <div class="monitor-ai-action-row">
-                <button id="monitorGenerateBtn" type="button" class="mini primary monitor-gen-btn">✨ AI 生成并试跑</button>
-                <select id="monitorVisibilitySelect" class="monitor-vis-select" aria-label="可见范围">
-                  <option value="team">团队共享</option>
-                  <option value="private">仅自己可见</option>
-                </select>
-              </div>
-              <div id="monitorSampleInfo" class="hint monitor-sample-info" hidden></div>
-
-              <div id="monitorPreviewBox" class="monitor-preview" hidden>
-                <div id="monitorPreviewTitle" class="monitor-preview-title"></div>
-                <div id="monitorPreviewValues" class="monitor-preview-values"></div>
-                <div class="row wrap">
-                  <button id="monitorSaveBtn" type="button" class="mini primary">一键开启 24×7 监控</button>
-                  <button id="monitorCancelBtn" type="button" class="mini">重来</button>
-                </div>
-              </div>
-
-              <div id="monitorCustomPromptWrap" class="monitor-prompt-wrap" hidden>
-                <div class="row-between">
-                  <span class="hint monitor-sample-info">可复制发给任意外部 AI 生成规则</span>
-                  <button id="monitorCustomCopyPromptBtn" type="button" class="mini">复制提示词</button>
-                </div>
-                <textarea id="monitorCustomPromptBox" class="monitor-textarea" rows="3" readonly aria-label="标准化 AI 提示词"></textarea>
-              </div>
-            </div>
-
-            <!-- Tab 2: Built-in + Router Popular Site Templates -->
-            <div id="monitorPaneTemplates" class="monitor-subpane" role="tabpanel" hidden>
-              <div class="row-between monitor-tpl-head">
-                <span id="monitorTemplatesStatus" class="hint monitor-sample-info">精选大站模板，点「一键启用」或「AI 改一改」</span>
-                <button id="monitorTemplatesRefreshBtn" type="button" class="mini">刷新</button>
-              </div>
-              <div id="monitorTemplateList" class="monitor-tpl-list"></div>
-            </div>
-
-            <p id="monitorToolsMsg" class="monitor-tools-msg" role="status" hidden></p>
-            <p id="monitorError" class="error" role="alert" hidden></p>
-
-            <!-- Discreet Import / Export link at bottom -->
-            <details id="monitorTransferDetails" class="monitor-transfer-fold">
-              <summary class="monitor-transfer-link">导入 / 导出规则</summary>
-              <div class="monitor-transfer-body">
-                <div class="row-between">
-                  <span class="hint monitor-sample-info">已自动脱敏导出（不含私有凭据）</span>
-                  <button id="monitorExportBtn" type="button" class="mini">导出规则</button>
-                </div>
-                <textarea id="monitorImportTextarea" class="monitor-textarea" rows="3" spellcheck="false"
-                          placeholder="粘贴监控规则 JSON（支持代码块）"></textarea>
-                <div class="row-between monitor-import-foot">
-                  <label class="monitor-check-label">
-                    <input id="monitorImportOverwriteCheck" type="checkbox">
-                    <span>覆盖同名</span>
-                  </label>
-                  <button id="monitorImportBtn" type="button" class="mini primary">一键导入</button>
-                </div>
-              </div>
-            </details>
-          </div>
-        </div>
-        </div>
-      </details>
-
-      <!-- 4. Today AI Usage (single clean collapsible card, no duplicate title) -->
-      <details id="moreToolsDetails" class="card fold more-tools-fold">
-        <summary class="more-tools-summary">
-          <span class="more-tools-title">
-            <svg class="chevron-ico" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M4.5 2.5L8 6L4.5 9.5"></path>
-            </svg>
-            今日 AI 用量
-          </span>
-          <span id="statsUsageHint" class="more-tools-hint">本机暂无调用</span>
-        </summary>
-        <div class="more-tools-body">
-          <!-- This device's AI usage today (no duplicate title, no admin router detail link) -->
-          <div id="aiUsageSection" class="tool-block" aria-live="polite">
-            <dl id="aiUsageNumbers" class="kv usage-kv" hidden>
-              <dt>花费</dt><dd id="aiUsageCost"></dd>
-              <dt>请求数</dt><dd id="aiUsageRequests"></dd>
-              <dt>缓存命中率</dt><dd id="aiUsageHitRate" title="提示词缓存命中率，按 token 计算"></dd>
-              <dt>缓存省下</dt><dd id="aiUsageSaved"></dd>
-            </dl>
-            <p id="aiUsageReason" class="hint" hidden></p>
-            <p id="aiUsagePartial" class="hint" hidden>今天调用较多，此处只统计了最近一部分记录。</p>
-            <div class="row-between usage-foot-row">
-              <p id="aiUsageMeta" class="muted"></p>
-              <button id="aiUsageRefreshBtn" type="button" class="mini">刷新</button>
-            </div>
-          </div>
-
-          <!-- Manual exit switch: strictly hidden on high-risk or locked sites -->
-          <form id="switchForm" class="tool-block" novalidate hidden>
-            <div class="tool-label">手动切换此域名出口</div>
-            <div class="switch-row">
-              <select id="targetSelect" required></select>
-              <button id="applyBtn" type="submit" class="mini primary">应用</button>
-            </div>
-            <p id="switchError" class="error" role="alert" hidden></p>
-          </form>
-        </div>
-      </details>
-
-      <!-- 5. Compact OEM Branding Footer -->
+      <!-- Compact OEM Branding Footer -->
       <footer id="brandFooter" class="brand-footer muted">
         <span data-brand-slogan>稳定、高效的团队 AI 办公网络底座</span>
         <a data-brand-support-url data-brand-support-url-text="static" href="https://cairnos.net/" target="_blank" rel="noopener noreferrer">支持</a>

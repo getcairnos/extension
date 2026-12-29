@@ -1,9 +1,11 @@
 // Pure helpers: which tab URLs the assistant inspects, router address parsing, and deep links.
 
 const LOCAL_SUFFIXES = [".local", ".lan", ".home", ".internal", ".localhost", ".arpa"];
+const RESERVED_ROUTER_HOSTS = new Set(["router.cairnos.net"]);
 
+// @FROZEN[ADR-081]: router.cairnos.net is the single canonical LAN router admin domain.
 export const COMMON_ROUTER_ORIGINS = [
-  "http://cairn.lan",
+  "http://router.cairnos.net",
   "http://192.168.123.1",
   "http://192.168.1.1",
   "http://192.168.100.1",
@@ -26,7 +28,7 @@ export function inspectableHost(rawUrl, routerOrigin = "") {
   if (u.protocol !== "http:" && u.protocol !== "https:") return "";
   const host = u.hostname.toLowerCase().replace(/\.$/, "");
   if (!host || !host.includes(".") || isIPLiteral(host) || host.startsWith("[")) return "";
-  if (LOCAL_SUFFIXES.some((s) => host.endsWith(s))) return "";
+  if (RESERVED_ROUTER_HOSTS.has(host) || LOCAL_SUFFIXES.some((s) => host.endsWith(s))) return "";
   if (routerOrigin) {
     try {
       if (new URL(routerOrigin).hostname.toLowerCase() === host) return "";
