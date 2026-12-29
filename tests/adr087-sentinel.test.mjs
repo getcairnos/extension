@@ -336,8 +336,11 @@ test("ADR-087 review fixes: forceProfile clears stale cache (no fake green), sit
   const popupCss = readFileSync(join(ROOT, "src/popup/popup.css"), "utf8");
   assert.match(popupCss, /\.vault-switch-input\s*\{/);
   assert.match(popupCss, /\.vault-switch-input:checked::after\s*\{/);
-  // Narrow 380px viewport (365px with Windows 15px vertical scrollbar) zero-overflow & circular dot guards
+  // Narrow 380px viewport (365px with Windows 15px vertical scrollbar) zero-overflow, right breathing padding & circular dot guards
   assert.match(popupCss, /body\s*\{[^}]*min-width:\s*0;[^}]*overflow-x:\s*hidden;/s);
+  assert.match(popupCss, /\.bar\s*\{[^}]*padding:\s*10px\s+15px\s+10px\s+12px;/s);
+  assert.match(popupCss, /main\s*\{[^}]*padding:\s*10px\s+15px\s+14px\s+12px;/s);
+  assert.match(popupCss, /\.brand-footer\s*\{[^}]*padding:\s*4px\s+4px\s+0\s+2px;/s);
   assert.match(popupCss, /\.card\s*\{[^}]*min-width:\s*0;[^}]*box-sizing:\s*border-box;/s);
   for (const dotRe of [
     /\.auth-status\s+\.status-dot\s*\{[^}]*flex-shrink:\s*0;[^}]*border-radius:\s*50%;/s,
@@ -347,4 +350,10 @@ test("ADR-087 review fixes: forceProfile clears stale cache (no fake green), sit
   ]) {
     assert.match(popupCss, dotRe, `status dot rule must enforce flex-shrink: 0 and circular border-radius: ${dotRe}`);
   }
+
+  // Card 2 anti-incognito/cookie guardrail copy stays concise (fits 365px without ellipsis truncation)
+  const vaultJs = readFileSync(join(ROOT, "src/lib/ai-vault.js"), "utf8");
+  assert.match(vaultJs, /护栏就绪 · 勿无痕\/清 Cookie/);
+  assert.match(vaultJs, /已开启 · 勿无痕\/清 Cookie/);
+  assert.doesNotMatch(vaultJs, /护栏就绪 · 勿用无痕 \/ 勿清 Cookie/);
 });

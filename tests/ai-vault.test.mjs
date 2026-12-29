@@ -686,7 +686,7 @@ test("buildVaultChecklistItems always produces strictly 3 core guardrail items e
     ],
   );
   assert.match(allGreen[1].text, /0 个/);
-  assert.match(allGreen[2].text, /勿用无痕 \/ 勿清 Cookie/);
+  assert.match(allGreen[2].text, /勿无痕\/清 Cookie/);
 
   // Risks on all 3 items -> strictly 3 items, never any whitelist isolation row
   const allRisk = buildVaultChecklistItems({

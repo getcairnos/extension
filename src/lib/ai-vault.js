@@ -763,7 +763,7 @@ export function buildVaultChecklistItems({
 
   // 3. Anti-incognito & anti-clear-cookie guardrail
   let pitfallTone = "muted";
-  let pitfallText = "勿用无痕 / 勿清 Cookie";
+  let pitfallText = "勿无痕/清 Cookie";
   let pitfallTitle = "长期保留独立 Profile Cookie 维持工作区会话稳定性，建议避免无痕模式或频繁清空 Cookie";
   if (isIncognitoWindow) {
     pitfallTone = "error";
@@ -772,11 +772,11 @@ export function buildVaultChecklistItems({
   } else if (enabled) {
     if (notificationsAvailable) {
       pitfallTone = "ok";
-      pitfallText = "已开启 · 勿用无痕 / 勿清 Cookie";
+      pitfallText = "已开启 · 勿无痕/清 Cookie";
       pitfallTitle = "已实时守护无痕模式与清除浏览数据操作，勿用无痕、勿清 Cookie";
     } else {
       pitfallTone = "warn";
-      pitfallText = "护栏就绪 · 勿用无痕 / 勿清 Cookie";
+      pitfallText = "护栏就绪 · 勿无痕/清 Cookie";
       pitfallTitle = "请勿使用无痕模式或清空 Cookie，以免重置工作区会话状态";
     }
   }
