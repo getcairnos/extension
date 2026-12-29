@@ -138,16 +138,21 @@ export function resolveUnifiedPurityStatus({
 }
 
 // Manual exit switching is strictly forbidden on high-risk or already-locked sites,
-// forbidden for read-only member pairings, and irrelevant on domestic direct, local/LAN, or unmanaged devices.
+// forbidden for read-only member pairings, and irrelevant on domestic direct (unless an
+// explicit domain_slot_rule exists), local/LAN, or unmanaged devices.
 export function shouldShowManualSwitch({
   managed = false,
   viewMode = "overseas",
   isHighRisk = false,
   isLocked = false,
   role = "admin",
+  hasExplicitRule = false,
 } = {}) {
   if (String(role || "").trim().toLowerCase() === "member") return false;
-  return Boolean(managed && viewMode === "overseas" && !isHighRisk && !isLocked);
+  if (!managed || isHighRisk || isLocked) return false;
+  if (viewMode === "overseas") return true;
+  if (viewMode === "domestic" && hasExplicitRule) return true;
+  return false;
 }
 
 // Prefer keeping the currently matched target selected so the user never accidentally

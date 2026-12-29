@@ -331,6 +331,56 @@ export function inspectDomain(domain) {
   return call(`/api/ext/route-inspect?domain=${encodeURIComponent(domain)}`);
 }
 
+export async function inspectDomainsBatch(domains = []) {
+  const list = Array.from(
+    new Set(
+      (Array.isArray(domains) ? domains : [])
+        .map((d) => String(d || "").trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  );
+  if (list.length === 0) return { ok: true, results: [] };
+  try {
+    const res = await call("/api/ext/route-inspect/batch", {
+      method: "POST",
+      timeoutMs: 6000,
+      body: { domains: list },
+    });
+    const results = Array.isArray(res && res.results)
+      ? res.results
+      : Array.isArray(res && res.items)
+        ? res.items
+        : [];
+    return { ...(res || {}), ok: true, results };
+  } catch (err) {
+    if (err instanceof RouterError && (err.status === 404 || err.status === 405)) {
+      return { ok: true, results: [], unsupported: true };
+    }
+    throw err;
+  }
+}
+
+export async function fetchRecentDomains(sinceSec = 120) {
+  const sec = Math.max(10, Math.min(3600, Math.floor(Number(sinceSec) || 120)));
+  try {
+    const res = await call(`/api/ext/recent-domains?since_sec=${encodeURIComponent(String(sec))}`, {
+      method: "GET",
+      timeoutMs: 4000,
+    });
+    const domains = Array.isArray(res && res.domains)
+      ? res.domains
+      : Array.isArray(res && res.items)
+        ? res.items
+        : [];
+    return { ...(res || {}), ok: true, domains };
+  } catch (err) {
+    if (err instanceof RouterError && (err.status === 404 || err.status === 405)) {
+      return { ok: true, domains: [], unsupported: true };
+    }
+    throw err;
+  }
+}
+
 export function fetchExtStatus() {
   return call("/api/ext/status", { method: "GET", timeoutMs: 5000 });
 }
@@ -350,10 +400,43 @@ export async function fetchExitProfile() {
   }
 }
 
-export function setDomainExit(domain, targetSlot, scope) {
+export function setDomainExit(domainOrDomains, targetSlot, scopeOrOptions = "device") {
+  const isBatch = Array.isArray(domainOrDomains);
+  const list = isBatch
+    ? Array.from(
+        new Set(
+          domainOrDomains
+            .map((d) => String(d || "").trim().toLowerCase())
+            .filter(Boolean),
+        ),
+      )
+    : [];
+  const primaryDomain = isBatch ? list[0] || "" : String(domainOrDomains || "").trim().toLowerCase();
+
+  let scope = "device";
+  let ttlHours = 0;
+  if (typeof scopeOrOptions === "string") {
+    scope = scopeOrOptions.trim().toLowerCase() === "global" ? "global" : "device";
+  } else if (scopeOrOptions && typeof scopeOrOptions === "object") {
+    scope = String(scopeOrOptions.scope || "device").trim().toLowerCase() === "global" ? "global" : "device";
+    const rawTtl = scopeOrOptions.ttlHours ?? scopeOrOptions.ttl_hours ?? 0;
+    ttlHours = Math.max(0, Math.floor(Number(rawTtl) || 0));
+  }
+
+  const body = {
+    domain: primaryDomain,
+    target_slot: targetSlot,
+    scope,
+    ttl_hours: ttlHours,
+    note: "AI浏览器助手指定",
+  };
+  if (isBatch) {
+    body.domains = list;
+  }
+
   return call("/api/ext/domain-slot-rule", {
     method: "POST",
-    body: { domain, target_slot: targetSlot, scope, note: "AI浏览器助手指定" },
+    body,
   });
 }
 

@@ -52,13 +52,23 @@ import {
 import {
   buildLocalPageCardData,
   formatLockBarState,
-  pickDefaultSwitchTarget,
   resolveHeaderStatusView,
   resolveUnifiedPurityStatus,
   shouldShowManualSwitch,
 } from "../lib/popup-view.js";
 import { findHighRiskGroup } from "../lib/preflight-guard.js";
 import { formatReadableError } from "../lib/readable-text.js";
+import {
+  buildBatchDomainList,
+  evaluateDirectRescueOffer,
+  executeDirectRescueAction,
+  formatSwitchReceiptMeta,
+  isChromeErrorPageUrl,
+  isDirectOrUnassignedRoute,
+  normalizeSwitchTargets,
+  normalizeSwitchWriteOptions,
+  parseManualDomainsInput,
+} from "../lib/related-domains.js";
 import {
   defaultClientName,
   dismissNotification,
@@ -80,6 +90,7 @@ import {
   undoChange,
 } from "../lib/router-api.js";
 import {
+  DIRECT_ANOMALY_PREFIX,
   GUARD_PROTECTED_CACHE_KEY,
   NOTIF_STORAGE_KEY,
   PAIRING_STORAGE_KEY,
@@ -126,6 +137,15 @@ const ui = {
   envSelfCheck: null,
   envSelfCheckSeq: 0,
   branding: { ...DEFAULT_BRANDING },
+  relatedOpen: false,
+  relatedLoadedHost: "",
+  relatedLoading: false,
+  relatedData: null,
+  selectedRelatedHosts: new Set(),
+  switchCurrentTargetId: "",
+  tabAnomaly: null,
+  directRescueOffer: null,
+  directRescueProbeHost: "",
 };
 
 let authErrorRecoveryPromise = null;
@@ -671,19 +691,25 @@ function renderPurityCard(cardData, inspectRes, consistency) {
     $("guardUnlockBtn").hidden = lockState.readOnly || !lockState.locked;
   }
 
+  const hasExplicitRule = Boolean(
+    inspectRes && inspectRes.matched_rule && inspectRes.matched_rule.kind === "domain_slot_rule",
+  );
   const allowSwitch = shouldShowManualSwitch({
     managed,
     viewMode,
     isHighRisk: cardData.riskLevel === "high" || Boolean(grp),
     isLocked: Boolean(cardData.isLocked),
     role,
+    hasExplicitRule,
   });
   $("switchForm").hidden = !allowSwitch;
   if (allowSwitch && inspectRes) {
+    syncSwitchOptionsForRole(role);
     renderTargets(inspectRes);
   }
 
   renderPurityHeader();
+  renderDirectRescueBar();
   show("routeView");
 }
 
@@ -781,55 +807,429 @@ async function handleGuardLockAction(unlock = false) {
 $("guardLockBtn").addEventListener("click", () => handleGuardLockAction(false));
 $("guardUnlockBtn").addEventListener("click", () => handleGuardLockAction(true));
 
-function currentRuleTarget(res) {
-  const rule = (res && res.matched_rule) || {};
-  if (rule.kind !== "domain_slot_rule" || rule.scope !== "device") return "";
-  return (res.slot && res.slot.id) || "";
+function syncSwitchOptionsForRole(role) {
+  const scopeSel = $("scopeSelect");
+  if (!scopeSel) return;
+  const isMember = String(role || "").trim().toLowerCase() === "member";
+  const globalOpt = scopeSel.querySelector('option[value="global"]');
+  if (globalOpt) globalOpt.disabled = isMember;
+  if (isMember) {
+    scopeSel.value = "device";
+    scopeSel.disabled = true;
+    scopeSel.title = "仅管理员可设置全路由共享";
+  } else {
+    scopeSel.disabled = false;
+    scopeSel.title = "";
+  }
+}
+
+function renderDirectRescueBar() {
+  const bar = $("directRescueBar");
+  if (!bar) return;
+  setError("directRescueError", "");
+  const role = normalizePairingRole(ui.pairing && ui.pairing.role);
+  const offer = evaluateDirectRescueOffer({
+    host: ui.host,
+    inspectResult: ui.inspect,
+    tabAnomaly: ui.tabAnomaly,
+    failedDomains: (ui.relatedData && ui.relatedData.failedDomains) || [],
+    availableTargets: (ui.inspect && ui.inspect.available_targets) || [],
+    exitProfile: ui.lastRawExitProfile || ui.vaultExitProfile || null,
+    role,
+    isLocked: Boolean(ui.cardData && ui.cardData.isLocked),
+  });
+  ui.directRescueOffer = offer;
+  bar.hidden = !offer.show;
+  if (!offer.show) return;
+  if ($("directRescueText")) {
+    $("directRescueText").textContent = offer.message;
+    $("directRescueText").title = `${offer.reasonText} · 推荐线路：${offer.targetLabel}`;
+  }
+  if ($("rescueTempBtn")) $("rescueTempBtn").textContent = offer.tempButtonText;
+  if ($("rescuePermBtn")) $("rescuePermBtn").textContent = offer.permButtonText;
+}
+
+async function handleDirectRescueClick(ttlHours) {
+  const offer = ui.directRescueOffer;
+  if (!offer || !offer.show) return;
+  const tempBtn = $("rescueTempBtn");
+  const permBtn = $("rescuePermBtn");
+  setError("directRescueError", "");
+  busy(tempBtn, true);
+  busy(permBtn, true);
+  try {
+    const role = normalizePairingRole(ui.pairing && ui.pairing.role);
+    const tabId = ui.tab && typeof ui.tab.id === "number" ? ui.tab.id : null;
+    const actionRes = await executeDirectRescueAction({
+      host: offer.host,
+      failedDomains: offer.failedHosts,
+      targetId: offer.targetId,
+      ttlHours,
+      scope: "device",
+      role,
+      routerOrigin: ui.pairing ? ui.pairing.routerOrigin : "",
+      setDomainExit,
+      reloadTab: async (id) => {
+        if (chrome.tabs && typeof chrome.tabs.reload === "function") {
+          await chrome.tabs.reload(id).catch(() => {});
+        }
+      },
+      tabId,
+    });
+    if (tabId !== null) {
+      await chrome.storage.session.remove(DIRECT_ANOMALY_PREFIX + tabId).catch(() => {});
+    }
+    ui.tabAnomaly = null;
+    ui.directRescueOffer = null;
+    if ($("directRescueBar")) $("directRescueBar").hidden = true;
+
+    const meta = formatSwitchReceiptMeta({
+      domains: actionRes.domains,
+      targetLabel: offer.targetLabel,
+      scope: actionRes.scope,
+      ttlHours: actionRes.ttlHours,
+    });
+    const res = actionRes.result;
+    const receipt = res && res.whitebox_receipt
+      ? res.whitebox_receipt
+      : {
+          summary: meta.fallbackSummary,
+          changes: [{ before_value: "本地直连", after_value: offer.targetLabel }],
+        };
+    renderReceipt(receipt, res && res.snapshot_id, { title: meta.title, metaLine: meta.metaLine });
+    await Promise.all([
+      loadRoute({ keepReceipt: true, fallbackHost: offer.host }),
+      runEnvSelfCheck({ forceProfile: true }),
+    ]);
+  } catch (err) {
+    handleAuthError(err);
+    setError("directRescueError", (err && err.message) || "一键切换固定出口失败");
+  } finally {
+    busy(tempBtn, false);
+    busy(permBtn, false);
+  }
+}
+
+if ($("rescueTempBtn")) {
+  $("rescueTempBtn").addEventListener("click", () => handleDirectRescueClick(24));
+}
+if ($("rescuePermBtn")) {
+  $("rescuePermBtn").addEventListener("click", () => handleDirectRescueClick(0));
+}
+
+function resetRelatedDomainsUI() {
+  ui.relatedOpen = false;
+  ui.relatedLoadedHost = "";
+  ui.relatedLoading = false;
+  ui.relatedData = null;
+  ui.selectedRelatedHosts = new Set();
+  ui.directRescueOffer = null;
+  ui.directRescueProbeHost = "";
+  const panel = $("relatedDomainsPanel");
+  const toggleBtn = $("relatedToggleBtn");
+  const manualInput = $("manualDomainsInput");
+  if (panel) panel.hidden = true;
+  if (toggleBtn) {
+    toggleBtn.classList.remove("active");
+    toggleBtn.setAttribute("aria-expanded", "false");
+    toggleBtn.textContent = "附带异常关联域";
+  }
+  if (manualInput) manualInput.value = "";
+  if ($("relatedFailedList")) $("relatedFailedList").replaceChildren();
+  if ($("relatedOtherList")) $("relatedOtherList").replaceChildren();
+  if ($("relatedOtherDetails")) {
+    $("relatedOtherDetails").hidden = true;
+    $("relatedOtherDetails").open = false;
+  }
+  if ($("relatedEmptyHint")) $("relatedEmptyHint").hidden = true;
+  if ($("relatedSelectedSummary")) $("relatedSelectedSummary").textContent = "";
+}
+
+function getBatchDomainsForSwitch() {
+  if (!ui.host) return [];
+  const manualRaw = $("manualDomainsInput") ? $("manualDomainsInput").value : "";
+  const selected = ui.relatedOpen ? Array.from(ui.selectedRelatedHosts) : [];
+  return buildBatchDomainList(ui.host, selected, ui.relatedOpen ? manualRaw : "", {
+    routerOrigin: ui.pairing ? ui.pairing.routerOrigin : "",
+  });
+}
+
+function updateRelatedSelectionSummary() {
+  const summaryEl = $("relatedSelectedSummary");
+  const toggleBtn = $("relatedToggleBtn");
+  const batch = getBatchDomainsForSwitch();
+  const extraCount = Math.max(0, batch.length - 1);
+  if (summaryEl) {
+    const manualRaw = $("manualDomainsInput") ? $("manualDomainsInput").value : "";
+    const parsedManual = parseManualDomainsInput(manualRaw, {
+      pageHost: ui.host,
+      routerOrigin: ui.pairing ? ui.pairing.routerOrigin : "",
+    });
+    const invalidNote =
+      parsedManual.invalid.length > 0 ? `（已忽略 ${parsedManual.invalid.length} 项无效地址）` : "";
+    summaryEl.textContent =
+      extraCount > 0
+        ? `将一并写入主域及 ${extraCount} 个关联域${invalidNote}`
+        : `仅写入当前主域${invalidNote}`;
+  }
+  if (toggleBtn && ui.relatedOpen) {
+    toggleBtn.textContent = extraCount > 0 ? `已选 ${extraCount} 个关联域` : "收起关联域";
+  } else if (toggleBtn) {
+    toggleBtn.textContent = "附带异常关联域";
+  }
+}
+
+function createRelatedDomainRow(item) {
+  const wrap = document.createElement("div");
+  wrap.className = "related-item";
+
+  const label = document.createElement("label");
+  label.className = "related-item-label";
+  label.title = [item.host, item.reason, item.decisionDetail].filter(Boolean).join(" · ");
+
+  const cb = document.createElement("input");
+  cb.type = "checkbox";
+  cb.className = "related-checkbox";
+  cb.dataset.host = item.host;
+  cb.checked = ui.selectedRelatedHosts.has(item.host);
+  cb.addEventListener("change", () => {
+    if (cb.checked) ui.selectedRelatedHosts.add(item.host);
+    else ui.selectedRelatedHosts.delete(item.host);
+    updateRelatedSelectionSummary();
+    updateApplyButtonState();
+  });
+
+  const dot = document.createElement("span");
+  const dotTone = item.failed || item.decisionTone === "error"
+    ? "error"
+    : item.mismatch || item.split || item.decisionTone === "warn"
+      ? "warn"
+      : item.decisionTone === "ok"
+        ? "ok"
+        : "muted";
+  dot.className = `related-dot ${dotTone}`;
+  dot.setAttribute("aria-hidden", "true");
+
+  const hostSpan = document.createElement("span");
+  hostSpan.className = "related-host";
+  hostSpan.textContent = item.host;
+
+  const tag = document.createElement("span");
+  const tagTone = item.decisionTone || (item.failed ? "error" : item.mismatch ? "warn" : "muted");
+  tag.className = `related-tag ${tagTone}`;
+  tag.textContent = item.decisionLabel || item.reason || "关联域";
+  tag.title = item.decisionDetail || item.reason || "";
+
+  label.append(cb, dot, hostSpan, tag);
+  wrap.appendChild(label);
+  return wrap;
+}
+
+function renderRelatedDomainsPanel(data) {
+  ui.relatedData = data;
+  const failedList = Array.isArray(data && data.failedDomains) ? data.failedDomains : [];
+  const otherList = Array.isArray(data && data.otherDomains) ? data.otherDomains : [];
+  const hintEl = $("relatedDomainsHint");
+  const failedEl = $("relatedFailedList");
+  const otherDetails = $("relatedOtherDetails");
+  const otherSummary = $("relatedOtherSummary");
+  const otherEl = $("relatedOtherList");
+  const emptyEl = $("relatedEmptyHint");
+
+  if (hintEl) {
+    if (data && data.mode === "vault_zero_injection") {
+      hintEl.textContent =
+        failedList.length > 0
+          ? `安全舱零注入 · 发现 ${failedList.length} 个异常/分裂关联域`
+          : "安全舱零注入 · 来自路由器关联记录";
+    } else if (data && data.degraded) {
+      hintEl.textContent = "已回退路由器记录（未注入当前页）";
+    } else if (failedList.length > 0) {
+      hintEl.textContent = `发现 ${failedList.length} 个异常/分裂关联域（已默认勾选）`;
+    } else {
+      hintEl.textContent = "已扫描当前页，未发现异常/分裂关联域";
+    }
+  }
+
+  if (failedEl) {
+    failedEl.replaceChildren();
+    for (const item of failedList) {
+      failedEl.appendChild(createRelatedDomainRow(item));
+    }
+  }
+
+  if (otherDetails && otherSummary && otherEl) {
+    otherEl.replaceChildren();
+    if (otherList.length > 0) {
+      otherSummary.textContent = `其余关联域（${otherList.length}）`;
+      for (const item of otherList) {
+        otherEl.appendChild(createRelatedDomainRow(item));
+      }
+      otherDetails.hidden = false;
+    } else {
+      otherDetails.hidden = true;
+      otherDetails.open = false;
+    }
+  }
+
+  if (emptyEl) {
+    emptyEl.hidden = failedList.length > 0 || otherList.length > 0;
+  }
+
+  updateRelatedSelectionSummary();
+  updateApplyButtonState();
+  renderDirectRescueBar();
+}
+
+async function collectAndRenderRelatedDomains({ force = false } = {}) {
+  if (!ui.host || ui.relatedLoading) return;
+  if (!force && ui.relatedLoadedHost === ui.host && ui.relatedData) {
+    renderRelatedDomainsPanel(ui.relatedData);
+    return;
+  }
+  ui.relatedLoading = true;
+  const refreshBtn = $("relatedRefreshBtn");
+  const hintEl = $("relatedDomainsHint");
+  busy(refreshBtn, true);
+  if (hintEl) hintEl.textContent = "正在采集异常与分裂关联域…";
+  try {
+    const res = await chrome.runtime.sendMessage({
+      type: "collect-related-domains",
+      tabId: ui.tab ? ui.tab.id : undefined,
+      host: ui.host,
+      preflight: ui.preflight,
+      inspectResult: ui.inspect,
+    });
+    if (!res || !res.ok) {
+      if (hintEl) hintEl.textContent = (res && res.error) || "采集关联域失败，可手动补充";
+      renderRelatedDomainsPanel({ failedDomains: [], otherDomains: [], mode: "error" });
+      return;
+    }
+    ui.relatedLoadedHost = ui.host;
+    ui.selectedRelatedHosts = new Set(
+      (Array.isArray(res.failedDomains) ? res.failedDomains : [])
+        .filter((d) => d && d.defaultChecked !== false)
+        .map((d) => d.host),
+    );
+    renderRelatedDomainsPanel(res);
+  } catch (err) {
+    if (hintEl) hintEl.textContent = (err && err.message) || "采集关联域失败，可手动补充";
+    renderRelatedDomainsPanel({ failedDomains: [], otherDomains: [], mode: "error" });
+  } finally {
+    ui.relatedLoading = false;
+    busy(refreshBtn, false);
+  }
 }
 
 function renderTargets(res) {
   const sel = $("targetSelect");
   sel.replaceChildren();
-  const currentRule = currentRuleTarget(res);
-  const activeSlotId = (res && res.slot && res.slot.id) || "";
-  const targets = Array.isArray(res && res.available_targets) ? res.available_targets : [];
-  for (const t of targets) {
+  const normalized = normalizeSwitchTargets(res && res.available_targets, res);
+  ui.switchCurrentTargetId = normalized.currentId;
+  for (const t of normalized.targets) {
     const parts = [t.label];
     if (t.kind === "slot") {
       if (t.exit_country) parts.push(t.exit_country);
       if (t.pin_tripped) parts.push("已熔断");
       if (t.expired) parts.push("已到期");
     }
-    if (t.id === currentRule || (!currentRule && t.id === activeSlotId)) parts.push("当前");
+    if (t.current) parts.push("当前");
     sel.add(new Option(parts.join(" · "), t.id));
   }
-  const preferred = pickDefaultSwitchTarget(targets, currentRule, activeSlotId);
-  if (preferred) sel.value = preferred;
+  if (normalized.defaultValue) sel.value = normalized.defaultValue;
   updateApplyButtonState();
 }
 
 function updateApplyButtonState() {
   const sel = $("targetSelect");
-  const currentRule = currentRuleTarget(ui.inspect);
-  const activeSlotId = (ui.inspect && ui.inspect.slot && ui.inspect.slot.id) || "";
-  const val = sel.value;
-  const unchanged = Boolean(val && (val === currentRule || (!currentRule && val === activeSlotId)));
-  $("applyBtn").disabled = !val || unchanged;
+  const val = sel ? sel.value : "";
+  const extraCount = Math.max(0, getBatchDomainsForSwitch().length - 1);
+  const ttlVal = $("ttlSelect") ? Number($("ttlSelect").value) || 0 : 0;
+  const scopeVal = $("scopeSelect") ? $("scopeSelect").value : "device";
+  const currentRuleScope = (ui.inspect && ui.inspect.matched_rule && ui.inspect.matched_rule.scope) || "device";
+  const unchanged = Boolean(val && val === ui.switchCurrentTargetId);
+  const optionsChanged =
+    extraCount > 0 ||
+    ttlVal === 24 ||
+    (scopeVal === "global" && currentRuleScope !== "global");
+  $("applyBtn").disabled = !val || (unchanged && !optionsChanged);
 }
 
 $("targetSelect").addEventListener("change", updateApplyButtonState);
+if ($("ttlSelect")) $("ttlSelect").addEventListener("change", updateApplyButtonState);
+if ($("scopeSelect")) $("scopeSelect").addEventListener("change", updateApplyButtonState);
+
+if ($("relatedToggleBtn")) {
+  $("relatedToggleBtn").addEventListener("click", () => {
+    ui.relatedOpen = !ui.relatedOpen;
+    const panel = $("relatedDomainsPanel");
+    const btn = $("relatedToggleBtn");
+    if (panel) panel.hidden = !ui.relatedOpen;
+    if (btn) {
+      btn.classList.toggle("active", ui.relatedOpen);
+      btn.setAttribute("aria-expanded", ui.relatedOpen ? "true" : "false");
+    }
+    if (ui.relatedOpen) {
+      collectAndRenderRelatedDomains({ force: false });
+    }
+    updateRelatedSelectionSummary();
+    updateApplyButtonState();
+  });
+}
+
+if ($("relatedRefreshBtn")) {
+  $("relatedRefreshBtn").addEventListener("click", () => {
+    collectAndRenderRelatedDomains({ force: true });
+  });
+}
+
+if ($("manualDomainsInput")) {
+  $("manualDomainsInput").addEventListener("input", () => {
+    updateRelatedSelectionSummary();
+    updateApplyButtonState();
+  });
+}
 
 $("switchForm").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   setError("switchError", "");
-  const target = $("targetSelect").value;
+  const sel = $("targetSelect");
+  const target = sel ? sel.value : "";
   if (!target || !ui.host) return;
+  const targetLabel =
+    sel && sel.selectedOptions && sel.selectedOptions[0]
+      ? String(sel.selectedOptions[0].textContent || "").replace(/\s*·\s*当前$/, "").trim()
+      : target;
+  const role = normalizePairingRole(ui.pairing && ui.pairing.role);
+  const writeOpts = normalizeSwitchWriteOptions({
+    scope: $("scopeSelect") ? $("scopeSelect").value : "device",
+    ttlHours: $("ttlSelect") ? Number($("ttlSelect").value) : 0,
+    role,
+  });
+  const domains = getBatchDomainsForSwitch();
+  const payloadDomains = domains.length > 1 ? domains : ui.host;
+
   const btn = $("applyBtn");
   busy(btn, true);
   try {
-    const res = await setDomainExit(ui.host, target, "device");
-    renderReceipt(res.whitebox_receipt, res.snapshot_id);
+    const res = await setDomainExit(payloadDomains, target, writeOpts);
+    const meta = formatSwitchReceiptMeta({
+      domains: domains.length > 0 ? domains : [ui.host],
+      targetLabel,
+      scope: writeOpts.scope,
+      ttlHours: writeOpts.ttlHours,
+    });
+    const receipt = res && res.whitebox_receipt
+      ? res.whitebox_receipt
+      : {
+          summary: meta.fallbackSummary,
+          changes: [{ before_value: "原规则", after_value: targetLabel }],
+        };
+    renderReceipt(receipt, res && res.snapshot_id, { title: meta.title, metaLine: meta.metaLine });
     await loadRoute({ keepReceipt: true });
+    if (ui.relatedOpen) {
+      collectAndRenderRelatedDomains({ force: true }).catch(() => {});
+    }
     runEnvSelfCheck({ forceProfile: true }).catch(() => {});
   } catch (err) {
     handleAuthError(err);
@@ -1453,12 +1853,21 @@ $("slowDiagBtn").addEventListener("click", triggerPageDiagnose);
 
 // ---------- White-Box Receipt ----------
 
-function renderReceipt(receipt, snapshotId) {
+function renderReceipt(receipt, snapshotId, { title = "", metaLine = "" } = {}) {
   ui.receipt = receipt ? { ...receipt, snapshot_id: receipt.snapshot_id || snapshotId || "" } : null;
   const card = $("receiptCard");
   if (!ui.receipt) {
     card.hidden = true;
     return;
+  }
+  const titleEl = card.querySelector(".receipt-title");
+  if (titleEl && title) {
+    titleEl.textContent = title;
+  }
+  const metaEl = $("receiptMeta");
+  if (metaEl) {
+    metaEl.textContent = metaLine || "";
+    metaEl.hidden = !metaLine;
   }
   const change = (ui.receipt.changes || [])[0] || {};
   $("receiptSummary").textContent = ui.receipt.summary || "";
@@ -1484,9 +1893,12 @@ $("undoBtn").addEventListener("click", async () => {
   setError("undoError", "");
   try {
     const res = await undoChange(ui.receipt.snapshot_id);
-    renderReceipt(res.whitebox_receipt, res.snapshot_id);
-    $("receiptCard").querySelector(".receipt-title").textContent = "已撤回本次修改";
+    renderReceipt(res.whitebox_receipt, res.snapshot_id, { title: "已撤回修改", metaLine: "" });
     await loadRoute({ keepReceipt: true });
+    if (ui.relatedOpen) {
+      collectAndRenderRelatedDomains({ force: true }).catch(() => {});
+    }
+    runEnvSelfCheck({ forceProfile: true }).catch(() => {});
   } catch (err) {
     handleAuthError(err);
     setError("undoError", (err && err.message) || "撤回失败");
@@ -1494,9 +1906,30 @@ $("undoBtn").addEventListener("click", async () => {
   }
 });
 
-$("reloadBtn").addEventListener("click", () => {
-  if (ui.tab) chrome.tabs.reload(ui.tab.id);
-  window.close();
+$("reloadBtn").addEventListener("click", async () => {
+  const btn = $("reloadBtn");
+  busy(btn, true);
+  btn.textContent = "刷新验证中…";
+  try {
+    let targetTabId = ui.tab && typeof ui.tab.id === "number" ? ui.tab.id : null;
+    if (targetTabId === null && chrome.tabs && typeof chrome.tabs.query === "function") {
+      const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
+      if (activeTab && typeof activeTab.id === "number") {
+        ui.tab = activeTab;
+        targetTabId = activeTab.id;
+      }
+    }
+    if (targetTabId !== null && chrome.tabs && typeof chrome.tabs.reload === "function") {
+      await chrome.tabs.reload(targetTabId).catch(() => {});
+    }
+    await Promise.all([
+      loadRoute({ keepReceipt: true }),
+      runEnvSelfCheck({ forceProfile: true }),
+    ]);
+  } finally {
+    busy(btn, false);
+    btn.textContent = "刷新当前页验证";
+  }
 });
 
 // ---------- Auth Recovery, Route Loading & Lifecycle ----------
@@ -1550,14 +1983,32 @@ async function checkSlowHint() {
   }
 }
 
-async function loadRoute({ keepReceipt = false, fromRetry = false } = {}) {
+async function loadRoute({ keepReceipt = false, fromRetry = false, fallbackHost = "" } = {}) {
   if (!fromRetry && ui.authState === "invalid") return;
   if (!keepReceipt) {
     ui.receipt = null;
     $("receiptCard").hidden = true;
     $("receiptCard").querySelector(".receipt-title").textContent = "已写入按域名多出口分流";
+    if ($("receiptMeta")) $("receiptMeta").hidden = true;
   }
-  ui.host = inspectableHost(ui.tab && ui.tab.url, ui.pairing.routerOrigin);
+  let storedAnomaly = null;
+  if (ui.tab && typeof ui.tab.id === "number") {
+    try {
+      const got = await chrome.storage.session.get(DIRECT_ANOMALY_PREFIX + ui.tab.id);
+      storedAnomaly = (got && got[DIRECT_ANOMALY_PREFIX + ui.tab.id]) || null;
+    } catch {
+      storedAnomaly = null;
+    }
+  }
+  let nextHost = inspectableHost(ui.tab && ui.tab.url, ui.pairing.routerOrigin);
+  if (!nextHost && ui.tab && isChromeErrorPageUrl(ui.tab.url)) {
+    nextHost = (storedAnomaly && storedAnomaly.host) || String(fallbackHost || "").trim();
+  }
+  if (nextHost !== ui.host) {
+    resetRelatedDomainsUI();
+  }
+  ui.host = nextHost;
+  ui.tabAnomaly = storedAnomaly && (!storedAnomaly.host || storedAnomaly.host === nextHost) ? storedAnomaly : null;
   if (!ui.host) {
     renderLocalPageView();
     return;
@@ -1609,6 +2060,39 @@ async function loadRoute({ keepReceipt = false, fromRetry = false } = {}) {
     recomputePurityUI();
     await checkSlowHint();
     await reportToBadge(res);
+    const role = normalizePairingRole(ui.pairing && ui.pairing.role);
+    if (
+      role !== "member" &&
+      !cardData.isLocked &&
+      isDirectOrUnassignedRoute(res) &&
+      ui.directRescueProbeHost !== ui.host &&
+      chrome.runtime &&
+      typeof chrome.runtime.sendMessage === "function"
+    ) {
+      const probedHost = ui.host;
+      ui.directRescueProbeHost = probedHost;
+      chrome.runtime
+        .sendMessage({
+          type: "collect-related-domains",
+          tabId: ui.tab ? ui.tab.id : undefined,
+          host: probedHost,
+          preflight: pf,
+          inspectResult: res,
+        })
+        .then((relRes) => {
+          if (!relRes || !relRes.ok || ui.host !== probedHost) return;
+          ui.relatedData = relRes;
+          ui.relatedLoadedHost = probedHost;
+          ui.selectedRelatedHosts = new Set(
+            (Array.isArray(relRes.failedDomains) ? relRes.failedDomains : [])
+              .filter((d) => d && d.defaultChecked !== false)
+              .map((d) => d.host),
+          );
+          if (ui.relatedOpen) renderRelatedDomainsPanel(relRes);
+          else renderDirectRescueBar();
+        })
+        .catch(() => {});
+    }
   } catch (err) {
     if (err instanceof RouterError && isReinheritableAuthError(err)) {
       await handleAuthError(err);

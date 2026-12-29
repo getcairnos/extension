@@ -14,6 +14,7 @@ export const REINHERIT_401_COOLDOWN_KEY = "pairing:reinherit_401_last_at";
 export const NOTIF_STORAGE_KEY = "notifications:latest";
 export const NOTIF_PREF_KEY = "notifPrefs:v1";
 export const SLOW_TAB_PREFIX = "slow:";
+export const DIRECT_ANOMALY_PREFIX = "direct_anomaly:";
 export const INSPECT_CACHE_PREFIX = "inspect:";
 export const CONSISTENCY_CACHE_PREFIX = "consistency:";
 

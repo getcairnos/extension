@@ -160,6 +160,16 @@
         <p id="pinWarn" class="warn" hidden></p>
         <p id="unmanagedHint" class="warn" hidden>当前设备尚未纳管，请先在路由器管理页“我的设备”中为本机分配出口线路。</p>
 
+        <!-- Conditional direct-connect anomaly one-click rescue bar (hidden on normal pages) -->
+        <div id="directRescueBar" class="rescue-bar" hidden aria-live="polite">
+          <p id="directRescueText" class="rescue-text">检测到当前页面存在直连异常，是否一键切换至固定出口并刷新？</p>
+          <div class="rescue-actions">
+            <button id="rescueTempBtn" type="button" class="mini primary">24h 临时切出口并刷新</button>
+            <button id="rescuePermBtn" type="button" class="mini">永久切出口并刷新</button>
+          </div>
+          <p id="directRescueError" class="error" role="alert" hidden></p>
+        </div>
+
         <!-- 6-item environment purity self-check list (Exit IP/Geo, DNS, IPv6, TZ, Lang, WebRTC + 1-click fix) -->
         <div id="envSelfCheckList" class="selfcheck-list" aria-live="polite" aria-label="当前站环境纯净度 6 项体检"></div>
         <p id="envSelfCheckError" class="error" role="alert" hidden></p>
@@ -174,13 +184,52 @@
         </div>
         <p id="guardLockError" class="error" role="alert" hidden></p>
 
-        <!-- Manual exit switch: strictly hidden on high-risk, locked, domestic, local, or member role -->
+        <!-- Manual exit switch: strictly hidden on high-risk, locked, domestic (without explicit rule), local, or member role -->
         <form id="switchForm" class="switch-inline" novalidate hidden>
-          <span class="switch-label">手动切换出口</span>
+          <div class="row-between switch-head">
+            <span class="switch-label">手动切换出口</span>
+            <button id="relatedToggleBtn" type="button" class="mini switch-related-btn" aria-expanded="false" aria-controls="relatedDomainsPanel">附带异常关联域</button>
+          </div>
           <div class="switch-row">
-            <select id="targetSelect" required></select>
+            <select id="targetSelect" aria-label="选择目标出口" required></select>
             <button id="applyBtn" type="submit" class="mini primary">应用</button>
           </div>
+          <div class="switch-options-row" aria-label="规则生效参数">
+            <div class="switch-opt-field">
+              <label class="switch-opt-label" for="ttlSelect">时长</label>
+              <select id="ttlSelect" class="mini-select switch-opt-select" aria-label="规则生效时长">
+                <option value="0">永久</option>
+                <option value="24">24 小时临时</option>
+              </select>
+            </div>
+            <div class="switch-opt-field">
+              <label class="switch-opt-label" for="scopeSelect">范围</label>
+              <select id="scopeSelect" class="mini-select switch-opt-select" aria-label="规则生效范围">
+                <option value="device">仅本机</option>
+                <option value="global">全路由共享</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="relatedDomainsPanel" class="related-panel" hidden>
+            <div class="row-between related-panel-head">
+              <span id="relatedDomainsHint" class="related-hint">点击后自动识别异常/分裂关联域</span>
+              <button id="relatedRefreshBtn" type="button" class="mini">重新采集</button>
+            </div>
+            <div id="relatedFailedList" class="related-list" aria-label="异常或路由分裂关联域"></div>
+            <p id="relatedEmptyHint" class="muted related-empty" hidden>暂未检测到异常或路由分裂关联域，可在下方手动补充。</p>
+            <details id="relatedOtherDetails" class="related-other-fold" hidden>
+              <summary id="relatedOtherSummary">其余关联域（0）</summary>
+              <div id="relatedOtherList" class="related-list"></div>
+            </details>
+            <div class="related-manual-box">
+              <label for="manualDomainsInput" class="switch-opt-label">手动补充域名（逗号或换行分隔）</label>
+              <textarea id="manualDomainsInput" class="related-manual-input" rows="2" spellcheck="false"
+                        placeholder="例如 api.example.org, cdn.example.net"></textarea>
+            </div>
+            <p id="relatedSelectedSummary" class="muted related-summary"></p>
+          </div>
+
           <p id="switchError" class="error" role="alert" hidden></p>
         </form>
       </div>
@@ -242,12 +291,13 @@
       <div id="receiptCard" class="card receipt" hidden aria-live="polite">
         <div class="receipt-title">已写入按域名多出口分流</div>
         <p id="receiptSummary"></p>
+        <p id="receiptMeta" class="receipt-meta muted" hidden></p>
         <p class="diff"><span id="receiptBefore"></span><span aria-hidden="true"> → </span><span id="receiptAfter"></span></p>
         <p id="receiptPath" class="muted"></p>
         <div class="row wrap">
           <button id="receiptJumpBtn" type="button" class="mini">前往后台查看</button>
-          <button id="undoBtn" type="button" class="mini">撤回本次修改</button>
-          <button id="reloadBtn" type="button" class="mini primary">刷新验证</button>
+          <button id="undoBtn" type="button" class="mini">撤回修改</button>
+          <button id="reloadBtn" type="button" class="mini primary">刷新当前页验证</button>
         </div>
         <p id="undoError" class="error" role="alert" hidden></p>
       </div>

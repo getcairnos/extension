@@ -80,6 +80,11 @@ import {
 } from "./lib/preflight-guard.js";
 import { formatReadableError, formatReadableText } from "./lib/readable-text.js";
 import {
+  collectRelatedDomainsFlow,
+  isChromeErrorPageUrl,
+  isDirectOrUnassignedRoute,
+} from "./lib/related-domains.js";
+import {
   defaultClientName,
   EXTENSION_VERSION,
   fetchClientHandshake,
@@ -87,11 +92,13 @@ import {
   fetchExtStatus,
   fetchGuardProtectedList,
   fetchNotifications,
+  fetchRecentDomains,
   getOrCreateInstanceId,
   guardDiagnose,
   guardLock,
   guardPreflight,
   inspectDomain,
+  inspectDomainsBatch,
   isReinheritableAuthError,
   loadPairing,
   pingRouter,
@@ -106,6 +113,7 @@ import {
 } from "./lib/router-api.js";
 import {
   CONSISTENCY_CACHE_PREFIX,
+  DIRECT_ANOMALY_PREFIX,
   INSPECT_CACHE_PREFIX,
   NOTIF_STORAGE_KEY,
   PAIRING_STORAGE_KEY,
@@ -134,6 +142,8 @@ const preflightInflight = new Map();
 const inflight = new Map();
 const loadingTabs = new Map();
 const deferredCapsuleTimers = new Map();
+const lastTabHosts = new Map();
+const DIRECT_ANOMALY_TTL_MS = 2 * 60 * 1000;
 
 let lastNotifPollAt = 0;
 let notifPollInflight = null;
@@ -312,6 +322,14 @@ async function markTabLoading(tabId, url) {
       await chrome.storage.session.set({
         [SLOW_PREFIX + tabId]: { host, elapsedMs: Date.now() - startedAt, ts: Date.now() },
       }).catch(() => {});
+      try {
+        const inspectRes = await cachedInspect(host, false);
+        if (isDirectOrUnassignedRoute(inspectRes)) {
+          await recordDirectTabAnomaly(tabId, host, tab.url, "页面直连加载超时");
+        }
+      } catch {
+        /* ignore inspect error on slow timer */
+      }
     }
   }, SLOW_LOAD_THRESHOLD_MS);
   loadingTabs.set(tabId, { host, startedAt, timer });
@@ -681,8 +699,60 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   }
 });
 
+async function recordDirectTabAnomaly(tabId, host, url, reason) {
+  if (typeof tabId !== "number" || tabId < 0 || !host) return;
+  await chrome.storage.session
+    .set({
+      [DIRECT_ANOMALY_PREFIX + tabId]: {
+        host,
+        url: String(url || ""),
+        reason: String(reason || "页面直连加载异常"),
+        ts: Date.now(),
+      },
+    })
+    .catch(() => {});
+  const vault = await loadVaultSettings(chrome.storage.local).catch(() => ({ enabled: false }));
+  if (!vault.enabled) {
+    await flashBadge(tabId, "?", "#d97706", `检测到 ${host} 直连加载异常，点击图标可一键切换固定出口`);
+  }
+}
+
+async function clearDirectTabAnomaly(tabId) {
+  if (typeof tabId !== "number" || tabId < 0) return;
+  await chrome.storage.session.remove(DIRECT_ANOMALY_PREFIX + tabId).catch(() => {});
+}
+
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   const candidateUrl = changeInfo.url || (tab && tab.url) || "";
+  const pairing = await loadPairing().catch(() => null);
+  if (pairing && candidateUrl) {
+    if (isChromeErrorPageUrl(candidateUrl)) {
+      const prev = lastTabHosts.get(tabId);
+      const pendingHost = tab && tab.pendingUrl ? inspectableHost(tab.pendingUrl, pairing.routerOrigin) : "";
+      const failedHost =
+        pendingHost || (prev && Date.now() - prev.ts < DIRECT_ANOMALY_TTL_MS ? prev.host : "");
+      if (failedHost) {
+        cachedInspect(failedHost, false)
+          .then((inspectRes) => {
+            if (isDirectOrUnassignedRoute(inspectRes)) {
+              return recordDirectTabAnomaly(
+                tabId,
+                failedHost,
+                (tab && tab.pendingUrl) || (prev && prev.url) || "",
+                "页面直连加载失败或连接重置",
+              );
+            }
+            return null;
+          })
+          .catch(() => {});
+      }
+      return;
+    }
+    const candidateHost = inspectableHost(candidateUrl, pairing.routerOrigin);
+    if (candidateHost) {
+      lastTabHosts.set(tabId, { host: candidateHost, url: candidateUrl, ts: Date.now() });
+    }
+  }
   if (changeInfo.url || changeInfo.status === "loading") {
     checkVaultPitfallForTab(tab, candidateUrl).catch(() => {});
     const blocked = await maybeRunPreflightGuard(tabId, candidateUrl);
@@ -693,6 +763,9 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   } else if (changeInfo.status === "complete") {
     clearSlowTracker(tabId);
     await chrome.storage.session.remove(SLOW_PREFIX + tabId).catch(() => {});
+    if (!isChromeErrorPageUrl(candidateUrl)) {
+      await clearDirectTabAnomaly(tabId);
+    }
   }
   if (changeInfo.url || changeInfo.status === "complete") {
     const isComplete = changeInfo.status === "complete";
@@ -704,7 +777,8 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
 chrome.tabs.onRemoved.addListener((tabId) => {
   clearSlowTracker(tabId);
   clearDeferredCapsuleRetry(tabId);
-  chrome.storage.session.remove(SLOW_PREFIX + tabId).catch(() => {});
+  lastTabHosts.delete(tabId);
+  chrome.storage.session.remove([SLOW_PREFIX + tabId, DIRECT_ANOMALY_PREFIX + tabId]).catch(() => {});
 });
 
 chrome.windows.onFocusChanged.addListener(async (windowId) => {
@@ -2014,6 +2088,116 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       await runContextPageDiagnose(tab, host);
       sendResponse({ ok: true });
+    })();
+    return true;
+  }
+  if (msg.type === "collect-related-domains") {
+    (async () => {
+      try {
+        const pairing = await loadPairing().catch(() => null);
+        if (!pairing) {
+          sendResponse({ ok: false, error: "尚未与路由器配对" });
+          return;
+        }
+        let tab = typeof msg.tabId === "number" ? await chrome.tabs.get(msg.tabId).catch(() => null) : null;
+        if (!tab) {
+          const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+          tab = tabs && tabs[0] ? tabs[0] : null;
+        }
+        const host =
+          normalizeDomain(msg.host || "") ||
+          (tab ? inspectableHost(tab.url || "", pairing.routerOrigin) : "");
+        if (!host) {
+          sendResponse({
+            ok: true,
+            mode: "none",
+            injected: false,
+            degraded: false,
+            host: "",
+            failedDomains: [],
+            otherDomains: [],
+            splitCount: 0,
+            failedCount: 0,
+          });
+          return;
+        }
+
+        const vault = await loadVaultSettings(chrome.storage.local).catch(() => ({ enabled: false }));
+        let preflight = msg.preflight || null;
+        if (!preflight) {
+          const protectedCache = await syncGuardProtectedList(false).catch(() => null);
+          const routerGroups = (protectedCache && protectedCache.groups) || null;
+          const grp = findHighRiskGroup(host, routerGroups);
+          preflight = await guardPreflight(host, {
+            relatedDomains: grp ? grp.domains : [],
+            highRiskHint: Boolean(grp),
+            serviceGroup: grp ? grp.name : "",
+          }).catch(() => null);
+        }
+        const primaryInspect = msg.inspectResult || (await cachedInspect(host, false).catch(() => null));
+
+        const result = await collectRelatedDomainsFlow({
+          pageHost: host,
+          routerOrigin: pairing.routerOrigin,
+          vaultEnabled: Boolean(vault.enabled),
+          tabUrl: (tab && tab.url) || "",
+          preflight,
+          primaryInspect,
+          runPageCollector:
+            tab && typeof tab.id === "number"
+              ? async () => {
+                  const injected = await guardedExecuteScript(
+                    {
+                      target: { tabId: tab.id },
+                      func: () => {
+                        try {
+                          const entries = performance.getEntriesByType("resource") || [];
+                          return entries
+                            .slice(-250)
+                            .map((e) => {
+                              let h = "";
+                              try {
+                                h = new URL(e.name).hostname.toLowerCase();
+                              } catch {
+                                h = "";
+                              }
+                              return {
+                                host: h,
+                                responseStatus: typeof e.responseStatus === "number" ? e.responseStatus : 0,
+                                transferSize: typeof e.transferSize === "number" ? e.transferSize : 0,
+                                duration: Math.round(Number(e.duration) || 0),
+                              };
+                            })
+                            .filter((item) => Boolean(item.host));
+                        } catch {
+                          return [];
+                        }
+                      },
+                    },
+                    tab.url || host,
+                  );
+                  if (!injected || !injected[0] || !Array.isArray(injected[0].result)) return null;
+                  return injected[0].result;
+                }
+              : null,
+          fetchRecentDomains: (sec) => fetchRecentDomains(sec),
+          inspectDomainsBatch: (domains) => inspectDomainsBatch(domains),
+          sinceSec: Number(msg.sinceSec) || 120,
+        });
+        if (
+          tab &&
+          typeof tab.id === "number" &&
+          !vault.enabled &&
+          isDirectOrUnassignedRoute(primaryInspect) &&
+          Array.isArray(result.failedDomains) &&
+          result.failedDomains.length > 0
+        ) {
+          await flashBadge(tab.id, "?", "#d97706", `检测到 ${host} 存在异常关联域，点击图标可一键切换固定出口`);
+        }
+        sendResponse(result);
+      } catch (err) {
+        sendResponse({ ok: false, error: (err && err.message) || "采集关联域名失败" });
+      }
     })();
     return true;
   }
