@@ -43,13 +43,43 @@ export function classifyWebRTCCandidates(candidates = [], { supported = true, er
   return { status: "protected", label: "WebRTC 已防护", tone: "ok", leaked: false };
 }
 
-// runLocalWebRTCProbe runs a zero-STUN local ICE candidate check inside extension pages (popup/options/tests).
+export function isExemptExtensionWebRTCContext(protocol) {
+  const p = String(protocol || "").trim().toLowerCase();
+  if (!p) return false;
+  return (
+    p === "chrome-extension:" ||
+    p === "moz-extension:" ||
+    p === "extension:" ||
+    p === "chrome:" ||
+    p === "edge:" ||
+    p === "devtools:" ||
+    p === "about:"
+  );
+}
+
+// runLocalWebRTCProbe runs a zero-STUN local ICE candidate check ONLY in regular web-page / test
+// contexts. Chromium intentionally exempts chrome-extension:// pages from webRTCIPHandlingPolicy
+// and mDNS obfuscation, so probing inside an extension popup/sidepanel always leaks host NIC IPs
+// even when WebRTC is 100% locked down for web pages. Refuse to emit false leak evidence there.
 export function runLocalWebRTCProbe({
   timeoutMs = 150,
   RTCPeerConnectionCtor = typeof globalThis !== "undefined"
     ? globalThis.RTCPeerConnection || globalThis.webkitRTCPeerConnection
     : null,
+  locationProtocol = typeof globalThis !== "undefined" && globalThis.location
+    ? globalThis.location.protocol
+    : "",
 } = {}) {
+  if (isExemptExtensionWebRTCContext(locationProtocol)) {
+    return Promise.resolve({
+      status: "exempt",
+      label: "扩展页豁免检测",
+      tone: "muted",
+      leaked: false,
+      exempt: true,
+      context: "extension_exempt",
+    });
+  }
   return new Promise((resolve) => {
     if (typeof RTCPeerConnectionCtor !== "function") {
       resolve(classifyWebRTCCandidates([], { supported: false }));
@@ -110,10 +140,23 @@ export function runLocalWebRTCProbe({
 // Strictly iceServers: [] (zero external STUN / zero public IP probes).
 export function runLocalWebRTCProbeInPage(timeoutMs = 150) {
   return new Promise((resolve) => {
+    const proto = typeof window !== "undefined" && window.location ? String(window.location.protocol || "").toLowerCase() : "";
+    if (proto && proto !== "http:" && proto !== "https:") {
+      resolve({
+        status: "exempt",
+        label: "扩展页豁免检测",
+        title: "浏览器对扩展内部页面豁免 WebRTC 策略，不作为网页泄露依据",
+        tone: "muted",
+        leaked: false,
+        exempt: true,
+        context: "extension_exempt",
+      });
+      return;
+    }
     const RTCPeer =
       typeof window !== "undefined" && (window.RTCPeerConnection || window.webkitRTCPeerConnection);
     if (typeof RTCPeer !== "function") {
-      resolve({ status: "disabled", label: "WebRTC 已禁用", title: "WebRTC 已禁用，未暴露本地 IP", tone: "ok", leaked: false });
+      resolve({ status: "disabled", label: "WebRTC 已禁用", title: "WebRTC 已禁用，未暴露本地 IP", tone: "ok", leaked: false, context: "webpage" });
       return;
     }
     let pc = null;
@@ -157,8 +200,8 @@ export function runLocalWebRTCProbeInPage(timeoutMs = 150) {
     };
     const makeRes = (didLeak) =>
       didLeak
-        ? { status: "leaked", label: "WebRTC 暴露本地 IP", title: "WebRTC 暴露本地 IP，存在本地地址泄露风险", tone: "warn", leaked: true }
-        : { status: "protected", label: "WebRTC 已防护", title: "WebRTC 未暴露本地 IP", tone: "ok", leaked: false };
+        ? { status: "leaked", label: "WebRTC 暴露本地 IP", title: "WebRTC 暴露本地 IP，存在本地地址泄露风险", tone: "warn", leaked: true, context: "webpage" }
+        : { status: "protected", label: "WebRTC 已防护", title: "WebRTC 未暴露本地 IP", tone: "ok", leaked: false, context: "webpage" };
 
     const capMs = Math.max(20, Math.min(1000, Number(timeoutMs) || 150));
     timer = setTimeout(() => finish(makeRes(leaked)), capMs);

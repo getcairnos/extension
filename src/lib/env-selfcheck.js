@@ -12,7 +12,7 @@ import {
   getLocalBrowserLocale,
   getLocalBrowserTimeZone,
 } from "./env-evaluator.js";
-import { normalizeKernelWebRTCLock } from "./webrtc-guard.js";
+import { isWebPageWebRTCLeakProbe, normalizeKernelWebRTCLock } from "./webrtc-guard.js";
 
 export {
   compareLanguageAndLocale,
@@ -485,8 +485,10 @@ function evaluateWebRTCItem(webrtcPolicyState, webrtcProbeResult, webrtcKernelLo
     };
   }
 
-  // 2. Empirical local ICE leak ALWAYS overrides any external hint (fail-closed, zero false green).
-  if (probe && probe.leaked) {
+  // 2. Real web-page empirical ICE leak ALWAYS overrides any external hint (fail-closed, zero false green).
+  //    Privileged chrome-extension:// probes are excluded because Chromium exempts extension pages from
+  //    webRTCIPHandlingPolicy and mDNS obfuscation.
+  if (isWebPageWebRTCLeakProbe(probe)) {
     return {
       key: "webrtc",
       index: 6,
@@ -514,7 +516,7 @@ function evaluateWebRTCItem(webrtcPolicyState, webrtcProbeResult, webrtcKernelLo
   }
 
   // 4. Without optional privacy permission: ONLY mark green when verified isolated-vault kernel lock
-  //    confirms --force-webrtc-ip-handling-policy=disable_non_proxied_udp on THIS browser session.
+  //    confirms disable_non_proxied_udp on THIS browser session (Preferences / managed policy).
   const kernel = normalizeKernelWebRTCLock(webrtcKernelLock);
   if (kernel.verified && kernel.locked) {
     return {
@@ -524,7 +526,7 @@ function evaluateWebRTCItem(webrtcPolicyState, webrtcProbeResult, webrtcKernelLo
       status: "ok",
       shortValue: "内核级锁死 · 零泄露",
       reason: "",
-      detail: "隔离安全舱启动参数已锁死 --force-webrtc-ip-handling-policy=disable_non_proxied_udp（零泄露）",
+      detail: "隔离安全舱已通过内核策略锁死 WebRTC（disable_non_proxied_udp），零泄露",
       actionable: null,
     };
   }

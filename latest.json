@@ -1,15 +1,15 @@
 {
-  "version": "4.5.8",
+  "version": "4.5.9",
   "min_core_version": "1.0.0",
-  "download_url": "https://cairnos-1251061640.cos.ap-guangzhou.myqcloud.com/extension/v4.5.8/cairn-browser-assistant-v4.5.8.zip",
-  "sha256": "85d0156db89e03f53b08ca65db43d130c0871e7a6f33163553837375ee352f11",
-  "size_bytes": 188240,
-  "updated_at": "2026-12-30T03:12:18.462Z",
-  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.5.8",
+  "download_url": "https://cairnos-1251061640.cos.ap-guangzhou.myqcloud.com/extension/v4.5.9/cairn-browser-assistant-v4.5.9.zip",
+  "sha256": "d52375fa612ec11d82d02018dd985f835d3f350173ab549409c5d3c5cbdb9970",
+  "size_bytes": 189336,
+  "updated_at": "2026-12-30T05:09:04.677Z",
+  "release_url": "https://github.com/getcairnos/extension/releases/tag/v4.5.9",
   "mirrors": {
-    "cos": "https://cairnos-1251061640.cos.ap-guangzhou.myqcloud.com/extension/v4.5.8/cairn-browser-assistant-v4.5.8.zip",
-    "r2": "https://dl.cairnos.net/extension/v4.5.8/cairn-browser-assistant-v4.5.8.zip",
-    "github": "https://github.com/getcairnos/extension/releases/download/v4.5.8/cairn-browser-assistant-v4.5.8.zip"
+    "cos": "https://cairnos-1251061640.cos.ap-guangzhou.myqcloud.com/extension/v4.5.9/cairn-browser-assistant-v4.5.9.zip",
+    "r2": "https://dl.cairnos.net/extension/v4.5.9/cairn-browser-assistant-v4.5.9.zip",
+    "github": "https://github.com/getcairnos/extension/releases/download/v4.5.9/cairn-browser-assistant-v4.5.9.zip"
   },
-  "notes": "Pure-white single-edition v4.5.8 release: batch related-domain exit rules with 24h TTL and device/global scope, direct-connect anomaly one-click rescue, and verified kernel-locked WebRTC detection in isolated work browsers."
+  "notes": "Pure-white single-edition v4.5.9 release: eliminate false WebRTC red alerts caused by Chromium's chrome-extension:// policy exemption while preserving strict fail-closed web-page leak veto and verified isolated-vault kernel lock."
 }

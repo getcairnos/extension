@@ -372,11 +372,11 @@ test("isolated vault kernel-locked WebRTC auto-greens to 6/6 without privacy per
   assert.equal(vaultTop.tone, "ok");
   assert.equal(vaultTop.text, "6/6 · 全部就绪");
 
-  // (d) Empirical local ICE leak ALWAYS overrides kernel lock (fail-closed)
+  // (d) Real web-page empirical local ICE leak ALWAYS overrides kernel lock (fail-closed)
   const leakedEvenWithHint = evaluateEnvSelfCheck({
     ...baseInput,
     webrtcPolicyState: { permissionGranted: false, protected: false, policyValue: "" },
-    webrtcProbeResult: { status: "leaked", leaked: true },
+    webrtcProbeResult: { status: "leaked", leaked: true, context: "webpage" },
     webrtcKernelLock: {
       webrtc_kernel_locked: true,
       isolated_vault_session: true,
@@ -387,4 +387,39 @@ test("isolated vault kernel-locked WebRTC auto-greens to 6/6 without privacy per
   const wLeaked = leakedEvenWithHint.items.find((it) => it.key === "webrtc");
   assert.equal(wLeaked.status, "error");
   assert.equal(wLeaked.actionable, "fix_webrtc");
+
+  // (e) v4.5.9: chrome-extension:// exempt probe MUST NEVER override verified kernel lock
+  //     (Chromium exempts extension pages from webRTCIPHandlingPolicy/mDNS)
+  const exemptProbeVaultRes = evaluateEnvSelfCheck({
+    ...baseInput,
+    webrtcPolicyState: { permissionGranted: false, protected: false, policyValue: "" },
+    webrtcProbeResult: { status: "leaked", leaked: true, context: "extension_exempt", exempt: true },
+    webrtcKernelLock: {
+      webrtc_kernel_locked: true,
+      isolated_vault_session: true,
+      webrtc_policy: "disable_non_proxied_udp",
+      vault_id: "vault-default",
+    },
+  });
+  const wVaultExempt = exemptProbeVaultRes.items.find((it) => it.key === "webrtc");
+  assert.equal(wVaultExempt.status, "ok");
+  assert.equal(wVaultExempt.shortValue, "内核级锁死 · 零泄露");
+  assert.equal(wVaultExempt.actionable, null);
+  assert.equal(exemptProbeVaultRes.summary.passCount, 6);
+
+  // (f) Ordinary browser with null/exempt probe and no kernel lock stays honest yellow (never false green or false red)
+  const ordinaryNullProbe = evaluateEnvSelfCheck({
+    ...baseInput,
+    webrtcPolicyState: { permissionGranted: false, protected: false, policyValue: "" },
+    webrtcProbeResult: null,
+    webrtcKernelLock: null,
+  });
+  const wOrdNull = ordinaryNullProbe.items.find((it) => it.key === "webrtc");
+  assert.equal(wOrdNull.status, "warn");
+  assert.equal(wOrdNull.shortValue, "待开启防护");
+  assert.equal(wOrdNull.actionable, "fix_webrtc");
+
+  // (g) Static regression guard: popup.js must NEVER invoke runLocalWebRTCProbe() inside chrome-extension:// context
+  const popupJs = readFileSync(join(ROOT, "src/popup/popup.js"), "utf8");
+  assert.doesNotMatch(popupJs, /runLocalWebRTCProbe/, "popup.js must NOT run RTCPeerConnection probe in chrome-extension:// context");
 });

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AI浏览器助手",
   "short_name": "AI浏览器助手",
-  "version": "4.5.8",
+  "version": "4.5.9",
   "description": "连接局域网内的成蹊路由器：轻量化浏览器安全哨兵，提供当前站纯净度 6 项体检、零页面注入安全舱守卫、发包前拦截与网页异常诊断。",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzGviGYHbpW87mtrTmySqD8qQWkz5sH/OsKEB7Lp/vLgMaFjQDFEMrsQIBWJ9OTuR3OEllAbwPF03Jh19miDapNQHOQgw3bu6CZjGozImrj+LQl2b0kNCiyzjy47w4tisRQTOJT/LQfBfbTYmXUBxNXEuJ1dFc2IUINaKiXcWT6rEZxlDnSXoP8mqK9MN4Y35rl+xaZ4CoeWU+BN/mjIzvMdIkRBDU97BkTXYU7vDMEepgOLvR1LocoARMa5xBVSu1uz5JP3Nbb7+JrTGJBZgTLYI4mRfZebXrrdOVZlNwKVz1rE5yYfRMp6bkXSEj26nGaYNRC10a2PNkNqRxyKE4QIDAQAB",
   "minimum_chrome_version": "116",

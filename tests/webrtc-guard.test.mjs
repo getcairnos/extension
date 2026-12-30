@@ -6,6 +6,7 @@ import { probeKernelWebRTCLock } from "../src/lib/local-pairing.js";
 import {
   disableWebRTCProtection,
   enableWebRTCProtection,
+  isWebPageWebRTCLeakProbe,
   isWebRTCPolicyProtected,
   normalizeKernelWebRTCLock,
   readManagedKernelWebRTCLock,
@@ -14,6 +15,7 @@ import {
   WEBRTC_GUARD_PREF_KEY,
   WEBRTC_PROTECTED_POLICY,
 } from "../src/lib/webrtc-guard.js";
+import { isExemptExtensionWebRTCContext, runLocalWebRTCProbe } from "../src/lib/webrtc-probe.js";
 
 function makeMemoryStorage(initial = {}) {
   const store = { ...initial };
@@ -321,4 +323,91 @@ test("kernel-locked WebRTC validation enforces zero-false-green session isolatio
   });
   assert.equal(managedLocked.verified, true);
   assert.equal(managedLocked.source, "managed_policy");
+});
+
+test("v4.5.9: chrome-extension:// exempt probe never produces false leaks or overrides kernel lock, while real web-page leaks still veto", async () => {
+  assert.equal(isExemptExtensionWebRTCContext("chrome-extension:"), true);
+  assert.equal(isExemptExtensionWebRTCContext("moz-extension:"), true);
+  assert.equal(isExemptExtensionWebRTCContext("chrome:"), true);
+  assert.equal(isExemptExtensionWebRTCContext("edge:"), true);
+  assert.equal(isExemptExtensionWebRTCContext("https:"), false);
+  assert.equal(isExemptExtensionWebRTCContext("http:"), false);
+
+  let pcConstructed = 0;
+  class AlwaysLeakingPC {
+    constructor() {
+      pcConstructed += 1;
+      this.onicecandidate = null;
+    }
+    createDataChannel() {}
+    async createOffer() {
+      return { type: "offer", sdp: "" };
+    }
+    async setLocalDescription() {
+      if (this.onicecandidate) {
+        this.onicecandidate({
+          candidate: { candidate: "candidate:1 1 udp 2122260223 192.168.123.99 54321 typ host" },
+        });
+      }
+    }
+    close() {}
+  }
+
+  // In chrome-extension:// context: must NOT run RTCPeerConnection or emit leaked=true
+  const extProbe = await runLocalWebRTCProbe({
+    RTCPeerConnectionCtor: AlwaysLeakingPC,
+    locationProtocol: "chrome-extension:",
+    timeoutMs: 80,
+  });
+  assert.equal(pcConstructed, 0);
+  assert.equal(extProbe.status, "exempt");
+  assert.equal(extProbe.exempt, true);
+  assert.equal(extProbe.leaked, false);
+  assert.equal(extProbe.context, "extension_exempt");
+
+  // In real https:// web page context: real leak is strictly detected
+  const webProbe = await runLocalWebRTCProbe({
+    RTCPeerConnectionCtor: AlwaysLeakingPC,
+    locationProtocol: "https:",
+    timeoutMs: 80,
+  });
+  assert.equal(pcConstructed, 1);
+  assert.equal(webProbe.status, "leaked");
+  assert.equal(webProbe.leaked, true);
+
+  // isWebPageWebRTCLeakProbe rejects exempt / extension contexts even if leaked=true were forced
+  assert.equal(isWebPageWebRTCLeakProbe(extProbe), false);
+  assert.equal(isWebPageWebRTCLeakProbe({ status: "leaked", leaked: true, context: "extension_exempt" }), false);
+  assert.equal(isWebPageWebRTCLeakProbe({ status: "leaked", leaked: true, context: "popup" }), false);
+  assert.equal(isWebPageWebRTCLeakProbe({ status: "leaked", leaked: true, exempt: true }), false);
+  assert.equal(isWebPageWebRTCLeakProbe({ status: "leaked", leaked: true, context: "webpage" }), true);
+  assert.equal(isWebPageWebRTCLeakProbe(webProbe), true);
+
+  const okKernel = normalizeKernelWebRTCLock({
+    webrtc_kernel_locked: true,
+    isolated_vault_session: true,
+    webrtc_policy: "disable_non_proxied_udp",
+    vault_id: "vault-default",
+  });
+
+  // Exempt extension probe never vetoes verified kernel lock
+  const kernelStillGreen = resolveEffectiveWebRTCStatus(extProbe, { permissionGranted: false, protected: false }, okKernel);
+  assert.equal(kernelStillGreen.status, "protected");
+  assert.equal(kernelStillGreen.tone, "ok");
+  assert.equal(kernelStillGreen.kernelLocked, true);
+  assert.equal(kernelStillGreen.actionable, false);
+
+  // Ordinary browser (no kernel lock, no privacy permission) + exempt probe -> returns null (never false green)
+  const ordinaryNoGreen = resolveEffectiveWebRTCStatus(extProbe, { permissionGranted: false, protected: false }, null);
+  assert.equal(ordinaryNoGreen, null);
+
+  // Real web-page leak STILL vetoes kernel lock (fail-closed)
+  const webLeakVeto = resolveEffectiveWebRTCStatus(
+    { status: "leaked", leaked: true, context: "webpage" },
+    { permissionGranted: false, protected: false },
+    okKernel,
+  );
+  assert.equal(webLeakVeto.status, "leaked");
+  assert.equal(webLeakVeto.leaked, true);
+  assert.equal(webLeakVeto.actionable, true);
 });

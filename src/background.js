@@ -122,6 +122,7 @@ import {
 import { loadThemePref, syncThemeFromRouterStatus } from "./lib/theme-pref.js";
 import {
   autoEnableWebRTCProtectionIfPermitted,
+  isWebPageWebRTCLeakProbe,
   readWebRTCProtectionState,
   resolveEffectiveWebRTCStatus,
 } from "./lib/webrtc-guard.js";
@@ -2014,8 +2015,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
       const tab = sender && sender.tab ? sender.tab : null;
+      const tabUrl = String((tab && tab.url) || "");
+      const isHttpWebPage = /^https?:\/\//i.test(tabUrl);
       let probeRes = null;
-      if (tab && typeof tab.id === "number" && chrome.scripting && chrome.scripting.executeScript) {
+      if (isHttpWebPage && tab && typeof tab.id === "number" && chrome.scripting && chrome.scripting.executeScript) {
         try {
           const injected = await guardedExecuteScript(
             {
@@ -2023,7 +2026,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               func: runLocalWebRTCProbeInPage,
               args: [150],
             },
-            tab.url || "",
+            tabUrl,
           );
           probeRes = (injected && injected[0] && injected[0].result) || null;
         } catch {
@@ -2031,7 +2034,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
       }
       const kernelLock =
-        !(policyState && policyState.permissionGranted) && !(probeRes && probeRes.leaked)
+        !(policyState && policyState.permissionGranted) && !isWebPageWebRTCLeakProbe(probeRes)
           ? await probeKernelWebRTCLock({ timeoutMs: 350 }).catch(() => null)
           : null;
       sendResponse({

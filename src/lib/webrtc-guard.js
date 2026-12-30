@@ -360,7 +360,30 @@ export async function disableWebRTCProtection({
   };
 }
 
-// resolveEffectiveWebRTCStatus merges live Chrome privacy policy state, local ICE probe,
+// isWebPageWebRTCLeakProbe returns true ONLY for real web-page empirical ICE leak evidence.
+// Extension-page probes (chrome-extension://) are intentionally exempted from Chromium's
+// webRTCIPHandlingPolicy and mDNS obfuscation, so they must NEVER be treated as web-page leaks.
+export function isWebPageWebRTCLeakProbe(probeResult) {
+  if (!probeResult || typeof probeResult !== "object") return false;
+  if (probeResult.exempt === true || probeResult.status === "exempt") return false;
+  const ctx = String(probeResult.context || probeResult.originType || "").trim().toLowerCase();
+  if (
+    ctx === "extension_exempt" ||
+    ctx === "extension" ||
+    ctx === "chrome-extension" ||
+    ctx === "chrome-extension:" ||
+    ctx === "moz-extension" ||
+    ctx === "moz-extension:" ||
+    ctx === "popup" ||
+    ctx === "sidepanel" ||
+    ctx === "background"
+  ) {
+    return false;
+  }
+  return probeResult.leaked === true || probeResult.status === "leaked";
+}
+
+// resolveEffectiveWebRTCStatus merges live Chrome privacy policy state, real web-page ICE probe,
 // and optional verified isolated-vault kernel WebRTC lock state (zero false green).
 export function resolveEffectiveWebRTCStatus(probeResult, policyState, kernelLockState = null) {
   if (policyState && policyState.protected) {
@@ -374,9 +397,11 @@ export function resolveEffectiveWebRTCStatus(probeResult, policyState, kernelLoc
       actionable: false,
     };
   }
-  if (probeResult && typeof probeResult === "object" && probeResult.status === "leaked") {
+  if (isWebPageWebRTCLeakProbe(probeResult)) {
     return {
       ...probeResult,
+      status: "leaked",
+      leaked: true,
       title: "WebRTC 暴露本地 IP，点击开启防泄露保护",
       policyProtected: false,
       actionable: true,
@@ -388,7 +413,7 @@ export function resolveEffectiveWebRTCStatus(probeResult, policyState, kernelLoc
       return {
         status: "protected",
         label: "WebRTC 内核级锁死",
-        title: "隔离安全舱已通过浏览器内核启动参数锁死 WebRTC（disable_non_proxied_udp），零泄露",
+        title: "隔离安全舱已通过内核策略锁死 WebRTC（disable_non_proxied_udp），零泄露",
         tone: "ok",
         leaked: false,
         policyProtected: true,
@@ -397,7 +422,7 @@ export function resolveEffectiveWebRTCStatus(probeResult, policyState, kernelLoc
       };
     }
   }
-  if (probeResult && typeof probeResult === "object") {
+  if (probeResult && typeof probeResult === "object" && !probeResult.exempt && probeResult.status !== "exempt") {
     return {
       ...probeResult,
       policyProtected: false,

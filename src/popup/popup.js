@@ -106,7 +106,6 @@ import {
   requestWebRTCPrivacyPermission,
   resolveEffectiveWebRTCStatus,
 } from "../lib/webrtc-guard.js";
-import { runLocalWebRTCProbe } from "../lib/webrtc-probe.js";
 
 const $ = (id) => document.getElementById(id);
 const SLOW_PREFIX = SLOW_TAB_PREFIX;
@@ -1414,25 +1413,22 @@ async function runEnvSelfCheck({ forceProfile = false } = {}) {
       }
     }
 
-    let webrtcProbeResult = null;
     let webrtcKernelLock = null;
     if (!webrtcPolicyState || !webrtcPolicyState.protected) {
-      const [probeRes, kernelRes] = await Promise.all([
-        withSoftTimeout(runLocalWebRTCProbe(), 250, null),
-        webrtcPolicyState && webrtcPolicyState.permissionGranted
-          ? Promise.resolve(null)
-          : withSoftTimeout(probeKernelWebRTCLock({ timeoutMs: 450 }), 500, null),
-      ]);
-      if (seq !== ui.envSelfCheckSeq) return null;
-      webrtcProbeResult = probeRes;
-      webrtcKernelLock = kernelRes;
+      if (!(webrtcPolicyState && webrtcPolicyState.permissionGranted)) {
+        webrtcKernelLock = await withSoftTimeout(probeKernelWebRTCLock({ timeoutMs: 450 }), 500, null);
+        if (seq !== ui.envSelfCheckSeq) return null;
+      }
     }
 
+    // Chromium exempts chrome-extension:// pages from webRTCIPHandlingPolicy and mDNS obfuscation,
+    // so probing local ICE candidates inside popup/sidepanel always leaks host NICs and must NEVER
+    // be treated as web-page WebRTC leak evidence (Zero-Injection + Fail-Closed).
+    const webrtcProbeResult = null;
     ui.webrtcPolicyState = webrtcPolicyState;
-    ui.webrtcProbeResult = webrtcProbeResult;
+    ui.webrtcProbeResult = null;
     ui.webrtcKernelLock = webrtcKernelLock;
-    const effectiveWebRTC = resolveEffectiveWebRTCStatus(webrtcProbeResult, webrtcPolicyState, webrtcKernelLock);
-    if (effectiveWebRTC) ui.webrtcStatus = effectiveWebRTC;
+    ui.webrtcStatus = resolveEffectiveWebRTCStatus(null, webrtcPolicyState, webrtcKernelLock);
 
     const effectiveRawProfile = resolveEffectiveSelfCheckProfile({
       forceProfile,
